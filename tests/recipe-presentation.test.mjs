@@ -130,7 +130,7 @@ test("no match stops without fabricating evidence, and missing semantic scores d
 test("text-first recipe cards show real counts and explicit view/add actions without fake imagery", () => {
   const html = renderToStaticMarkup(createElement(RecipeCard, { recipe, details: recipePantryDetails(recipe, []), featured: false, open: noop, add: noop, addLabel: "Add to Monday" }));
   assert.match(html, /0 of 2 ingredients in pantry/);
-  assert.match(html, /Names only · amounts not checked/);
+  assert.match(html, /Names only\. Amounts not checked\./);
   assert.match(html, /View recipe/);
   assert.match(html, /Add to Monday/);
   assert.match(html, /href="https:\/\/en.wikibooks.org\/wiki\/Cookbook:Test_Rice"/);
@@ -187,7 +187,7 @@ test("planned dinner amounts are primary, overrides are final, and originals sta
   const main = html.slice(html.indexOf('aria-label="Planned dinner ingredients"'), html.indexOf('<details class="original-ingredients"'));
   assert.match(main, /350 g/);
   assert.doesNotMatch(main, /700 g|100 g/);
-  assert.match(main, /to taste · review for 2 batches/);
+  assert.match(main, /to taste, review for 2 batches/);
   assert.match(html, /<details class="original-ingredients"><summary>Original recipe quantities<\/summary>/);
   assert.match(html, /<small>100 g<\/small>/);
   assert.doesNotMatch(html, /<details[^>]*original-ingredients[^>]*open/);
@@ -210,10 +210,10 @@ test("dinner amount editing shows the scaled personal baseline separately from t
   meal.personalAmountIndices = [0];
   meal.ingredientOverrides = { "0": "175 g" };
   const html = renderToStaticMarkup(createElement(DinnerAmounts, { meal, patch: noop }));
-  assert.match(html, /Personal amount · scaled for this dinner · Baseline: 150 g/);
+  assert.match(html, /Personal amount · scaled for this dinner\. Baseline: 150 g/);
   assert.match(html, /placeholder="150 g"/);
   assert.match(html, /value="175 g"/);
-  assert.match(html, /Dinner override · final amount for this dinner/);
+  assert.match(html, /Dinner override \(final amount for this dinner\)/);
   assert.doesNotMatch(html, /87\.5 g/);
 });
 
@@ -239,7 +239,7 @@ test("recipe details retain visible attribution, license, original wording and s
 test("the changes panel appears only for actual changes to the selected recipe", () => {
   const chefResult = { chefChanges: [{ recipeId: recipe.id, change: "Use less salt", reason: "To your taste" }], sourceFacts: [] };
   assert.match(drawer({ chefResult }), /Use less salt/);
-  assert.match(drawer({ chefResult }), /Adapted for your kitchen/);
+  assert.match(drawer({ chefResult }), /<h3>Chef’s changes<\/h3>/);
   assert.doesNotMatch(drawer({ chefResult: { ...chefResult, chefChanges: [{ ...chefResult.chefChanges[0], recipeId: "other" }] } }), /changes-panel|Use less salt/);
 });
 
@@ -300,7 +300,7 @@ test("shopping keeps unchecked review rows first and bought items collapsed belo
 
 test("shopping calculations remain collapsed and distinct from all-bought and empty states", () => {
   const html = shopping();
-  assert.match(html, /<details class="calculation-details"><summary>See calculation<\/summary><small>Plan: 300 g · Pantry: 100 g/);
+  assert.match(html, /<details class="calculation-details"><summary>See calculation<\/summary><small>Plan: 300 g\. Pantry: 100 g/);
   assert.match(html, /Unclear source amount/);
   assert.doesNotMatch(html, /<details[^>]*open/);
   assert.match(shopping({ checked: Object.fromEntries(shoppingItems.map((item) => [item.key, true])) }), /Everything on this list is checked/);
@@ -324,11 +324,21 @@ test("shopping check, uncheck and reset actions alter only checks in the selecte
   let state = { schemaVersion: 2, migratedLegacy: true, pantry: [{ id: "rice", name: "Rice", measure: "100 g" }], meals: { "2026-10-19": createPlannedMeal("2026-10-19", recipe) }, shoppingChecked: { "2026-10-19:rice": true, "2026-10-26:rice": true } };
   const pantry = state.pantry, meals = state.meals;
   let sequence = 0;
-  const props = { ...shoppingProps, command: (intent) => { state = applyKitchenCommand(state, { ...intent, commandId: `check-${sequence++}`, expectedRevision: 0 }, { revision: 0 }); } };
-  const nodes = children(DurableShoppingView(props));
-  nodes.find((node) => node.props?.["aria-label"] === "Bought Salt Review amount").props.onChange({ target: { checked: true } });
+  const props = { ...shoppingProps, command: (intent, commandId = `check-${sequence++}`) => {
+    const previous = state;
+    state = applyKitchenCommand(previous, { ...intent, commandId, expectedRevision: 0 }, { revision: 0 });
+    return state !== previous;
+  } };
+  let nodes;
+  function CaptureShopping() {
+    nodes = children(DurableShoppingView(props));
+    return null;
+  }
+  renderToStaticMarkup(createElement(CaptureShopping));
+  const click = checked => ({ nativeEvent: { detail: 1 }, currentTarget: { checked } });
+  nodes.find((node) => node.props?.["aria-label"] === "Bought Salt Review amount").props.onChange(click(true));
   assert.equal(state.shoppingChecked["2026-10-19:salt"], true);
-  nodes.find((node) => node.props?.["aria-label"] === "Bought Rice 200 g").props.onChange({ target: { checked: false } });
+  nodes.find((node) => node.props?.["aria-label"] === "Bought Rice 200 g").props.onChange(click(false));
   assert.equal(state.shoppingChecked["2026-10-19:rice"], false);
   nodes.find((node) => node.type === "button" && node.props.children === "Uncheck all").props.onClick();
   assert.deepEqual(state.shoppingChecked, { "2026-10-26:rice": true });

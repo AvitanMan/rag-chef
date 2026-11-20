@@ -40,7 +40,7 @@ export function PantryAddForm({ draft, setDraft, draftLocations, setDraftLocatio
       <button className="primary-button" type="submit">Add to pantry</button>
     </div>
     <p id="pantry-storage-add-help" className="quantity-note">Ingredient names are enough. Separate them with commas or new lines; amounts and dates are optional. You can also enter “rice: 300 g”. Use “cooked rice” for leftovers.</p>
-    {rows.length > 0 && <fieldset className="pantry-placement-drafts"><legend>{location === "all" ? "Suggested locations · change before adding" : "Where to save these ingredients"}</legend>
+    {rows.length > 0 && <fieldset className="pantry-placement-drafts"><legend>{location === "all" ? "Suggested locations (change before adding)" : "Where to save these ingredients"}</legend>
       {rows.map((row, index) => {
         const elsewhere = [...new Set(pantry.filter(stock => canonicalIngredient(stock.name) === canonicalIngredient(row.name) && stock.location !== row.location).map(stock => pantryLocationLabel(stock.location)))];
         return <div key={entries[index].key}>
@@ -70,7 +70,7 @@ export function SpiceRackChecklist({ pantry, today, add, move }: {
         <label><input type="checkbox" checked={stocks.length > 0 || checked.includes(name)} disabled={stocks.length > 0}
           onChange={event => setChecked(current => event.target.checked ? [...current, name] : current.filter(item => item !== name))} />{name}</label>
         {stocks.length > 0 && <small>Saved in {[...new Set(stocks.map(stock => pantryLocationLabel(stock.location)))].join(", ")}
-          {stocks.some(stock => stock.useBy && stock.useBy < today) && <span>Past entered date · review dates in batch details.</span>}
+          {stocks.some(stock => stock.useBy && stock.useBy < today) && <span>Past entered date. Review dates in batch details.</span>}
           {stocks.some(stock => stock.location !== "spice-rack") && <button type="button" className="text-button" aria-label={`Move saved ${name}`} onClick={() => move(stocks)}>Move</button>}</small>}
       </div>;
     })}</div>
@@ -124,9 +124,9 @@ export function PantryMoveDialog({ snapshots, pantry, command, recordChange, clo
           const next = snapshots.find(stock => stock.id === event.target.value) ?? null;
           setSnapshot(next); setLocation(next?.location); setObservedApplied(false);
         }}><option value="">Choose an entry</option>{snapshots.map((stock, index) => <option key={stock.id} value={stock.id}>
-          {index + 1}. {stock.name} · {pantryLocationLabel(stock.location)} · {stock.measure || "Amount unknown"}{stock.useBy ? ` · ${stock.useBy}` : ""}
+          {index + 1}. {stock.name}, {pantryLocationLabel(stock.location)}, {stock.measure || "Amount unknown"}{stock.useBy ? `, ${stock.useBy}` : ""}
         </option>)}</select></label>}
-        {snapshot && <p>{snapshot.name} · {pantryLocationLabel(snapshot.location)} · {snapshot.measure || "Amount unknown"}{snapshot.useBy ? ` · ${snapshot.useBy}` : ""}</p>}
+        {snapshot && <p>{snapshot.name}, {pantryLocationLabel(snapshot.location)}, {snapshot.measure || "Amount unknown"}{snapshot.useBy ? `, ${snapshot.useBy}` : ""}</p>}
         {stale && <div role="alert"><p>{current ? "This entry changed while the move was open. Load the current entry before moving it." : "This entry was removed. Close this dialog; it will not be recreated."}</p>
           {current && <button type="button" className="secondary-button" onClick={() => { setSnapshot({ ...current }); setLocation(current.location); setRequested(null); setSubmitError(""); setObservedApplied(false); recorded.current = false; }}>Load current entry</button>}</div>}
         <PantryLocationSelect label="Move to" value={location} onChange={setLocation} disabled={!snapshot || stale || Boolean(requested)} />

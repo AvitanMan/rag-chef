@@ -3,8 +3,8 @@
 import { CookingTechniqueReferences } from "./CookingTechniqueReferences";
 import { PersonalRecipeAmountsEditor } from "./PersonalRecipeAmountsEditor";
 import { compareKitchens } from "../lib/kitchen-recovery";
-import { isEverydayRecipe, missingEverydayRecipeCount, recipeIntroduction } from "../lib/everyday-collection";
-import { pantryRecipeFit, comparePantryRecipeFit, isBasicSeasoning, type PantryRecipeFit } from "../lib/pantry-recipe-fit";
+import { everydayDirections, isEverydayRecipe, missingEverydayRecipeCount, recipeIntroduction } from "../lib/everyday-collection";
+import { pantryRecipeFit, isBasicSeasoning, type PantryRecipeFit } from "../lib/pantry-recipe-fit";
 import { CatalogSetup } from "./CatalogSetup";
 import { HouseholdSettings } from "./HouseholdSettings";
 import { useAppSession } from "../lib/app-session";
@@ -12,11 +12,12 @@ import { householdDate } from "../lib/private-storage";
 
 /* eslint-disable @next/next/no-img-element -- Recipe images come from source adapters with dynamic hostnames. */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Recipe, RecipeMetadata, RecipeMetadataMap } from "../lib/recipe-types";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Recipe, RecipeConstraints, RecipeMetadata, RecipeMetadataMap } from "../lib/recipe-types";
 import { evaluateRecipeConstraints, normalizeConstraints } from "../lib/recipe-constraints";
 import { availablePantryNames } from "../lib/kitchen-stock";
 import { parseKitchenBackup, serializeKitchenBackup } from "../lib/kitchen-backup";
+import { KitchenIcon, type KitchenIconName } from "./KitchenIcon";
 import { ThemeToggle } from "./ThemeToggle";
 import { ValidatedInput } from "./ValidatedInput";
 import { PantryImportPreview } from "./PantryImportPreview";
@@ -24,7 +25,7 @@ import { PantryView } from "./PantryView";
 import type { PantryDraftLocations } from "./PantryStorageControls";
 import { PantryDinnerResults } from "./PantryDinnerResults";
 import { DinnerEstimate } from "./DinnerEstimate";
-import { compareDinnerCandidates, evaluateDinnerCandidates, type DinnerCandidate } from "../lib/dinner-candidates";
+import { evaluateDinnerCandidates, isDinnerFullyCovered, rankInstantDinnerCandidates, type DinnerCandidateOptions, type DinnerCandidate } from "../lib/dinner-candidates";
 import { availableTonightIngredients, findPantryDinners, tonightSuggestionPantry, type PantryDinnerMatch } from "../lib/pantry-dinner";
 import { normalizePantryLocation, suggestPantryLocation, type PantryLocationFilter } from "../lib/pantry-location";
 import { constraintsForRecipeQuery, queryRequestsRecipes } from "../lib/recipe-query";
@@ -32,6 +33,7 @@ import { constraintsForRecipeQuery, queryRequestsRecipes } from "../lib/recipe-q
 import { IngredientChips } from "./IngredientChips";
 import { Modal } from "./Modal";
 import { pantryDraftRows, reconcilePantryDraftLocations, pantryInputProblem, quickPantryAdditions, pantryInputStock, type PantryInputRow } from "../lib/pantry-input";
+import { DiscardCookingDialog } from "./DiscardCookingDialog";
 import { CookingWorkspace } from "./CookingWorkspace";
 import { UseSoonSummary, UseSoonResults } from "./UseSoon";
 import { pantryDateGroups, rankUseSoonDinners, type PantryFilter } from "../lib/use-soon";
@@ -50,14 +52,15 @@ import type { DinnerAmountsPatch } from "../lib/kitchen-commands";
 import { DEFAULT_COOKING_PROFILE, DINNER_AMOUNT_LIMITS, mealScale, type CookingProfile, type KitchenState, type PantryLocation, type PantryStock, type PlannedMeal, type PersonalRecipeAmounts } from "../lib/kitchen-types";
 import { addDateDays, createPlannedMeal, dinnerSelectionStatus, LEGACY_STORAGE_KEY, PREFERENCES_STORAGE_KEY, weekStart } from "../lib/kitchen-state";
 import { fillEmptyDays, planningRandom } from "../lib/kitchen-planning";
-import { mealAmountLabel, consumptionPreview, resolvedMealIngredients, undoMealProblem, allocateStockForMeals, mealReadiness, canonicalIngredient, normalizePlanningIngredient } from "../lib/quantities";
+import { mealAmountLabel, resolvedMealIngredients, undoMealProblem, allocateStockForMeals, mealReadiness, canonicalIngredient, normalizePlanningIngredient } from "../lib/quantities";
 import { dateLabel, DinnerAmounts, DurablePlanView, DurableShoppingView } from "./WeeklyKitchenViews";
-import { browseRecipes, normalizeRecipeSearch, recipeCompleteness, recipePantryDetails as pantryDetails, RECIPE_PAGE_SIZE } from "../lib/recipe-browser";
+import { browseRecipes, filterRecipesBySearch, normalizeRecipeSearch, recipeCompleteness, recipePantryDetails as pantryDetails, RECIPE_PAGE_SIZE } from "../lib/recipe-browser";
 import { metricMeasure } from "../lib/recipe-presentation";
 import { cookingStepText, isCookingMethodHeading } from "../lib/recipe-instructions";
-import { groupPantryBatches, type PantrySort } from "../lib/pantry-browser";
+import { dinnerCompletionPreview, groupPantryBatches, type PantrySort } from "../lib/pantry-browser";
 
 type View = "chef" | "recipes" | "pantry" | "plan" | "shop" | "settings";
+type RecipeCollection = "all" | "everyday" | "favorites" | "recent";
 type ShoppingDinner = { date: string; mealId: string; scope: "dinner" | "week" };
 
 function shoppingMealFor(origin: ShoppingDinner | null | undefined, week: string, meals: KitchenState["meals"]) {
@@ -71,6 +74,13 @@ type ChefFlow = FlowBase & ({ kind: "discovery" | "dinner" } | { kind: "pantry";
 
 function chefFlowContext(flow: ChefFlow): string {
   return JSON.stringify([flow.kind, flow.date, flow.kind === "discussion" ? [flow.recipe, flow.mealDate] : flow.kind === "pantry" ? flow.ingredients : null]);
+}
+
+type InstantDinnerContext = { date: string; portions: number | null; refinements: string[]; failedPrompt?: string };
+
+function instantConstraints(context: InstantDinnerContext, household: RecipeConstraints): RecipeConstraints {
+  const refined = context.refinements.reduce((current, text) => constraintsForRecipeQuery(text, current), household);
+  return context.failedPrompt ? constraintsForRecipeQuery(context.failedPrompt, refined) : refined;
 }
 
 function dinnerEstimateFingerprint(candidate: DinnerCandidate): string {
@@ -207,10 +217,6 @@ const LOCAL_RECIPES: Recipe[] = [
 
 const STORAGE_KEY = PREFERENCES_STORAGE_KEY;
 
-function tidyIngredient(value: string) {
-  return value.trim().toLowerCase().replace(/\s+/g, " ");
-}
-
 function sourceLabel(recipe: Recipe) {
   return recipe.source?.name || "Recipe source";
 }
@@ -286,7 +292,7 @@ export default function RagChefApp() {
   const chefMealDate = chefFlow.kind === "discussion" ? chefFlow.mealDate : null;
   const scrollPositions = useRef<Partial<Record<View, number>>>({});
   const focusHeadingOnEntry = useRef<"chef" | "shop" | null>(null);
-  const pantryResultsHeading = useRef<HTMLHeadingElement>(null);
+  const viewHeading = useRef<HTMLHeadingElement>(null);
   const shoppingDinnerHeading = useRef<HTMLHeadingElement>(null);
   const [discoveryQuery, setDiscoveryQuery] = useState("");
   const [today, setToday] = useState(() => householdDate(session.household?.timezone));
@@ -304,21 +310,24 @@ export default function RagChefApp() {
       document.removeEventListener("visibilitychange", refreshDate);
     };
   }, [session.household?.timezone]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const remember = () => { scrollPositions.current[view] = window.scrollY; };
-    const previousTop = scrollPositions.current[view] ?? 0;
-    const frame = requestAnimationFrame(() => {
-      const freshEntry = focusHeadingOnEntry.current === view;
-      focusHeadingOnEntry.current = null;
-      window.scrollTo({ top: freshEntry ? 0 : previousTop, left: 0, behavior: "instant" });
-      if (freshEntry) {
-        const heading = view === "shop" ? shoppingDinnerHeading : pantryResultsHeading;
-        heading.current?.focus({ preventScroll: true });
-      }
-      // Start recording only after the new view has its own scroll position.
+    const restoreScroll = (top: number) => {
+      window.scrollTo({ top, left: 0, behavior: "instant" });
       remember();
       window.addEventListener("scroll", remember, { passive: true });
-    });
+    };
+    const freshEntry = focusHeadingOnEntry.current === view;
+    focusHeadingOnEntry.current = null;
+    if (freshEntry) {
+      // Set arrival focus before the user can tab to or activate a result.
+      restoreScroll(0);
+      const heading = view === "shop" ? shoppingDinnerHeading : viewHeading;
+      heading.current?.focus({ preventScroll: true });
+      return () => window.removeEventListener("scroll", remember);
+    }
+    const previousTop = scrollPositions.current[view] ?? 0;
+    const frame = requestAnimationFrame(() => restoreScroll(previousTop));
     return () => { cancelAnimationFrame(frame); window.removeEventListener("scroll", remember); };
   }, [view]);
   const kitchen = useKitchen(LOCAL_RECIPES);
@@ -335,8 +344,6 @@ export default function RagChefApp() {
   const [chefTurns, setChefTurns] = useState<Array<{ query: string; answer: string }>>([]);
   const [chefRefinements, setChefRefinements] = useState<string[]>([]);
   const pantry = useMemo(() => availablePantryNames(kitchen.state.pantry, today), [kitchen.state.pantry, today]);
-  const tonightPantry = useMemo(() => availablePantryNames(tonightSuggestionPantry(kitchen.state.pantry, today), today), [kitchen.state.pantry, today]);
-  const freezerPantry = useMemo(() => availablePantryNames(kitchen.state.pantry.filter(stock => stock.location === "freezer"), today), [kitchen.state.pantry, today]);
   const [pantryAddDraft, setPantryAddDraft] = useState<{ text: string; locations: PantryDraftLocations }>({ text: "", locations: {} });
   const pantryDraft = pantryAddDraft.text;
   const setPantryDraft = useCallback((text: string) => {
@@ -403,7 +410,8 @@ export default function RagChefApp() {
   const [recipeQuery, setRecipeQuery] = useState("");
   const [recipeLimit, setRecipeLimit] = useState(RECIPE_PAGE_SIZE);
   const [coreDinnersOnly, setCoreDinnersOnly] = useState(false);
-  const [recipeCollection, setRecipeCollection] = useState<"all" | "everyday" | "favorites" | "recent">("all");
+  const [recipeCollection, setRecipeCollection] = useState<RecipeCollection>("all");
+  const [pantryCoveredOnly, setPantryCoveredOnly] = useState(false);
   const [maxMinutes, setMaxMinutes] = useState("");
   const profile = kitchen.state.cookingProfile ?? DEFAULT_PROFILE;
   const setProfile = (cookingProfile: Profile) => { if (canEditProfile) kitchen.command({ type: "SetCookingProfile", profile: cookingProfile }); };
@@ -416,37 +424,40 @@ export default function RagChefApp() {
   const [preferReviewedMains, setPreferReviewedMains] = useState(true);
   const [focusDate, setFocusDate] = useState<string | null>(null);
   const [planningReasons, setPlanningReasons] = useState<Record<string, string>>({});
-  const chefContext = JSON.stringify({ profile, pantry: kitchen.state.pantry, meals: kitchen.state.meals, personalRecipeAmounts: kitchen.state.personalRecipeAmounts ?? {}, settings, today });
+  const chefContext = useMemo(() => JSON.stringify({ profile, pantry: kitchen.state.pantry, meals: kitchen.state.meals, personalRecipeAmounts: kitchen.state.personalRecipeAmounts ?? {}, settings, today }),
+    [profile, kitchen.state.pantry, kitchen.state.meals, kitchen.state.personalRecipeAmounts, settings, today]);
   const [chefBusyContext, setChefBusyContext] = useState<string | null>(null);
   const askingChef = chefBusyContext === chefContext;
-  const [storedChefError, setChefError] = useState<{ contextKey: string; message: string; prompt: string } | null>(null);
+  const [storedChefError, setChefError] = useState<{ contextKey: string; message: string; prompt: string; localDiscovery: boolean } | null>(null);
   const chefError = storedChefError?.contextKey === chefContext ? storedChefError : null;
   const [storedChefResult, setChefResult] = useState<(ChefResponse & { contextKey: string }) | null>(null);
   const chefResult = storedChefResult?.contextKey === chefContext ? storedChefResult : null;
   const lastChefPrompt = useRef("");
   const chefRequest = useRef<{ id: number; controller: AbortController | null }>({ id: 0, controller: null });
-  const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
+  const [recipeDrawer, setRecipeDrawer] = useState<{ recipe: Recipe; instant?: InstantDinnerContext } | null>(null);
+  const selectedRecipe = recipeDrawer?.recipe ?? null;
   const [metric, setMetric] = useState(true);
   const [week, setWeek] = useState(() => weekStart(householdDate(session.household?.timezone)));
   const [selectionNotice, setSelectionNotice] = useState("");
-  const [pendingChoice, setPendingChoice] = useState<{ date: string; recipe: Recipe; expectedId: string; preview?: DinnerCandidate; selectedKeys?: string[] } | null>(null);
+  const [pendingChoice, setPendingChoice] = useState<{ date: string; recipe: Recipe; expectedId: string; preview?: DinnerCandidate; selectedKeys?: string[]; instant?: InstantDinnerContext } | null>(null);
   const [reviewDate, setReviewDate] = useState<string | null>(null);
   const [shoppingReviewDate, setShoppingReviewDate] = useState<string | null>(null);
   const [purchaseItems, setPurchaseItems] = useState<ReturnType<typeof shoppingForWeek> | null>(null);
-  const [purchaseNotice, setPurchaseNotice] = useState("");
+  const [confirmedPurchaseBatchId, setConfirmedPurchaseBatchId] = useState<string | null>(null);
   const [cookingMealDate, setCookingMealDate] = useState<string | null>(null);
   const [completionDate, setCompletionDate] = useState<string | null>(null);
   const [completionMealId, setCompletionMealId] = useState<string | null>(null);
   const [completionFingerprint, setCompletionFingerprint] = useState<string | null>(null);
   const [completionError, setCompletionError] = useState("");
   const [deductStock, setDeductStock] = useState(false);
-  const [pendingCompletion, setPendingCompletion] = useState<{ date: string; mealId: string; sessionId?: string; preview: ReturnType<typeof consumptionPreview> } | null>(null);
+  const [pendingCompletion, setPendingCompletion] = useState<{ date: string; mealId: string; sessionId?: string; preview: ReturnType<typeof dinnerCompletionPreview> } | null>(null);
   const [methodDate, setMethodDate] = useState<string | null>(null);
   const [shoppingDinner, setShoppingDinner] = useState<ShoppingDinner | null>(null);
   const shoppingMeal = shoppingMealFor(shoppingDinner, week, kitchen.state.meals);
   if (view === "shop" && kitchen.ready && shoppingDinner && !shoppingMeal) {
     setShoppingDinner(null);
     setPurchaseItems(null);
+    setConfirmedPurchaseBatchId(null);
     setShoppingReviewDate(null);
   }
   const [hydrated, setHydrated] = useState(false);
@@ -459,6 +470,7 @@ export default function RagChefApp() {
   const [cookingConflict, setCookingConflict] = useState<{ stored: string | null } | null>(null);
   const [renderedCookingSnapshot, setRenderedCookingSnapshot] = useState<string | null>(null);
   const [cookingStorageNotice, setCookingStorageNotice] = useState("");
+  const [discardReview, setDiscardReview] = useState<{ session: CookingSession; snapshot: string | null } | null>(null);
   const [pendingCookingStart, setPendingCookingStart] = useState<CookingSession | null>(null);
   const [backupExportError, setBackupExportError] = useState("");
   const [connectionStatus, setConnectionStatus] = useState("");
@@ -504,6 +516,7 @@ export default function RagChefApp() {
   }, [hydrated, settings, kitchen.state.cookingProfile, kitchen.saveState, privateStorage]);
 
   const adoptCookingSnapshot = useCallback((text: string | null) => {
+    setDiscardReview(null);
     if (cookingUnsaved.current) {
       setCookingConflict({ stored: text });
       setCookingStorageNotice("Another tab saved different cooking progress. Your unsaved progress is kept in this tab; choose which session to keep.");
@@ -533,25 +546,33 @@ export default function RagChefApp() {
     return () => { window.removeEventListener("storage", sync); window.removeEventListener("focus", focus); };
   }, [adoptCookingSnapshot, privateStorage, storageKey]);
 
-  const persistCookingSession = useCallback(async (next: CookingSession | null, expected = renderedCookingSnapshot): Promise<boolean> => {
+  const saveCookingSnapshot = useCallback(async (next: CookingSession | null, expected: string | null): Promise<boolean> => {
     const save = () => {
       const result = writeCookingSession(privateStorage, expected, next);
       if (!result.saved) { adoptCookingSnapshot(result.stored); return false; }
       cookingUnsaved.current = false; setCookingConflict(null);
       cookingSnapshot.current = result.stored;
+      // An elapsed timer can be saved here while its discard review is open.
+      setDiscardReview(review => review && next?.id === review.session.id
+        ? { session: next, snapshot: result.stored } : null);
       setRenderedCookingSnapshot(result.stored); setCookingSession(next); setCookingStorageNotice("");
       return true;
     };
+    // Serialize writes from cooperating tabs, then check their exact snapshot.
+    return navigator.locks ? navigator.locks.request(storageKey(COOKING_SESSION_KEY), save) : save();
+  }, [adoptCookingSnapshot, privateStorage, storageKey]);
+
+  const persistCookingSession = useCallback(async (next: CookingSession | null, expected = renderedCookingSnapshot): Promise<boolean> => {
     try {
-      // Serialize writes from cooperating tabs, then check their exact snapshot.
-      return await (navigator.locks ? navigator.locks.request(storageKey(COOKING_SESSION_KEY), save) : save());
+      return await saveCookingSnapshot(next, expected);
     } catch {
       cookingUnsaved.current = true;
+      setDiscardReview(null);
       setCookingSession(next);
       setCookingStorageNotice("Cooking progress could not be saved in this browser. Keep this tab open to retain it.");
       return true;
     }
-  }, [adoptCookingSnapshot, renderedCookingSnapshot, privateStorage, storageKey]);
+  }, [renderedCookingSnapshot, saveCookingSnapshot]);
 
   useEffect(() => {
     if (!pendingCompletion) return;
@@ -565,13 +586,15 @@ export default function RagChefApp() {
       if (pendingCompletion.sessionId && cookingSession?.id === pendingCompletion.sessionId) {
         persistCookingSession(null); setCooking(false);
       }
-      setCompletionDate(null); setPendingCompletion(null); setSelectedRecipe(null);
+      setCompletionDate(null); setPendingCompletion(null); setRecipeDrawer(null);
       setChefFlow(current => ({ kind: "dinner", date: meal.date, origin: current.origin })); setView("chef");
     }, 0);
     return () => window.clearTimeout(timer);
   }, [pendingCompletion, kitchen.recoverable, kitchen.state.meals, cookingSession, completionFingerprint, persistCookingSession]);
 
   const navigationSnapshot = useRef("");
+  const latestTraversal = useRef(0);
+  const [renderedTraversal, setRenderedTraversal] = useState(0);
   useEffect(() => {
     if (!hydrated) return;
     const restore = (event: PopStateEvent) => {
@@ -597,6 +620,7 @@ export default function RagChefApp() {
         ...(saved.view === "shop" ? { shoppingDinner: restoredDinner } : {}),
       };
       // Normalize stale history in place so Back cannot loop through a removed item.
+      latestTraversal.current += 1;
       navigationSnapshot.current = JSON.stringify(restored);
       if (hosted) {
         try {
@@ -609,9 +633,9 @@ export default function RagChefApp() {
         setChefResult(null); setChefError(null); setChefTurns([]); setQuery("");
         setDiscoveryQuery(""); setChefRefinements([]); setChefPortions(""); lastChefPrompt.current = "";
       }
-      setSelectedRecipe(null); setPendingChoice(null); setShoppingReviewDate(null); setMethodDate(null);
+      setRecipeDrawer(null); setPendingChoice(null); setShoppingReviewDate(null); setMethodDate(null);
       focusHeadingOnEntry.current = null;
-      setPantryPreview(null); setPurchaseItems(null); setPurchaseNotice("");
+      setPantryPreview(null); setPurchaseItems(null); setConfirmedPurchaseBatchId(null);
       if (restored.week) setWeek(restored.week);
       setShoppingDinner(restored.shoppingDinner ?? null);
       setToday(currentDate); setView(restored.view); setChefFlow(restored.flow); setFocusPantryPicks(false);
@@ -619,12 +643,14 @@ export default function RagChefApp() {
       else if (restored.flow.kind === "pantry") setSelectedIngredients(restored.flow.ingredients);
       if (restored.view === "pantry") setPantryStorageChoice(restored.pantryLocation ?? "all");
       setUseSoonId(restored.useSoonId); setPantryFilter(restored.pantryFilter); setPantryFocusId(restored.pantryFocusId);
+      setRenderedTraversal(latestTraversal.current);
     };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, [hydrated, hosted, privateTabStorage, session.household?.timezone]);
   useEffect(() => {
-    if (!hydrated) return;
+    // An effect from the previous view can run while Back or Forward restores the next one.
+    if (!hydrated || renderedTraversal !== latestTraversal.current) return;
     const snapshot = { view, flow: chefFlow, useSoonId: activeUseSoonId, pantryFilter, pantryFocusId,
       ...(view === "pantry" ? { pantryIngredients: selectedIngredients, pantryLocation: pantryStorage } : {}),
       ...(view === "shop" || view === "plan" ? { week } : {}),
@@ -646,7 +672,7 @@ export default function RagChefApp() {
         window.history[replace ? "replaceState" : "pushState"]({ ...window.history.state, ragChefNavigation: undefined, ragChefNavigationRef: id }, "");
       } catch { /* Do not place private kitchen data in unscoped browser history. */ }
     } else window.history[replace ? "replaceState" : "pushState"]({ ...window.history.state, ragChefNavigation: snapshot }, "");
-  }, [view, chefFlow, hydrated, activeUseSoonId, useSoonId, pantryFilter, pantryFocusId, selectedIngredients, pantryStorage, hosted, privateTabStorage, week, shoppingDinner]);
+  }, [view, chefFlow, hydrated, renderedTraversal, activeUseSoonId, useSoonId, pantryFilter, pantryFocusId, selectedIngredients, pantryStorage, hosted, privateTabStorage, week, shoppingDinner]);
 
   const loadPlanningCatalog = useCallback(async () => {
     setCatalogState("loading");
@@ -681,22 +707,38 @@ export default function RagChefApp() {
     return current && JSON.stringify(current) === JSON.stringify(recipe) ? metadataByRecipeId[recipe.id] : undefined;
   };
   const eligibilityFor = (recipe: Recipe) => evaluateRecipeConstraints(recipe, metadataForRecipe(recipe), constraints);
-  const rankedRecipes = useMemo(() => {
-    if (view !== "chef" || chefFlow.kind === "pantry") return [];
-    const candidates = catalogRecipes.map(recipe => ({ recipe,
-      eligibility: evaluateRecipeConstraints(recipe, metadataByRecipeId[recipe.id], constraints),
-      fit: pantryRecipeFit(recipe, tonightPantry),
-      role: metadataByRecipeId[recipe.id]?.dinnerRole ?? (isEverydayRecipe(recipe) ? "main" : "unknown"),
-    })).filter(item => item.eligibility.eligible);
-    const priority = (role: string) => role === "main" ? 0 : role === "unknown" ? 1 : 2;
-    return candidates.sort((a, b) => priority(a.role) - priority(b.role)
-      || a.eligibility.dislikedIngredients.length - b.eligibility.dislikedIngredients.length
-      || comparePantryRecipeFit(a.fit, b.fit)
-      || a.recipe.title.localeCompare(b.recipe.title, "en", { sensitivity: "base" })
-      || a.recipe.id.localeCompare(b.recipe.id)).map(item => item.recipe);
-  }, [view, chefFlow.kind, tonightPantry, constraints, metadataByRecipeId, catalogRecipes]);
-
-  const browseCatalog = useMemo(() => catalogRecipes.filter((recipe) => evaluateRecipeConstraints(recipe, metadataByRecipeId[recipe.id], constraints).eligible), [catalogRecipes, constraints, metadataByRecipeId]);
+  const chosenDinner = kitchen.state.meals[dinnerDate];
+  const showChosenDinner = hydrated && view === "chef" && chefFlow.kind === "dinner" && Boolean(chosenDinner);
+  const instantScreen = view === "chef" && !pinnedRecipe && chefFlow.kind !== "pantry" && !showChosenDinner
+    && !(activeUseSoonId && chefFlow.kind === "discovery") && !chefResult && !askingChef && !cooking;
+  // A stock change expires an old response, but keeps exclusions from its failed local search.
+  const discoveryError = instantScreen && storedChefError?.localDiscovery ? storedChefError : chefError;
+  const failedPrompt = discoveryError?.localDiscovery ? discoveryError.prompt : undefined;
+  const instantContext = useMemo<InstantDinnerContext>(() => ({ date: dinnerDate, portions: chefPortions ? Number(chefPortions) : null,
+    refinements: chefRefinements, failedPrompt }), [dinnerDate, chefPortions, chefRefinements, failedPrompt]);
+  const localConstraints = useMemo(() => instantConstraints(instantContext, constraints), [instantContext, constraints]);
+  const rankingOptions = useMemo<DinnerCandidateOptions | null>(() =>
+    instantScreen && kitchen.ready && catalogState === "ready" && catalogRecipes.length
+      ? { recipes: catalogRecipes, kitchen: kitchen.state, today, date: dinnerDate, portions: instantContext.portions,
+        metadata: metadataByRecipeId, constraints: localConstraints, contentHashesByRecipeId } : null,
+  [instantScreen, kitchen.ready, kitchen.state, catalogState, catalogRecipes, today, dinnerDate, instantContext.portions, metadataByRecipeId, localConstraints, contentHashesByRecipeId]);
+  const [ranking, setRanking] = useState<{ options: DinnerCandidateOptions; picks: DinnerCandidate[] | null } | null>(null);
+  const [rankingAttempt, setRankingAttempt] = useState(0);
+  useEffect(() => {
+    if (!rankingOptions) return;
+    const controller = new AbortController();
+    void rankInstantDinnerCandidates(rankingOptions, controller.signal).then(picks => {
+      if (!controller.signal.aborted) setRanking({ options: rankingOptions, picks });
+    }).catch(() => {
+      if (!controller.signal.aborted) setRanking({ options: rankingOptions, picks: null });
+    });
+    return () => controller.abort();
+  }, [rankingOptions, rankingAttempt]);
+  // Previous ranks never become actionable while an updated pass is waiting to publish.
+  const currentRanking = ranking?.options === rankingOptions ? ranking : null;
+  const instantCandidates = instantScreen ? currentRanking?.picks ?? [] : null;
+  const browseCatalog = useMemo(() => view === "recipes" ? catalogRecipes.filter(recipe =>
+    evaluateRecipeConstraints(recipe, metadataByRecipeId[recipe.id], constraints).eligible) : [], [view, catalogRecipes, constraints, metadataByRecipeId]);
   const recentlyCooked = useMemo(() => {
     const seen = new Set<string>();
     return Object.values(kitchen.state.meals).filter(meal => meal.status === "cooked")
@@ -706,45 +748,59 @@ export default function RagChefApp() {
   const recentOrder = useMemo(() => new Map(recentlyCooked.map((meal, index) => [meal.recipeId, index])), [recentlyCooked]);
   const collectionCatalog = useMemo(() => browseCatalog.filter(recipe => recipeCollection === "all" || (recipeCollection === "everyday" ? isEverydayRecipe(recipe) : recipeCollection === "favorites"
     ? kitchen.state.favoriteRecipeIds?.includes(recipe.id) : recentOrder.has(recipe.id))), [browseCatalog, recipeCollection, kitchen.state.favoriteRecipeIds, recentOrder]);
-  const everydayCandidates = useMemo(() => view === "recipes" && recipeCollection === "everyday"
-    ? evaluateDinnerCandidates({ recipes: collectionCatalog, kitchen: kitchen.state, today, date: dinnerDate,
+  const familiarCollection = recipeCollection === "favorites" || recipeCollection === "recent";
+  const measuredCollection = view === "recipes" && recipeCollection !== "all";
+  const collectionSearch = useMemo(() => {
+    if (view !== "recipes") return [];
+    if (measuredCollection) return filterRecipesBySearch(collectionCatalog, recipeQuery);
+    return browseRecipes(collectionCatalog, recipeQuery, pantry);
+  }, [view, collectionCatalog, recipeQuery, measuredCollection, pantry]);
+  const collectionCandidates = useMemo(() => measuredCollection
+    ? evaluateDinnerCandidates({ recipes: collectionSearch, kitchen: kitchen.state, today, date: dinnerDate,
       portions: chefPortions ? Number(chefPortions) : null, metadata: metadataByRecipeId, constraints, contentHashesByRecipeId }) : [],
-  [view, recipeCollection, collectionCatalog, kitchen.state, today, dinnerDate, chefPortions, metadataByRecipeId, constraints, contentHashesByRecipeId]);
-  const everydayCandidatesById = useMemo(() => new Map(everydayCandidates.map(candidate => [candidate.recipe.id, candidate])), [everydayCandidates]);
+  [measuredCollection, collectionSearch, kitchen.state, today, dinnerDate, chefPortions, metadataByRecipeId, constraints, contentHashesByRecipeId]);
+  const collectionCandidatesById = useMemo(() => new Map(collectionCandidates.map(candidate => [candidate.recipe.id, candidate])), [collectionCandidates]);
   const browserSearchMatches = useMemo(() => {
-    const matches = browseRecipes(collectionCatalog, recipeQuery, recipeCollection === "everyday" ? tonightPantry : pantry);
-    if (recipeCollection !== "everyday") return matches;
+    if (!measuredCollection) return collectionSearch;
+    const ranked = collectionCandidates.map(candidate => candidate.recipe);
+    if (recipeCollection === "recent") return ranked.sort((a, b) => recentOrder.get(a.id)! - recentOrder.get(b.id)!);
+    // A stable sort promotes exact title matches while keeping the measured dinner ranking.
     const query = normalizeRecipeSearch(recipeQuery);
-    return matches.sort((a, b) => Number(Boolean(query) && normalizeRecipeSearch(b.title) === query)
-      - Number(Boolean(query) && normalizeRecipeSearch(a.title) === query)
-      || (everydayCandidatesById.has(a.id) && everydayCandidatesById.has(b.id)
-        ? compareDinnerCandidates(everydayCandidatesById.get(a.id)!, everydayCandidatesById.get(b.id)!) : 0)
-      || a.title.localeCompare(b.title, "en", { sensitivity: "base" })
-      || a.id.localeCompare(b.id));
-  }, [collectionCatalog, recipeCollection, recipeQuery, pantry, tonightPantry, everydayCandidatesById]);
-  const browserMatches = useMemo(() => browserSearchMatches
-    .filter(recipe => !coreDinnersOnly || metadataByRecipeId[recipe.id]?.coreDinner), [browserSearchMatches, coreDinnersOnly, metadataByRecipeId]);
+    if (query) ranked.sort((a, b) => Number(normalizeRecipeSearch(b.title) === query) - Number(normalizeRecipeSearch(a.title) === query));
+    return ranked;
+  }, [measuredCollection, collectionSearch, collectionCandidates, recipeCollection, recentOrder, recipeQuery]);
+  const pantryFilterActive = familiarCollection && pantryCoveredOnly;
+  const pantryMatches = useMemo(() => !pantryFilterActive ? browserSearchMatches : browserSearchMatches.filter(recipe => {
+    const candidate = collectionCandidatesById.get(recipe.id);
+    return candidate && isDinnerFullyCovered(candidate.readiness);
+  }), [browserSearchMatches, pantryFilterActive, collectionCandidatesById]);
+  const browserMatches = useMemo(() => pantryMatches
+    .filter(recipe => !coreDinnersOnly || metadataByRecipeId[recipe.id]?.coreDinner), [pantryMatches, coreDinnersOnly, metadataByRecipeId]);
   const verifiedTimeRecipes = useMemo(() => browserMatches.filter(recipe => {
     const metadata = metadataByRecipeId[recipe.id];
     return metadata?.totalMinutes != null && metadata.provenance.totalMinutes?.basis === "source";
   }), [browserMatches, metadataByRecipeId]);
   const timeLimit = Number(maxMinutes) > 0 ? Number(maxMinutes) : null;
-  const reviewedDinnerCount = browserSearchMatches.filter(recipe => {
+  function matchesTimeLimit(recipe: Recipe) {
     const metadata = metadataByRecipeId[recipe.id];
-    return metadata?.coreDinner && (timeLimit === null || (metadata.totalMinutes != null
-      && metadata.provenance.totalMinutes?.basis === "source" && metadata.totalMinutes <= timeLimit));
-  }).length;
-  const browserResults = [...(timeLimit === null ? browserMatches : verifiedTimeRecipes.filter(recipe => metadataByRecipeId[recipe.id].totalMinutes! <= timeLimit))];
-  if (recipeCollection === "recent") browserResults.sort((a, b) => recentOrder.get(a.id)! - recentOrder.get(b.id)!);
+    return timeLimit === null || (metadata?.totalMinutes != null
+      && metadata.provenance.totalMinutes?.basis === "source" && metadata.totalMinutes <= timeLimit);
+  }
+  const reviewedDinnerCount = pantryMatches.filter(recipe => metadataByRecipeId[recipe.id]?.coreDinner && matchesTimeLimit(recipe)).length;
+  const browserResults = timeLimit === null ? browserMatches : verifiedTimeRecipes.filter(matchesTimeLimit);
+  const pantryHidesMatches = pantryFilterActive && !browserResults.length && browserSearchMatches.some(recipe =>
+    (!coreDinnersOnly || metadataByRecipeId[recipe.id]?.coreDinner) && matchesTimeLimit(recipe));
   const timeHidesMatches = timeLimit !== null && browserMatches.length > 0 && browserResults.length === 0;
-  const browserEmptyTitle = timeHidesMatches
+  const browserEmptyTitle = pantryHidesMatches ? "No dinners fully covered by your pantry." : timeHidesMatches
     ? verifiedTimeRecipes.length ? "Verified total times exceed your limit." : "Total cooking times are unknown."
     : recipeCollection === "favorites" ? "No favorites match." : recipeCollection === "recent" ? "No previously cooked dinners match." : "No recipes match.";
-  const browserEmptyMessage = timeHidesMatches
+  const browserEmptyMessage = pantryHidesMatches
+    ? "Other matching dinners need ingredients or have amounts to check."
+    : timeHidesMatches
     ? verifiedTimeRecipes.length
       ? "The recipes with verified times take longer than your limit. Recipes with unknown times are also hidden. Raise or clear the time limit to see more choices."
       : "None of these matching recipes has a source-backed total cooking time. Clear the time limit to browse them; their duration still needs checking."
-    : recipeCollection === "favorites" && !kitchen.state.favoriteRecipeIds?.length ? "Save a favorite from a recipe card or its details to find it here."
+    : recipeCollection === "favorites" && !kitchen.state.favoriteRecipeIds?.length ? "Save a favorite from a cooked dinner, a recipe card, or recipe details to find it here."
     : recipeCollection === "recent" && !recentlyCooked.length ? "Dinners you mark cooked will appear here, most recent first."
     : browseCatalog.length === 0 ? "Your saved exclusions hide the available recipes." : "Try fewer words or a different ingredient.";
 
@@ -901,7 +957,7 @@ export default function RagChefApp() {
         const state = current.state;
         const refreshedContext = JSON.stringify({ profile: state?.cookingProfile ?? DEFAULT_PROFILE, pantry: state?.pantry ?? [], meals: state?.meals ?? {}, personalRecipeAmounts: state?.personalRecipeAmounts ?? {}, settings, today });
         setChefResult(null);
-        setChefError({ contextKey: refreshedContext, prompt: finalQuery, message: "Your kitchen was refreshed from another tab. Retry Chef to use the latest saved amounts and cooking preferences." });
+        setChefError({ contextKey: refreshedContext, prompt: finalQuery, localDiscovery: !pinnedRecipe && !override, message: "Your kitchen was refreshed from another tab. Retry Chef to use the latest saved amounts and cooking preferences." });
         return;
       }
       if (!response.ok) throw new Error(data.error?.message || "Chef could not load the approved catalog. Please retry.");
@@ -915,7 +971,7 @@ export default function RagChefApp() {
     } catch (error) {
       if (requestId !== chefRequest.current.id || controller.signal.aborted) return;
       setChefResult(null);
-      setChefError({ contextKey, prompt: finalQuery, message: error instanceof Error ? error.message : "Chef could not load suggestions. Please retry." });
+      setChefError({ contextKey, prompt: finalQuery, localDiscovery: !pinnedRecipe && !override, message: error instanceof Error ? error.message : "Chef could not load suggestions. Please retry." });
     } finally {
       if (requestId === chefRequest.current.id) setChefBusyContext(null);
     }
@@ -976,11 +1032,10 @@ export default function RagChefApp() {
     setCompletionDate(meal.date); setCompletionMealId(meal.id); setCompletionFingerprint(plannedDinnerFingerprint(meal)); setDeductStock(false);
   }
 
-  function confirmCompletion() {
+  function confirmCompletion(preview: ReturnType<typeof dinnerCompletionPreview>) {
     if (!completionDate || pendingCompletion) return;
     const meal = kitchen.state.meals[completionDate];
     if (!meal || meal.id !== completionMealId || meal.status === "cooked" || plannedDinnerFingerprint(meal) !== completionFingerprint) return;
-    const preview = consumptionPreview(meal, kitchen.state.pantry, today);
     if (!kitchen.command({ type: "CompleteDinner", date: meal.date, expectedMealId: meal.id, expectedFingerprint: completionFingerprint!, deductStock, occurredAt: new Date().toISOString(), today })) {
       setCompletionError("Dinner was not completed. Your choices are kept. Resolve pending kitchen changes and try again.");
       return;
@@ -994,7 +1049,7 @@ export default function RagChefApp() {
     if (pinnedRecipe?.id !== recipe.id || chefMealDate !== (mealDate ?? null)) { setChefTurns([]); setChefResult(null); setQuery(""); }
     if (mealDate) setChefPortions(kitchen.state.meals[mealDate]?.servings ? String(kitchen.state.meals[mealDate].servings) : "");
     setChefFlow({ kind: "discussion", recipe, mealDate: mealDate ?? null, date: mealDate ?? selectionDate, origin: view === "plan" || view === "recipes" ? view : chefOrigin });
-    setSelectedRecipe(null); setView("chef");
+    setRecipeDrawer(null); setView("chef");
   }
 
   function newDinnerSearch() {
@@ -1020,23 +1075,31 @@ export default function RagChefApp() {
     setPantryFilter(filter); setPantryFocusId(id ?? null); navigate("pantry");
   }
 
+  function selectRecipeCollection(collection: RecipeCollection) {
+    setRecipeCollection(collection);
+    if (collection === "all" || collection === "everyday") setPantryCoveredOnly(false);
+    setRecipeLimit(RECIPE_PAGE_SIZE);
+  }
+
   function toggleFavorite(recipeId: string) {
     kitchen.command({ type: "SetFavorite", recipeId, favorite: !kitchen.state.favoriteRecipeIds?.includes(recipeId) });
   }
 
   function addRecipeToPlan(recipe: Recipe) {
     setSelectionNotice("");
-    const chosenDate = selectionDate ?? today;
+    const instantSelection = recipeDrawer?.recipe === recipe ? recipeDrawer.instant : instantScreen ? instantContext : undefined;
+    const chosenDate = instantSelection?.date ?? selectionDate ?? today;
     const current = kitchen.state.meals[chosenDate];
     if (current?.locked || current?.status === "cooked") {
       setSelectionNotice("This dinner is locked or cooked. Choose another day or unlock it in Plan."); return;
     }
     const candidate = dinnerCandidateFor(recipe);
-    if ((view === "chef" && chefFlow.kind === "pantry" || view === "recipes" && recipeCollection === "everyday") && !candidate) {
+    if ((view === "chef" && chefFlow.kind === "pantry" || measuredCollection || instantSelection) && !candidate) {
       setSelectionNotice("This dinner or its ingredients changed. Review the refreshed choices and choose again."); return;
     }
-    if (current) { setSelectedRecipe(null); setPendingChoice({ date: chosenDate, recipe, expectedId: current.id,
+    if (current) { setRecipeDrawer(null); setPendingChoice({ date: chosenDate, recipe, expectedId: current.id,
       ...(candidate ? { preview: candidate } : {}),
+      ...(instantSelection ? { instant: instantSelection } : {}),
       ...(view === "chef" && chefFlow.kind === "pantry" ? { selectedKeys: [...chefFlow.ingredients] } : {}),
     }); }
     else chooseMeal(chosenDate, recipe, candidate?.meal, null);
@@ -1057,7 +1120,7 @@ export default function RagChefApp() {
       setSelectionNotice("Dinner was not saved. Your choices are kept. Resolve pending kitchen changes and try again.");
       return false;
     }
-    setUseSoonId(null); setPendingChoice(null); setSelectedRecipe(null); setReviewDate(null); setSelectionNotice("");
+    setUseSoonId(null); setPendingChoice(null); setRecipeDrawer(null); setReviewDate(null); setSelectionNotice("");
     setChefPortions(""); setChefResult(null); setChefError(null); setMethodDate(null);
     setWeek(weekStart(date)); setPlanningNotice(`Dinner saved for ${dateLabel(date)}.`);
     if (template && view === "plan") { setFocusDate(date); setPlanningNotice(`Dinner saved for ${dateLabel(date)}.`); }
@@ -1082,16 +1145,19 @@ export default function RagChefApp() {
     focusHeadingOnEntry.current = meal?.status === "planned" ? "shop" : null;
     if (meal) setWeek(weekStart(meal.date));
     setShoppingDinner(meal?.status === "planned" ? { date: meal.date, mealId: meal.id, scope: "dinner" } : null);
-    setPurchaseNotice("");
+    setConfirmedPurchaseBatchId(null);
     navigate("shop");
   }
 
-  function confirmPurchases(drafts: PurchaseDraft[]): boolean {
-    if (shoppingDinner?.scope === "dinner" && drafts.some(draft => !visibleShoppingItems.some(item => item.key === draft.key))) return false;
+  function confirmPurchases(drafts: PurchaseDraft[]): boolean | string {
+    if (shoppingDinner?.scope === "dinner" && drafts.some(draft => !visibleShoppingItems.some(item => item.key === draft.key))) {
+      return "Shopping for this dinner changed. Close this review and check its bought items again.";
+    }
     const error = purchasePreviewProblem(kitchen.state, week, today, drafts);
-    if (error) { setPurchaseNotice(error); return false; }
+    if (error) return error;
     if (!kitchen.command({ type: "RecordPurchase", week, today, drafts, occurredAt: new Date().toISOString() })) return false;
-    setPurchaseItems(null); setPurchaseNotice("Purchased items added to pantry.");
+    setConfirmedPurchaseBatchId(drafts[0].pantryId);
+    setPurchaseItems(null);
     return true;
   }
 
@@ -1125,7 +1191,11 @@ export default function RagChefApp() {
   function openRecipe(recipe: Recipe) {
     setSelectionNotice("");
     setCookingMealDate(null);
-    setSelectedRecipe(recipe);
+    if (instantScreen && !dinnerCandidateFor(recipe)) {
+      setSelectionNotice("This dinner changed. Review the refreshed choices and choose again.");
+      return;
+    }
+    setRecipeDrawer({ recipe, ...(instantScreen ? { instant: instantContext } : {}) });
   }
 
   function undoCooked(date: string) {
@@ -1156,7 +1226,7 @@ export default function RagChefApp() {
     } catch { /* Retain the in-tab replacement prompt when storage is unavailable. */ }
     if (cookingSession) { setPendingCookingStart(next); return; }
     if (!await persistCookingSession(next)) { setPendingCookingStart(next); return; }
-    setSelectedRecipe(null);
+    setRecipeDrawer(null);
     setCooking(true);
   }
 
@@ -1196,15 +1266,15 @@ export default function RagChefApp() {
   const recommendationIds = new Set(
     chefResult?.recommendations.map((item) => item.recipeId) ?? [],
   );
-  const failedRequestConstraints = chefError ? constraintsForRecipeQuery(chefError.prompt, refinedConstraints) : refinedConstraints;
   const visibleRecipes = view !== "chef" || chefFlow.kind === "pantry" ? [] : pinnedRecipe
     ? [pinnedRecipe].filter(recipeAllowed)
     : chefResult
     ? chefResult.recipes.filter((recipe) => recommendationIds.has(recipe.id) && recipeAllowed(recipe))
-    : catalogState === "ready" ? rankedRecipes.filter((recipe) => evaluateRecipeConstraints(recipe, metadataForRecipe(recipe), failedRequestConstraints).eligible) : [];
+    : instantCandidates?.map(candidate => candidate.recipe) ?? [];
   const weekPurchases = (kitchen.state.shoppingPurchases ?? []).filter((purchase) => purchase.week === week);
-  const chosenDinner = kitchen.state.meals[dinnerDate];
-  const showChosenDinner = view === "chef" && chefFlow.kind === "dinner" && Boolean(chosenDinner);
+  const confirmedPurchase = confirmedPurchaseBatchId
+    ? weekPurchases.find(purchase => purchase.items.some(item => item.pantry.id === confirmedPurchaseBatchId))
+    : undefined;
   const pantryDinnerKeys = chefFlow.kind === "pantry" ? chefFlow.ingredients : selectedIngredients;
   const pantryDinners = useMemo(() => view === "chef" && chefFlow.kind === "pantry"
     ? findPantryDinners(catalogRecipes, pantryDinnerKeys, kitchen.state.pantry, today, metadataByRecipeId, constraints, {
@@ -1216,45 +1286,62 @@ export default function RagChefApp() {
   const selectedTonightPantry = useMemo(() => availablePantryNames(tonightSuggestionPantry(kitchen.state.pantry, stockDate, pantryDinnerKeys), stockDate),
     [kitchen.state.pantry, stockDate, pantryDinnerKeys]);
   const dinnerFreezerPantry = useMemo(() => availablePantryNames(kitchen.state.pantry.filter(stock => stock.location === "freezer"), stockDate), [kitchen.state.pantry, stockDate]);
-  const everydayPantry = useMemo(() => availablePantryNames(tonightSuggestionPantry(kitchen.state.pantry, stockDate), stockDate), [kitchen.state.pantry, stockDate]);
+  const collectionPantry = useMemo(() => availablePantryNames(tonightSuggestionPantry(kitchen.state.pantry, stockDate), stockDate), [kitchen.state.pantry, stockDate]);
+  const drawerInstant = recipeDrawer?.instant;
+  const drawerInstantCandidate = useMemo(() => {
+    if (!drawerInstant || !selectedRecipe || catalogState !== "ready" || !kitchen.ready) return undefined;
+    const current = catalogRecipes.find(item => item.id === selectedRecipe.id);
+    if (!current || JSON.stringify(current) !== JSON.stringify(selectedRecipe)) return undefined;
+    return evaluateDinnerCandidates({ recipes: [current], kitchen: kitchen.state, today, date: drawerInstant.date,
+      portions: drawerInstant.portions, metadata: metadataByRecipeId, constraints: instantConstraints(drawerInstant, constraints), contentHashesByRecipeId })[0];
+  }, [drawerInstant, selectedRecipe, catalogState, catalogRecipes, kitchen.ready, kitchen.state, today, metadataByRecipeId, constraints, contentHashesByRecipeId]);
   function dinnerCandidateFor(recipe: Recipe): DinnerCandidate | undefined {
-    const candidate = view === "chef" && chefFlow.kind === "pantry"
+    if (drawerInstant && selectedRecipe === recipe) return drawerInstantCandidate;
+    const candidate = instantCandidates ? instantCandidates.find(match => match.recipe.id === recipe.id)
+      : view === "chef" && chefFlow.kind === "pantry"
       ? pantryDinners.matches.find(match => match.recipe.id === recipe.id)
-      : view === "recipes" && recipeCollection === "everyday" ? everydayCandidatesById.get(recipe.id) : undefined;
+      : measuredCollection ? collectionCandidatesById.get(recipe.id) : undefined;
     return candidate && JSON.stringify(candidate.recipe) === JSON.stringify(recipe) ? candidate : undefined;
   }
   const pendingCandidate = useMemo(() => {
-    if (!pendingChoice?.preview) return undefined;
+    if (!pendingChoice?.preview || !kitchen.ready || catalogState !== "ready") return undefined;
     const recipe = catalogRecipes.find(recipe => recipe.id === pendingChoice.recipe.id);
     return recipe ? evaluateDinnerCandidates({ recipes: [recipe], kitchen: kitchen.state, today, date: pendingChoice.date,
-      portions: chefPortions ? Number(chefPortions) : null, metadata: metadataByRecipeId, constraints, contentHashesByRecipeId,
+      portions: pendingChoice.instant ? pendingChoice.instant.portions : chefPortions ? Number(chefPortions) : null, metadata: metadataByRecipeId,
+      constraints: pendingChoice.instant ? instantConstraints(pendingChoice.instant, constraints) : constraints, contentHashesByRecipeId,
       selectedKeys: pendingChoice.selectedKeys,
     })[0] : undefined;
-  }, [pendingChoice, catalogRecipes, kitchen.state, today, chefPortions, metadataByRecipeId, constraints, contentHashesByRecipeId]);
+  }, [pendingChoice, catalogRecipes, catalogState, kitchen.ready, kitchen.state, today, chefPortions, metadataByRecipeId, constraints, contentHashesByRecipeId]);
   const pendingPreviewChanged = pendingChoice?.preview && pendingCandidate
     && dinnerEstimateFingerprint(pendingChoice.preview) !== dinnerEstimateFingerprint(pendingCandidate);
-  const reserved = Object.values(kitchen.state.meals).filter(meal => meal.id !== chosenDinner?.id && weekStart(meal.date) === weekStart(dinnerDate));
-  const chosenReadiness = chosenDinner?.recipe && chosenDinner.status !== "cooked" ? mealReadiness(chosenDinner, allocateStockForMeals(reserved, kitchen.state.pantry, today).pantry, today) : null;
+  const chosenReadiness = useMemo(() => {
+    if (!showChosenDinner || !chosenDinner?.recipe || chosenDinner.status === "cooked") return null;
+    const reserved = Object.values(kitchen.state.meals).filter(meal => meal.id !== chosenDinner.id && weekStart(meal.date) === weekStart(dinnerDate));
+    return mealReadiness(chosenDinner, allocateStockForMeals(reserved, kitchen.state.pantry, today).pantry, today);
+  }, [showChosenDinner, chosenDinner, dinnerDate, kitchen.state.meals, kitchen.state.pantry, today]);
   const useSoonResult = useMemo(() => activeUseSoonId && view === "chef" && chefFlow.kind === "discovery"
     ? rankUseSoonDinners({ kitchen: kitchen.state, selectedId: activeUseSoonId, today, date: dinnerDate,
       portions: chefPortions ? Number(chefPortions) : null, recipes: catalogRecipes, metadata: metadataByRecipeId, constraints, contentHashesByRecipeId }) : null,
     [activeUseSoonId, view, chefFlow.kind, kitchen.state, today, dinnerDate, chefPortions, catalogRecipes, metadataByRecipeId, constraints, contentHashesByRecipeId]);
   const addDinnerLabel = dinnerDate === today ? "Choose for tonight" : `Choose for ${dateLabel(dinnerDate, { weekday: "long" })}`;
   const pantryResultsTitle = dinnerDate === today ? "Dinner ideas for tonight" : `Dinner ideas for ${dateLabel(dinnerDate, { weekday: "long" })}`;
+  const useSoonSummary = !pinnedRecipe && !useSoonResult && chefFlow.kind !== "pantry" && hydrated && kitchen.ready && <UseSoonSummary items={dateGroups.soon} pastCount={dateGroups.past.length} select={selectUseSoon} review={reviewPantry} />;
   const showingPantryResults = view === "chef" && chefFlow.kind === "pantry";
   const dinnerContext = <details className="dinner-context panel" key={pinnedRecipe?.id ?? "search"} open={selectionDate && !showChosenDinner ? true : undefined}>
-    <summary>Dinner day and portions <span>{hydrated ? dateLabel(dinnerDate) : "Choose a dinner day"}{showChosenDinner && chosenDinner ? chosenDinner.servings ? ` · ${chosenDinner.servings} servings` : ` · ${mealScale(chosenDinner)} recipe batches` : chefPortions ? ` · ${chefPortions} servings` : " · Source quantities"}</span></summary>
+    <summary>Dinner day and portions <span>{hydrated ? dateLabel(dinnerDate) : "Choose a dinner day"}{showChosenDinner && chosenDinner ? chosenDinner.servings ? `, ${chosenDinner.servings} servings` : `, ${mealScale(chosenDinner)} recipe batches` : chefPortions ? `, ${chefPortions} servings` : ", source quantities"}</span></summary>
     <section aria-label="Dinner context" className="dinner-context-fields">
       <label>Dinner day<input type="date" aria-label="Dinner day" value={dinnerDate} onChange={event => { if (event.target.value) {
+        const date = event.target.value;
+        const comparingPicks = instantScreen && (chefFlow.kind === "discovery" || Boolean(chefPortions));
         cancelChef();
-        setChefFlow(current => current.kind === "pantry" ? { ...current, date: event.target.value }
-          : { kind: activeUseSoonId ? "discovery" : "dinner", date: event.target.value, origin: current.origin });
+        setChefFlow(current => current.kind === "pantry" ? { ...current, date }
+          : { kind: activeUseSoonId || comparingPicks ? "discovery" : "dinner", date, origin: current.origin });
         setChefResult(null);
-        if (chefFlow.kind !== "pantry" && !(view === "recipes" && recipeCollection === "everyday")) setChefPortions("");
+        if (chefFlow.kind !== "pantry" && !measuredCollection && !instantScreen) setChefPortions("");
         setMethodDate(null);
       } }} /></label>
       <label>{showChosenDinner && !chosenDinner?.baseServings ? "Recipe batches" : "Cook for"}<ValidatedInput key={showChosenDinner && chosenDinner ? `${chosenDinner.id}:${Boolean(chosenDinner.baseServings)}` : `preview:${pinnedRecipe?.id ?? "discovery"}`} type="number" aria-label="Chef portions" {...DINNER_AMOUNT_LIMITS[showChosenDinner && !chosenDinner?.baseServings ? "batches" : "servings"]} allowEmpty={!showChosenDinner} placeholder="Source portions" disabled={showChosenDinner && Boolean(chosenDinner?.locked || chosenDinner?.status === "cooked")} value={showChosenDinner && chosenDinner ? chosenDinner.baseServings ? chosenDinner.servings ?? "" : chosenDinner.batches : chefPortions} onCommit={value => { cancelChef(); if (showChosenDinner && chosenDinner) patchDinner(chosenDinner.date, chosenDinner.id, chosenDinner.baseServings ? { servings: Number(value) } : { batches: Number(value) }); else setChefPortions(value); setChefResult(null); }} /></label>
-      {pinnedRecipe && !pinnedRecipe.servings && <p className="quantity-note">Yield unknown · use recipe batches in dinner amounts.</p>}
+      {pinnedRecipe && !pinnedRecipe.servings && <p className="quantity-note">Yield unknown. Use recipe batches in dinner amounts.</p>}
     </section>
   </details>;
   const chefComposerError = !pinnedRecipe && discoveryQuery && (chefResult || chefRefinements.length) && !isChefQuestion(query.trim()) && !queryRequestsRecipes(query.trim()) && query.trim().length > MAX_CHEF_REFINEMENT_LENGTH
@@ -1264,32 +1351,35 @@ export default function RagChefApp() {
   const completionValid = Boolean(completionMeal && completionMeal.id === completionMealId && completionMeal.status === "planned"
     && plannedDinnerFingerprint(completionMeal) === completionFingerprint
     && (!cooking || cookingSession && canCompleteCookingSession(cookingSession, completionMeal)));
+  const mealToComplete = completionDate && completionDate !== "unplanned" ? completionMeal ?? cookingSession?.plannedMeal : null;
+  const preview = pendingCompletion?.preview ?? (mealToComplete ? dinnerCompletionPreview(mealToComplete, kitchen.state.pantry, today) : null);
   const completionReview = completionDate === "unplanned" ? <section className="completion-review" aria-label="Complete cooking"><h2>Finished cooking?</h2><p>{cookingSession?.plannedMeal?.status === "cooked" ? "This dinner is already marked cooked. Your saved dinner and pantry stay unchanged." : "This recipe was not attached to a saved dinner. Your plan and pantry stay as entered."}</p><button className="secondary-button" onClick={() => setCompletionDate(null)}>Back to directions</button><button className="primary-button" onClick={async () => { if (await persistCookingSession(null)) { setCompletionDate(null); setCooking(false); } }}>Finish session</button></section>
-    : completionDate && (completionMeal || cookingSession?.plannedMeal) ? <DinnerCompletionReview
-      meal={completionMeal ?? cookingSession!.plannedMeal!} preview={pendingCompletion?.preview ?? consumptionPreview(completionMeal ?? cookingSession!.plannedMeal!, kitchen.state.pantry, today)} valid={completionValid}
-      deduct={deductStock} setDeduct={setDeductStock} confirm={confirmCompletion} cancel={() => setCompletionDate(null)} pending={Boolean(pendingCompletion)} retry={kitchen.retrySave} error={completionError} /> : null;
+    : mealToComplete && preview ? <DinnerCompletionReview
+      meal={mealToComplete} preview={preview} valid={completionValid}
+      deduct={deductStock} setDeduct={setDeductStock} confirm={() => confirmCompletion(preview)}
+      cancel={() => setCompletionDate(null)} cancelLabel={cooking ? "Back to directions" : "Back to Plan"}
+      pending={Boolean(pendingCompletion)} retry={kitchen.retrySave} error={completionError} /> : null;
 
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <button className="brand" onClick={() => navigate("chef")}>
-          <span className="brand-mark">R</span>
-          <span>
+        <div className="rail-masthead">
+          <button className="brand" onClick={() => navigate("chef")}>
+            <span className="brand-mark" aria-hidden="true">R</span>
             <strong>RAG Chef</strong>
-            <small>Cook with what you have</small>
-          </span>
-        </button>
+          </button>
+          <p>Cook with what you have</p>
+        </div>
 
         <nav className="side-nav" aria-label="Main navigation">
-          <NavButton active={view === "plan"} icon="▦" label="Plan" onClick={() => navigate("plan")} />
-          <NavButton active={view === "chef"} icon="✦" label="Chef" onClick={() => navigate("chef")} />
-          <NavButton active={view === "recipes"} icon="▤" label="Recipes" onClick={() => navigate("recipes")} />
-          <NavButton active={view === "shop"} icon="✓" label="Shopping" onClick={() => openShopping()} count={shoppingBadge} />
-          <NavButton active={view === "pantry"} icon="◌" label="Pantry" onClick={() => navigate("pantry")} count={pantryBadge} />
+          <NavButton active={view === "plan"} icon="plan" label="Plan" onClick={() => navigate("plan")} />
+          <NavButton active={view === "chef"} icon="chef" label="Chef" onClick={() => navigate("chef")} />
+          <NavButton active={view === "recipes"} icon="recipes" label="Recipes" onClick={() => navigate("recipes")} />
+          <NavButton active={view === "shop"} icon="shopping" label="Shopping" onClick={() => openShopping()} count={shoppingBadge} />
+          <NavButton active={view === "pantry"} icon="pantry" label="Pantry" onClick={() => navigate("pantry")} count={pantryBadge} />
         </nav>
 
         <div className="source-mini" id="source-note">
-          <span className="status-dot" />
           <div>
             <strong>Approved catalog</strong>
             <small>{hosted ? "Shared recipes + catalog fallback" : "Persistent recipes + local fallback"}</small>
@@ -1300,12 +1390,12 @@ export default function RagChefApp() {
       <main className="main-content">
         <header className="topbar">
           <div>
-            <h1 ref={pantryResultsHeading} tabIndex={showingPantryResults ? -1 : undefined}>{showingPantryResults ? pantryResultsTitle : viewTitle(view)}</h1>
+            <h1 ref={viewHeading} tabIndex={-1}>{showingPantryResults ? pantryResultsTitle : viewTitle(view)}</h1>
           </div>
           <div className="topbar-actions">
             <span className="save-indicator" role="status" title={kitchen.status}>{kitchen.saveState === "saved" ? "Saved" : kitchen.saveState === "loading" ? "Loading…" : kitchen.saveState === "saving" || kitchen.saveState === "pending" ? "Saving…" : kitchen.saveState === "offline" ? "Offline" : kitchen.saveState === "conflict" ? "Save conflict" : "Save failed"}</span>
             <ThemeToggle />
-            <button className="secondary-button" aria-label="Settings" aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}>⚙</button>
+            <button className="secondary-button settings-toggle" aria-label="Settings" aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}><KitchenIcon name="settings" /></button>
           </div>
         </header>
 
@@ -1329,8 +1419,40 @@ export default function RagChefApp() {
           <button className={kitchen.combineAvailable ? "secondary-button" : "primary-button"} onClick={() => kitchen.resolveConflict(true)}>Save this draft</button>
         </div>}
         {cookingStorageNotice && <p className="quantity-note" role="alert">{cookingStorageNotice}</p>}
-        {cookingSession && !cooking && <div className="inline-confirm" role="status"><span>{[cookingSession.timer, ...(cookingSession.extraTimers ?? [])].some(timer => timer.status === "finished") ? "Timer finished. " : "Saved cooking session: "}{cookingSession.recipe.title}</span><button className="primary-button" onClick={() => setCooking(true)}>Resume cooking</button><button className="secondary-button" onClick={() => persistCookingSession(null)}>Discard cooking session</button></div>}
-        {kitchen.recoveryCandidates.length > 0 && <details className="panel recovery-panel"><summary>Unsaved kitchens found ({kitchen.recoveryCandidates.length})</summary><p>Review a saved browser draft before replacing the kitchen in this tab. Other tabs keep their work.</p>{kitchen.recoveryCandidates.map((draft) => <article className="recovery-candidate" key={draft.id}><strong>{draft.updatedAt ? new Date(draft.updatedAt).toLocaleString() : "Time unknown"}</strong><p>{draft.pantryCount} pantry rows · {draft.mealCount} dinners</p><p className="quantity-note">Compared with this kitchen: {draft.differences.pantryAdded} pantry rows added, {draft.differences.pantryRemoved} removed, {draft.differences.pantryChanged} changed; {draft.differences.mealsAdded} dinners added, {draft.differences.mealsRemoved} removed, {draft.differences.mealsChanged} changed; {draft.differences.favoritesChanged} favorites changed; {draft.differences.personalAmountsChanged} personal amount sets changed; {draft.differences.shoppingCyclesChanged} purchase cycles changed; {draft.differences.shoppingPurchasesChanged} purchase receipts changed.{draft.differences.cookingProfileChanged && " Cooking preferences differ."}{!draft.differences.cookingProfileChanged ? "" : " Review allergies and equipment after recovery."}</p><div className="modal-actions"><button className="secondary-button" disabled={kitchen.busy} onClick={() => { if (kitchen.recoverDraft(draft.id)) setView("plan"); }}>Recover this draft</button><button className="text-button" disabled={kitchen.busy} onClick={() => kitchen.discardDraft(draft.id)}>Discard this draft</button></div></article>)}</details>}
+        {cookingSession && (
+          <CookingWorkspace
+            key={cookingSession.id}
+            session={cookingSession}
+            visible={cooking}
+            resume={() => setCooking(true)}
+            discard={() => setDiscardReview({ session: cookingSession, snapshot: renderedCookingSnapshot })}
+            chefBusy={askingChef}
+            chefUnavailable={kitchen.saveState === "saved" ? "" : kitchen.status}
+            chefError={chefError?.message ?? ""}
+            chefReply={chefResult?.resolvedContext?.purpose === "cooking" && chefResult.resolvedContext.recipeId === cookingSession.recipe.id
+              && chefResult.resolvedContext.mealId === cookingSession.plannedMeal?.id ? chefResult : null}
+            askChefStep={(question) => {
+              const sourceStep = cookingSourceStep(cookingSession.recipe, cookingSession.instructions, cookingSession.step);
+              const meal = cookingSession.plannedMeal;
+              if (pinnedRecipe?.id !== cookingSession.recipe.id || chefMealDate !== (meal?.date ?? null)) { setChefTurns([]); setChefResult(null); }
+              setChefFlow(current => ({ kind: "discussion", recipe: cookingSession.recipe, mealDate: meal?.date ?? null, date: meal?.date ?? today, origin: current.origin }));
+              setChefPortions(meal?.servings ? String(meal.servings) : "");
+              void Promise.all([chefRecipeHash(cookingSession.recipe), meal ? chefMealHash(meal) : Promise.resolve(undefined)]).then(([recipeHash, mealHash]) => askChef(question, { purpose: "cooking", recipeId: cookingSession.recipe.id, recipeHash, ...(mealHash ? { mealHash } : {}),
+                ...(sourceStep ? { stepEvidenceId: sourceStep } : {}), ...(meal ? { mealDate: meal.date, mealId: meal.id, targetDate: meal.date } : { targetDate: today }) }));
+            }}
+            onChange={persistCookingSession}
+            completionReview={completionReview ?? undefined}
+            finish={() => {
+              if (cookingSession.plannedMeal?.status === "planned") beginCompletion(cookingSession.plannedMeal);
+              else setCompletionDate("unplanned");
+            }}
+            close={() => {
+              if (pendingCompletion) return;
+              setCompletionDate(null); setCooking(false); setRecipeDrawer(null);
+            }}
+          />
+        )}
+        {kitchen.recoveryCandidates.length > 0 && <details className="panel recovery-panel"><summary>Unsaved kitchens found ({kitchen.recoveryCandidates.length})</summary><p>Review a saved browser draft before replacing the kitchen in this tab. Other tabs keep their work.</p>{kitchen.recoveryCandidates.map((draft) => <article className="recovery-candidate" key={draft.id}><strong>{draft.updatedAt ? new Date(draft.updatedAt).toLocaleString() : "Time unknown"}</strong><p>{draft.pantryCount} pantry rows, {draft.mealCount} dinners</p><p className="quantity-note">Compared with this kitchen: {draft.differences.pantryAdded} pantry rows added, {draft.differences.pantryRemoved} removed, {draft.differences.pantryChanged} changed; {draft.differences.mealsAdded} dinners added, {draft.differences.mealsRemoved} removed, {draft.differences.mealsChanged} changed; {draft.differences.favoritesChanged} favorites changed; {draft.differences.personalAmountsChanged} personal amount sets changed; {draft.differences.shoppingCyclesChanged} purchase cycles changed; {draft.differences.shoppingPurchasesChanged} purchase receipts changed.{draft.differences.cookingProfileChanged && " Cooking preferences differ."}{!draft.differences.cookingProfileChanged ? "" : " Review allergies and equipment after recovery."}</p><div className="modal-actions"><button className="secondary-button" disabled={kitchen.busy} onClick={() => { if (kitchen.recoverDraft(draft.id)) setView("plan"); }}>Recover this draft</button><button className="text-button" disabled={kitchen.busy} onClick={() => kitchen.discardDraft(draft.id)}>Discard this draft</button></div></article>)}</details>}
         <fieldset className="kitchen-workspace" disabled={!kitchen.ready}>
 
         {(view === "recipes" || view === "chef") && <>
@@ -1342,32 +1464,34 @@ export default function RagChefApp() {
 
         {view === "chef" && (<>
           <div className="discovery-navigation">
-            <button className="text-button flow-back" onClick={backFromChef}>{chefOrigin === "pantry" ? "← Back to pantry" : chefOrigin === "plan" ? "← Back to plan" : chefOrigin === "recipes" ? "← Back to Recipes" : "Browse recipes"}</button>
+            <button className="text-button flow-back" onClick={backFromChef}>{chefOrigin === "pantry" ? "Back to pantry" : chefOrigin === "plan" ? "Back to plan" : chefOrigin === "recipes" ? "Back to Recipes" : "Browse recipes"}</button>
             {chefOrigin === "plan" && <button className="text-button" onClick={() => navigate("recipes")}>Browse recipes</button>}
             {pinnedRecipe && chosenDinner && <button className="secondary-button" onClick={() => showDinner()}>Back to dinner</button>}
             {!showChosenDinner && (pinnedRecipe || discoveryQuery) && <button className="text-button" onClick={newDinnerSearch}>New dinner search</button>}
           </div>
-          {!pinnedRecipe && !useSoonResult && chefFlow.kind !== "pantry" && hydrated && kitchen.ready && <UseSoonSummary items={dateGroups.soon} pastCount={dateGroups.past.length} select={selectUseSoon} review={reviewPantry} />}
-          {showChosenDinner && chosenDinner ? <>
-            {dinnerContext}
+          {showChosenDinner && chosenDinner ? <div className="dinner-spread">
             {planningNotice && <p role="status">{planningNotice}</p>}
             <ChosenDinner key={chosenDinner.id} meal={chosenDinner} today={today} readiness={chosenReadiness}
+              focusOnMount={!cookingSession || Boolean(selectionDate || chefOrigin)}
               eligibility={chosenDinner.recipe ? eligibilityFor(chosenDinner.recipe) : undefined}
               patch={patch => patchDinner(chosenDinner.date, chosenDinner.id, patch)} cook={() => cookMeal(chosenDinner.date)} change={newDinnerSearch}
-              details={() => { setCookingMealDate(chosenDinner.date); setSelectedRecipe(chosenDinner.recipe ?? null); }}
+              details={() => { setCookingMealDate(chosenDinner.date); setRecipeDrawer(chosenDinner.recipe ? { recipe: chosenDinner.recipe } : null); }}
               shop={() => openShopping(chosenDinner)}
               undo={() => undoCooked(chosenDinner.date)}
+              favorite={kitchen.state.favoriteRecipeIds?.includes(chosenDinner.recipeId) ?? false}
+              toggleFavorite={() => toggleFavorite(chosenDinner.recipeId)}
               methods={chosenDinner.recipe ? instructionSections(chosenDinner.recipe) : []} methodsOpen={methodDate === chosenDinner.date}
               cancelMethod={() => setMethodDate(null)} selectMethod={index => {
                 if (!chosenDinner.recipe) return;
                 const method = instructionSections(chosenDinner.recipe)[index];
                 if (method) { setMethodDate(null); startCooking(chosenDinner.recipe, method.steps, method.title, chosenDinner); }
               }} />
-          </> : chefFlow.kind === "pantry" ? <PantryDinnerResults
+            <div className="dinner-margin">{dinnerContext}{useSoonSummary}</div>
+          </div> : chefFlow.kind === "pantry" ? <PantryDinnerResults
             context={dinnerContext} title={pantryResultsTitle}
             picks={pantryDinners.picks} matches={pantryDinners.matches} removePick={removeDinnerPick}
             catalogState={catalogState} change={() => navigate("pantry")} retry={() => void loadPlanningCatalog()}
-            browse={() => { setRecipeCollection("all"); setRecipeQuery(""); setCoreDinnersOnly(false); setMaxMinutes(""); setRecipeLimit(RECIPE_PAGE_SIZE); navigate("recipes"); }}
+            browse={() => { selectRecipeCollection("all"); setRecipeQuery(""); setCoreDinnersOnly(false); setMaxMinutes(""); navigate("recipes"); }}
             setup={catalogRecipes.length === 0 ? <CatalogSetup loaded={loadPlanningCatalog} /> : undefined}
             renderCard={candidate => <RecipeCard recipe={candidate.recipe} details={pantryDetails(candidate.recipe, selectedTonightPantry)} pantryFit={pantryRecipeFit(candidate.recipe, selectedTonightPantry, dinnerFreezerPantry)} pantryPicks={candidate} candidate={candidate} featured={false}
               metadata={metadataByRecipeId[candidate.recipe.id]} dietUnknowns={eligibilityFor(candidate.recipe).dietUnknowns}
@@ -1382,7 +1506,7 @@ export default function RagChefApp() {
                 dietUnknowns={candidate.eligibility.dietUnknowns} open={() => openRecipe(candidate.recipe)}
                 askAboutRecipe={() => focusChefRecipe(candidate.recipe)}
                 add={() => addRecipeToPlan(candidate.recipe)} addLabel={addDinnerLabel} />} />
-          </> : catalogState === "ready" && catalogRecipes.length === 0 && !pinnedRecipe ? <CatalogSetup loaded={loadPlanningCatalog} /> : <ChefView key={pinnedRecipe?.id ?? "discovery"} dinnerContext={dinnerContext}
+          </> : catalogState === "ready" && catalogRecipes.length === 0 && !pinnedRecipe ? <><CatalogSetup loaded={loadPlanningCatalog} />{useSoonSummary}</> : <ChefView key={pinnedRecipe?.id ?? "discovery"} dinnerContext={dinnerContext} useSoon={useSoonSummary}
             pinnedRecipe={pinnedRecipe}
             turns={chefTurns}
             refinements={pinnedRecipe ? [] : chefRefinements}
@@ -1402,9 +1526,13 @@ export default function RagChefApp() {
             refining={Boolean(discoveryQuery && (chefResult || chefRefinements.length))}
             cancelChef={() => { cancelChef(); setQuery(lastChefPrompt.current); }}
             chefResult={chefResult}
-            chefError={chefError?.message ?? ""}
-            retryChef={() => void askChef(chefError?.prompt ?? chefResult?.requestQuery ?? query)}
+            chefError={discoveryError?.message ?? ""}
+            retryChef={() => void askChef(discoveryError?.prompt ?? chefResult?.requestQuery ?? query)}
             recipes={visibleRecipes}
+            instantCandidates={instantCandidates}
+            rankingPending={Boolean(rankingOptions && !currentRanking)}
+            rankingError={currentRanking?.picks === null}
+            retryRanking={() => { setRanking(null); setRankingAttempt(previous => previous + 1); }}
             catalogState={catalogState}
             catalogEmpty={catalogRecipes.length === 0}
             retryCatalog={() => void loadPlanningCatalog()}
@@ -1413,8 +1541,8 @@ export default function RagChefApp() {
             addRecipeToPlan={addRecipeToPlan}
             addLabel={addDinnerLabel}
             detailsFor={(recipe) => pantryDetails(recipe, pantry)}
-            fitFor={!chefResult && !pinnedRecipe ? recipe => pantryRecipeFit(recipe, tonightPantry, freezerPantry) : undefined}
-            eligibilityFor={(recipe) => evaluateRecipeConstraints(recipe, metadataForRecipe(recipe), failedRequestConstraints)}
+            fitFor={instantScreen ? recipe => pantryRecipeFit(recipe, collectionPantry, dinnerFreezerPantry) : undefined}
+            eligibilityFor={(recipe) => evaluateRecipeConstraints(recipe, metadataForRecipe(recipe), instantScreen ? localConstraints : refinedConstraints)}
             metadataForRecipe={metadataForRecipe}
           />}
         </>)}
@@ -1444,7 +1572,7 @@ export default function RagChefApp() {
         {view === "recipes" && (
           <section className="recipe-section catalog-browser" aria-label="Recipe collection">
             <div className="recipe-collections" role="group" aria-label="Recipe collections">
-              {([["all", "All recipes"], ["everyday", "Everyday dinners"], ["favorites", "Favorites"], ["recent", "Cook again"]] as const).map(([value, label]) => <button key={value} className="secondary-button" aria-pressed={recipeCollection === value} onClick={() => { setRecipeCollection(value); setRecipeLimit(RECIPE_PAGE_SIZE); }}>{label}</button>)}
+              {([["all", "All recipes"], ["everyday", "Everyday dinners"], ["favorites", "Favorites"], ["recent", "Cook again"]] as const).map(([value, label]) => <button key={value} className="secondary-button" aria-pressed={recipeCollection === value} onClick={() => selectRecipeCollection(value)}>{label}</button>)}
             </div>
             <div className="catalog-search panel">
               <label htmlFor="recipe-search">Search recipes</label>
@@ -1452,15 +1580,19 @@ export default function RagChefApp() {
                 <input id="recipe-search" type="search" placeholder="Recipe name or ingredient…" value={recipeQuery} onChange={event => { setRecipeQuery(event.target.value); setRecipeLimit(RECIPE_PAGE_SIZE); }} />
                 <button className="secondary-button" disabled={!recipeQuery} onClick={() => { setRecipeQuery(""); setRecipeLimit(RECIPE_PAGE_SIZE); }}>Clear search</button>
               </div>
-              <div className="catalog-filters">
-                <div><label><input type="checkbox" aria-describedby="reviewed-dinners-help" checked={coreDinnersOnly} onChange={event => { setCoreDinnersOnly(event.target.checked); setRecipeLimit(RECIPE_PAGE_SIZE); }} />Reviewed dinners</label>
-                  {catalogState === "ready" && <p id="reviewed-dinners-help" className="quantity-note">{reviewedDinnerCount} reviewed {reviewedDinnerCount === 1 ? "dinner matches" : "dinners match"} these filters. Main dishes may still need amount or diet review.</p>}
+              <details className="catalog-filter-options">
+                <summary><span>Filters</span>{(coreDinnersOnly || timeLimit !== null || pantryFilterActive) && <small>{[coreDinnersOnly && "Reviewed dinners", timeLimit !== null && `Up to ${timeLimit} min`, pantryFilterActive && "Pantry covers all amounts"].filter(Boolean).join(", ")}</small>}</summary>
+                <div className="catalog-filters">
+                  {familiarCollection && <div><label><input type="checkbox" checked={pantryCoveredOnly} onChange={event => { setPantryCoveredOnly(event.target.checked); setRecipeLimit(RECIPE_PAGE_SIZE); }} />Pantry covers all amounts</label></div>}
+                  <div><label><input type="checkbox" aria-describedby="reviewed-dinners-help" checked={coreDinnersOnly} onChange={event => { setCoreDinnersOnly(event.target.checked); setRecipeLimit(RECIPE_PAGE_SIZE); }} />Reviewed dinners</label>
+                    {catalogState === "ready" && <p id="reviewed-dinners-help" className="quantity-note">{reviewedDinnerCount} reviewed {reviewedDinnerCount === 1 ? "dinner matches" : "dinners match"} these filters. Main dishes may still need amount or diet review.</p>}
+                  </div>
+                  <div><label>Maximum total minutes<input type="number" min="1" max="1440" placeholder="Any" value={maxMinutes} aria-describedby="verified-times-help" onChange={event => { setMaxMinutes(event.target.value); setRecipeLimit(RECIPE_PAGE_SIZE); }} /></label>
+                    {catalogState === "ready" && <p id="verified-times-help" className="quantity-note">{verifiedTimeRecipes.length} of {browserMatches.length} matching recipes have verified total cooking times.</p>}
+                    {timeLimit !== null && <><p className="quantity-note">Time filtering includes source-backed total times only. Recipes with unknown times are hidden.</p><button className="text-button" onClick={() => { setMaxMinutes(""); setRecipeLimit(RECIPE_PAGE_SIZE); }}>Clear time limit</button></>}
+                  </div>
                 </div>
-                <div><label>Maximum total minutes<input type="number" min="1" max="1440" placeholder="Any" value={maxMinutes} aria-describedby="verified-times-help" onChange={event => { setMaxMinutes(event.target.value); setRecipeLimit(RECIPE_PAGE_SIZE); }} /></label>
-                  {catalogState === "ready" && <p id="verified-times-help" className="quantity-note">{verifiedTimeRecipes.length} of {browserMatches.length} matching recipes have verified total cooking times.</p>}
-                  {timeLimit !== null && <><p className="quantity-note">Time filtering includes source-backed total times only. Recipes with unknown times are hidden.</p><button className="text-button" onClick={() => { setMaxMinutes(""); setRecipeLimit(RECIPE_PAGE_SIZE); }}>Clear time limit</button></>}
-                </div>
-              </div>
+              </details>
             </div>
             {recipeCollection === "everyday" && <p className="quantity-note">Eight familiar dinners with preparation from scratch. Original recipes, not kitchen-tested; total times are unmeasured. Save the ones you enjoy to Favorites.</p>}
             {catalogState === "ready" && catalogRecipes.length > 0 && recipeCollection === "everyday" && missingEverydayRecipeCount(catalogRecipes) > 0 && <CatalogSetup expand loaded={loadPlanningCatalog} />}
@@ -1470,13 +1602,14 @@ export default function RagChefApp() {
             {catalogState === "loading" ? <div className="empty-state" role="status"><strong>Loading your recipe collection…</strong></div>
               : catalogState === "error" ? <div className="empty-state" role="alert"><strong>The recipe collection could not load.</strong><p>Your saved dinners are unchanged. Retry to browse the approved catalog.</p><button className="primary-button" onClick={() => void loadPlanningCatalog()}>Retry recipes</button></div>
               : <>
-                <p className="catalog-count" role="status">{browserResults.length} of {browseCatalog.length} recipes{browserResults.length > recipeLimit ? ` · Showing ${recipeLimit}` : ""}</p>
+                <p className="catalog-count" role="status">{browserResults.length} of {collectionCatalog.length} {collectionCatalog.length === 1 ? "recipe" : "recipes"}{browserResults.length > recipeLimit ? `, showing ${recipeLimit}` : ""}</p>
                 {(profile.allergies.length > 0 || constraints.diets.length > 0 || constraints.equipmentSpecified) && <p className="quantity-note">{catalogRecipes.length - browseCatalog.length} recipes hidden by your saved diet, allergy or equipment requirements. Unknown dietary suitability stays visible with a label. Always check source ingredients and labels; recipes are not allergy-certified.</p>}
                 {catalogRecipes.length === 0 ? <CatalogSetup loaded={loadPlanningCatalog} />
-                  : browserResults.length === 0 ? recipeCollection === "everyday" && missingEverydayRecipeCount(catalogRecipes) === 8 ? null : <div className="empty-state"><strong>{browserEmptyTitle}</strong><p>{browserEmptyMessage}</p></div>
+                  : browserResults.length === 0 ? recipeCollection === "everyday" && missingEverydayRecipeCount(catalogRecipes) === 8 ? null : <div className="empty-state"><strong>{browserEmptyTitle}</strong><p>{browserEmptyMessage}</p>
+                      {pantryHidesMatches && <button className="secondary-button" onClick={() => { setPantryCoveredOnly(false); setRecipeLimit(RECIPE_PAGE_SIZE); }}>Clear pantry filter</button>}</div>
                   : <div className="recipe-grid">{browserResults.slice(0, recipeLimit).map((recipe) => <RecipeCard key={recipe.id} recipe={recipe} metadata={metadataByRecipeId[recipe.id]} details={pantryDetails(recipe, pantry)}
-                    pantryFit={recipeCollection === "everyday" ? pantryRecipeFit(recipe, everydayPantry, dinnerFreezerPantry) : pantryRecipeFit(recipe, pantry)}
-                    candidate={recipeCollection === "everyday" ? everydayCandidatesById.get(recipe.id) : undefined}
+                    pantryFit={measuredCollection ? pantryRecipeFit(recipe, collectionPantry, dinnerFreezerPantry) : pantryRecipeFit(recipe, pantry)}
+                    candidate={collectionCandidatesById.get(recipe.id)}
                     dietUnknowns={eligibilityFor(recipe).dietUnknowns} featured={false} open={() => openRecipe(recipe)} add={() => addRecipeToPlan(recipe)} addLabel={recipeCollection === "recent" ? addDinnerLabel.replace("Choose", "Cook again") : addDinnerLabel} favorite={kitchen.state.favoriteRecipeIds?.includes(recipe.id)} toggleFavorite={() => toggleFavorite(recipe.id)} />)}</div>}
                 {browserResults.length > recipeLimit && <div className="catalog-more"><button className="secondary-button" onClick={() => setRecipeLimit((limit) => limit + RECIPE_PAGE_SIZE)}>Show more</button></div>}
               </>}
@@ -1506,7 +1639,7 @@ export default function RagChefApp() {
             generatePlan={generatePlan}
             preferReviewedMains={preferReviewedMains}
             setPreferReviewedMains={setPreferReviewedMains}
-            openMeal={(date) => { const meal = kitchen.state.meals[date]; if (meal?.recipe) { setCookingMealDate(date); setSelectedRecipe(meal.recipe); } }}
+            openMeal={(date) => { const meal = kitchen.state.meals[date]; if (meal?.recipe) { setCookingMealDate(date); setRecipeDrawer({ recipe: meal.recipe }); } }}
             markCooked={date => beginCompletion(kitchen.state.meals[date])}
             undoCooked={undoCooked}
             goShopping={() => openShopping()}
@@ -1514,14 +1647,16 @@ export default function RagChefApp() {
           />
         )}
 
-        {view === "shop" && (<>
-          {purchaseNotice && <p role="status">{purchaseNotice}</p>}
+        {view === "shop" && (
           <DurableShoppingView
             items={visibleShoppingItems}
             dinnerHeadingRef={shoppingDinnerHeading}
             dinnerContext={shoppingMeal && shoppingDinner ? {
               date: shoppingMeal.date, title: shoppingMeal.title, scope: shoppingDinner.scope,
-              setScope: scope => setShoppingDinner({ ...shoppingDinner, scope }),
+              setScope: scope => {
+                if (scope !== shoppingDinner.scope) setConfirmedPurchaseBatchId(null);
+                setShoppingDinner({ ...shoppingDinner, scope });
+              },
               backToDinner: () => showDinner(shoppingMeal.date),
             } : undefined}
             checked={kitchen.state.shoppingChecked}
@@ -1529,7 +1664,11 @@ export default function RagChefApp() {
             command={kitchen.command}
             hasPlan={weekMeals.length > 0}
             week={week}
-            purchaseAction={boughtForReview.length ? <button className="primary-button" onClick={() => { setPurchaseNotice(""); setPurchaseItems(boughtForReview); }}>Add bought items to pantry</button> : undefined}
+            confirmedPurchase={confirmedPurchase}
+            purchaseAction={boughtForReview.length ? <>
+              <button className="primary-button" aria-describedby="purchase-review-count" onClick={() => { setConfirmedPurchaseBatchId(null); setPurchaseItems(boughtForReview); }}>Add bought items to pantry</button>
+              <small id="purchase-review-count">{boughtForReview.length} bought {boughtForReview.length === 1 ? "item" : "items"} to review</small>
+            </> : undefined}
             purchaseHistory={weekPurchases.length ? <details className="purchase-history"><summary>Pantry additions ({weekPurchases.length})</summary>
               {weekPurchases.slice().reverse().map((purchase) => {
                 const problem = purchaseUndoProblem(kitchen.state, purchase);
@@ -1539,7 +1678,7 @@ export default function RagChefApp() {
             goPlan={() => setView("plan")}
             reviewMeal={reviewMeal}
           />
-        </>)}
+        )}
 
         {view === "settings" && (
           <SettingsView
@@ -1569,11 +1708,11 @@ export default function RagChefApp() {
       </main>
 
       <nav ref={mobileNavRef} className="mobile-nav" aria-label="Main navigation">
-        <NavButton active={view === "plan"} icon="▦" label="Plan" onClick={() => navigate("plan")} />
-        <NavButton active={view === "chef"} icon="✦" label="Chef" onClick={() => navigate("chef")} />
-        <NavButton active={view === "recipes"} icon="▤" label="Recipes" onClick={() => navigate("recipes")} />
-        <NavButton active={view === "shop"} icon="✓" label="Shopping" onClick={() => openShopping()} count={shoppingBadge} />
-        <NavButton active={view === "pantry"} icon="◌" label="Pantry" onClick={() => navigate("pantry")} count={pantryBadge} />
+        <NavButton active={view === "plan"} icon="plan" label="Plan" onClick={() => navigate("plan")} />
+        <NavButton active={view === "chef"} icon="chef" label="Chef" onClick={() => navigate("chef")} />
+        <NavButton active={view === "recipes"} icon="recipes" label="Recipes" onClick={() => navigate("recipes")} />
+        <NavButton active={view === "shop"} icon="shopping" label="Shopping" onClick={() => openShopping()} count={shoppingBadge} />
+        <NavButton active={view === "pantry"} icon="pantry" label="Pantry" onClick={() => navigate("pantry")} count={pantryBadge} />
       </nav>
 
       {pantryPreview && <PantryImportPreview rows={pantryPreview} pantry={kitchen.state.pantry} change={rows => { setPantryPreview(rows); setPantryError(""); }} submitError={pantryError} close={() => setPantryPreview(null)} disabled={!kitchen.ready || Boolean(kitchen.conflict)} editExisting={(id) => { setPantryPreview(null); reviewPantry("all", id); }} confirm={() => {
@@ -1601,7 +1740,7 @@ export default function RagChefApp() {
         {selectionNotice && <p role="alert" className="field-error">{selectionNotice}</p>}
         <p>Replace {kitchen.state.meals[pendingChoice.date]?.title} on {dateLabel(pendingChoice.date)} with {pendingCandidate?.recipe.title ?? pendingChoice.recipe.title}?</p>
         {pendingPreviewChanged && <p role="status">Your kitchen changed. The dinner estimate below has been refreshed; review it before replacing.</p>}
-        {pendingCandidate && <DinnerEstimate {...pendingCandidate} />}
+        {pendingCandidate && <DinnerEstimate compact {...pendingCandidate} />}
         {pendingChoice.preview && !pendingCandidate && <p role="alert">This choice is no longer available. Keep your current dinner and review the refreshed choices.</p>}
         {dinnerSelectionStatus(kitchen.state.meals, pendingChoice.date, pendingChoice.expectedId) !== "available" && <p>This dinner changed or became locked or cooked. Cancel and choose again.</p>}
         <div className="modal-actions"><button className="secondary-button" onClick={() => setPendingChoice(null)}>Keep current dinner</button>
@@ -1629,53 +1768,33 @@ export default function RagChefApp() {
           chefResult={chefResult}
           eligibility={eligibilityFor(selectedRecipe)}
           metadata={metadataForRecipe(selectedRecipe)}
-          close={() => setSelectedRecipe(null)}
+          close={() => setRecipeDrawer(null)}
           askAboutRecipe={() => focusChefRecipe(selectedRecipe, cookingMealDate ?? undefined)}
           addToPlan={() => addRecipeToPlan(selectedRecipe)}
-          addLabel={addDinnerLabel}
-          selectionError={selectionNotice}
+          addLabel={drawerInstant && drawerInstant.date !== today ? `Choose for ${dateLabel(drawerInstant.date, { weekday: "long" })}` : addDinnerLabel}
+          selectionError={drawerInstant && !drawerInstantCandidate ? "This choice is no longer available. Review the refreshed dinner choices." : selectionNotice}
+          selectionUnavailable={Boolean(drawerInstant && !drawerInstantCandidate)}
           start={(steps, method) => void startCooking(selectedRecipe, steps, method)}
         />
       )}
 
-      {cookingSession && (
-        <CookingWorkspace
-          key={cookingSession.id}
-          session={cookingSession}
-          visible={cooking}
-          chefBusy={askingChef}
-          chefUnavailable={kitchen.saveState === "saved" ? "" : kitchen.status}
-          chefError={chefError?.message ?? ""}
-          chefReply={chefResult?.resolvedContext?.purpose === "cooking" && chefResult.resolvedContext.recipeId === cookingSession.recipe.id
-            && chefResult.resolvedContext.mealId === cookingSession.plannedMeal?.id ? chefResult : null}
-          askChefStep={(question) => {
-            const sourceStep = cookingSourceStep(cookingSession.recipe, cookingSession.instructions, cookingSession.step);
-            const meal = cookingSession.plannedMeal;
-            if (pinnedRecipe?.id !== cookingSession.recipe.id || chefMealDate !== (meal?.date ?? null)) { setChefTurns([]); setChefResult(null); }
-            setChefFlow(current => ({ kind: "discussion", recipe: cookingSession.recipe, mealDate: meal?.date ?? null, date: meal?.date ?? today, origin: current.origin }));
-            setChefPortions(meal?.servings ? String(meal.servings) : "");
-            void Promise.all([chefRecipeHash(cookingSession.recipe), meal ? chefMealHash(meal) : Promise.resolve(undefined)]).then(([recipeHash, mealHash]) => askChef(question, { purpose: "cooking", recipeId: cookingSession.recipe.id, recipeHash, ...(mealHash ? { mealHash } : {}),
-              ...(sourceStep ? { stepEvidenceId: sourceStep } : {}), ...(meal ? { mealDate: meal.date, mealId: meal.id, targetDate: meal.date } : { targetDate: today }) }));
-          }}
-          onChange={persistCookingSession}
-          completionReview={completionReview ?? undefined}
-          finish={() => {
-            if (cookingSession.plannedMeal?.status === "planned") beginCompletion(cookingSession.plannedMeal);
-            else setCompletionDate("unplanned");
-          }}
-          close={() => {
-            if (pendingCompletion) return;
-            setCompletionDate(null); setCooking(false); setSelectedRecipe(null);
-          }}
-        />
-      )}
+      {discardReview && discardReview.session === cookingSession && <DiscardCookingDialog
+        session={discardReview.session}
+        close={() => setDiscardReview(null)}
+        confirm={async () => {
+          if (await saveCookingSnapshot(null, discardReview.snapshot)) {
+            setDiscardReview(null);
+            requestAnimationFrame(() => viewHeading.current?.focus());
+          }
+        }}
+      />}
       {cookingConflict && <Modal className="kitchen-modal-backdrop" label="Cooking progress changed" close={() => { if (!cookingResolution.current) setCookingConflict(null); }}><section className="panel kitchen-modal"><h2>Keep your unsaved cooking progress?</h2><p>This tab has progress that could not be saved. Another tab saved a different session. Choose which progress to keep.</p><div className="modal-actions"><button className="secondary-button" disabled={cookingResolving} onClick={() => { if (cookingResolution.current) return; cookingUnsaved.current = false; setCookingConflict(null); adoptCookingSnapshot(cookingConflict.stored); }}>Use saved session</button><button className="primary-button" disabled={cookingResolving} onClick={async () => {
         if (cookingResolution.current) return;
         cookingResolution.current = true; setCookingResolving(true);
         try { await persistCookingSession(cookingSession, cookingConflict.stored); }
         finally { cookingResolution.current = false; setCookingResolving(false); }
       }}>Keep this tab’s progress</button></div></section></Modal>}
-      {pendingCookingStart && <Modal className="kitchen-modal-backdrop" label="Replace cooking session" close={() => setPendingCookingStart(null)}><section className="panel kitchen-modal"><h2>Keep your current cooking session?</h2><p>{cookingSession?.recipe.title} has saved progress{cookingSession && cookingHasRunningTimer(cookingSession) ? " and running timers" : ""}. Starting {pendingCookingStart.recipe.title} will replace that progress and all timers.</p><div className="modal-actions"><button className="secondary-button" onClick={() => setPendingCookingStart(null)}>Keep current session</button><button className="primary-button" onClick={async () => { if (await persistCookingSession(pendingCookingStart)) { setPendingCookingStart(null); setSelectedRecipe(null); setCooking(true); } }}>Replace cooking session</button></div></section></Modal>}
+      {pendingCookingStart && <Modal className="kitchen-modal-backdrop" label="Replace cooking session" close={() => setPendingCookingStart(null)}><section className="panel kitchen-modal"><h2>Keep your current cooking session?</h2><p>{cookingSession?.recipe.title} has saved progress{cookingSession && cookingHasRunningTimer(cookingSession) ? " and running timers" : ""}. Starting {pendingCookingStart.recipe.title} will replace that progress and all timers.</p><div className="modal-actions"><button className="secondary-button" onClick={() => setPendingCookingStart(null)}>Keep current session</button><button className="primary-button" onClick={async () => { if (await persistCookingSession(pendingCookingStart)) { setPendingCookingStart(null); setRecipeDrawer(null); setCooking(true); } }}>Replace cooking session</button></div></section></Modal>}
     </div>
   );
 }
@@ -1688,7 +1807,7 @@ function NavButton({
   count,
 }: {
   active: boolean;
-  icon: string;
+  icon: KitchenIconName;
   label: string;
   onClick: () => void;
   count?: { value: number; text: string };
@@ -1696,7 +1815,7 @@ function NavButton({
   return (
     <button className={`nav-button ${active ? "active" : ""}`} aria-current={active ? "page" : undefined}
       aria-label={count?.value ? `${label}, ${count.text}` : label} onClick={onClick}>
-      <span className="nav-icon" aria-hidden="true">{icon}</span>
+      <span className="nav-icon" aria-hidden="true"><KitchenIcon name={icon} /></span>
       <span>{label}</span>
       {count?.value ? <span className="nav-count" aria-hidden="true">{count.value}</span> : null}
     </button>
@@ -1715,7 +1834,7 @@ function viewTitle(view: View) {
 }
 
 function ChefView({
-  dinnerContext, pinnedRecipe, turns, refinements, changeRefinements,
+  dinnerContext, useSoon, pinnedRecipe, turns, refinements, changeRefinements,
   pantry,
   pantryItems,
   pantryDraft,
@@ -1732,7 +1851,7 @@ function ChefView({
   chefResult,
   chefError,
   retryChef,
-  recipes,
+  recipes, instantCandidates, rankingPending, rankingError, retryRanking,
   catalogState,
   catalogEmpty,
   retryCatalog,
@@ -1746,6 +1865,7 @@ function ChefView({
   metadataForRecipe,
 }: {
   dinnerContext: React.ReactNode;
+  useSoon: React.ReactNode;
   pinnedRecipe: Recipe | null;
   turns: Array<{ query: string; answer: string }>;
   refinements: string[];
@@ -1768,6 +1888,10 @@ function ChefView({
   chefError: string;
   retryChef: () => void;
   recipes: Recipe[];
+  instantCandidates: DinnerCandidate[] | null;
+  rankingPending: boolean;
+  rankingError: boolean;
+  retryRanking: () => void;
   catalogState: "loading" | "ready" | "error";
   catalogEmpty: boolean;
   retryCatalog: () => void;
@@ -1791,35 +1915,86 @@ function ChefView({
   }, [chefResult]);
   useEffect(() => { if (pinnedRecipe) inputRef.current?.focus(); }, [pinnedRecipe]);
 
+  const localPicks = instantCandidates !== null;
+  const chefErrorNotice = chefError && <section className="inline-confirm chef-error" role="alert"><div><strong>Chef is unavailable</strong><p>{chefError}</p>{localPicks && recipes.length > 0 && <p>Your local pantry picks are still available below.</p>}</div><button className="secondary-button" disabled={askingChef} onClick={retryChef}>Retry Chef</button></section>;
+  const recipeSection = !askingChef && (!chefResult || chefResult.recommendations.length > 0 && recipes.length > 0) && <section className="recipe-section">
+    <div className="section-heading">
+      <div>
+        <h3>{chefResult ? "Your chef’s shortlist" : pantry.length ? "Pantry picks" : "Dinner ideas"}</h3>
+        {chefResult?.retrieval && <p>{chefResult.retrieval.catalogCount} approved recipes searched. {chefResult.generation === "ai" ? "Chef recommendations" : "catalog suggestions"}</p>}
+      </div>
+    </div>
+
+    <div className="recipe-grid">
+      {recipes.slice(0, 3).map((recipe, index) => (
+        <RecipeCard
+          key={recipe.id}
+          recipe={recipe}
+          details={detailsFor(recipe)}
+          pantryFit={fitFor?.(recipe)}
+          dietUnknowns={eligibilityFor(recipe).dietUnknowns}
+          recommendation={chefResult?.recommendations.find((item) => item.recipeId === recipe.id)}
+          readiness={chefResult?.readinessByRecipeId?.[recipe.id]}
+          evidence={chefResult ? recipeEvidenceExcerpt(chefResult, recipe) : undefined}
+          metadata={metadataForRecipe(recipe)}
+          candidate={instantCandidates?.[index]}
+          featured={index === 0}
+          open={() => openRecipe(recipe)}
+          askAboutRecipe={() => askAboutRecipe(recipe)}
+          add={() => addRecipeToPlan(recipe)}
+          addLabel={addLabel}
+        />
+      ))}
+    </div>
+    {!chefResult && catalogState === "loading" ? <div className="empty-state" role="status"><strong>Loading your recipe collection…</strong></div>
+      : !chefResult && catalogState === "error" ? <div className="empty-state" role="alert"><strong>The recipe collection could not load.</strong><p>Your saved dinners are unchanged.</p><button className="primary-button" onClick={retryCatalog}>Retry recipes</button></div>
+      : localPicks && rankingPending ? <div className="empty-state" role="status"><strong>Checking pantry amounts for dinner…</strong></div>
+      : localPicks && rankingError ? <div className="empty-state" role="alert"><strong>Dinner estimates could not load.</strong><button className="secondary-button" onClick={retryRanking}>Retry dinner estimates</button></div>
+      : localPicks && chefError && !recipes.length ? <div className="empty-state"><strong>No local dinner fits this request.</strong><p>Start a new dinner search or adjust your requirements.</p></div>
+      : !chefResult && !recipes.length ? <div className="empty-state"><strong>{catalogEmpty ? "Your recipe collection is empty." : "Your saved exclusions hide the available recipes."}</strong><p>{catalogEmpty ? "Import approved recipes to see dinner ideas." : "Keep your exclusions and review the available recipe collection."}</p></div>
+      : !recipes.length && (
+      <div className="empty-state">
+        <strong>{chefResult?.outcome === "no_match" ? "No relevant recipe found." : "No recipes to show."}</strong>
+        <p>{chefResult?.outcome === "constraints_unsatisfied" ? "Keep your exclusions and review the available recipe collection." : "Try a different dish or a broader dinner request."}</p>
+      </div>
+    )}
+  </section>;
+
   return (
     <>
-      {dinnerContext}
-      <section className={`chef-search ${chefResult || pinnedRecipe ? "has-results" : ""}`} aria-label="Ask Chef">
-        {!chefResult && !pinnedRecipe && !refining && <div className="chef-welcome"><h2>What would you like to cook?</h2><p>Tell Chef what you want to make or which ingredients you want to use.</p></div>}
-        {pinnedRecipe && <strong className="chef-topic">Questions about {pinnedRecipe.title}</strong>}
-        {!pinnedRecipe && refining && <strong className="chef-refinement-title">Refine your dinner ideas</strong>}
-        <form className="chef-composer" onSubmit={(event) => { event.preventDefault(); void askChef(query); }}>
-          <label htmlFor="chef-query">{pinnedRecipe ? "Follow-up question" : "Dinner request"}</label>
-          <textarea ref={inputRef} id="chef-query" value={query} rows={2} maxLength={1000}
-            aria-invalid={Boolean(composerError)} aria-describedby={`chef-question-help${composerError ? " chef-composer-error" : ""}`}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && query.trim()) { event.preventDefault(); void askChef(query); } }}
-            placeholder={pinnedRecipe ? "e.g. What does step 1 mean?" : refining ? "e.g. Without fish, vegetarian, or within 30 minutes" : "e.g. What can I cook with rice and tomatoes?"} />
-          <p className="quantity-note chef-question-help" id="chef-question-help">{pinnedRecipe
-            ? "Ask about ingredients, a numbered step, or a substitution. Use New dinner search when you want a different meal."
-            : refining ? "Add a requirement to narrow these ideas. For cooking questions, choose Ask about this recipe on a card."
-            : "Include what you want to use and any requirements, such as vegetarian or without an oven. Leave this blank to use your saved pantry."}</p>
-          <div className="composer-bottom"><span>{pinnedRecipe ? "Answers stay with this recipe" : pantry.length ? `${pantry.length} pantry ingredients · Sources included` : "No pantry items yet — you can still choose dinner."}</span>
-            <button className="primary-button" disabled={askingChef || Boolean(composerError) || Boolean((pinnedRecipe || refining) && !query.trim())}>{askingChef ? "Checking recipes…" : pinnedRecipe ? "Ask recipe question" : refining ? "Update dinner ideas" : "Find my dinner"}</button>
-            {askingChef && <button className="secondary-button" type="button" onClick={cancelChef}>Cancel request</button>}
-          </div>
-          {composerError && <p id="chef-composer-error" role="alert">{composerError}</p>}
-        </form>
-        {refinements.length > 0 && <div className="chip-row chef-refinements" aria-label="Dinner refinements">{refinements.map((filter) => <button className="ingredient-chip" key={filter} onClick={() => changeRefinements(refinements.filter((item) => item !== filter))} aria-label={`Remove refinement ${filter}`}>{filter} ×</button>)}</div>}
-        {!pinnedRecipe && refinements.length >= 6 && <p className="quantity-note">Six refinements are active. Remove one or start a new dinner search to change these choices. You can still ask a recipe question.</p>}
-      </section>
+      <div className={localPicks ? "dinner-spread chef-first-picks" : "dinner-spread"}>
+        <section className={`chef-search ${chefResult || pinnedRecipe ? "has-results" : ""}`} aria-label="Ask Chef">
+          {!chefResult && !pinnedRecipe && !refining && <div className="chef-welcome"><h2>What would you like to cook?</h2></div>}
+          {pinnedRecipe && <strong className="chef-topic">Questions about {pinnedRecipe.title}</strong>}
+          {!pinnedRecipe && refining && <strong className="chef-refinement-title">Refine your dinner ideas</strong>}
+          <form className="chef-composer" onSubmit={(event) => { event.preventDefault(); void askChef(query); }}>
+            <label htmlFor="chef-query">{pinnedRecipe ? "Follow-up question" : "Dinner request"}</label>
+            <textarea ref={inputRef} id="chef-query" value={query} rows={2} maxLength={1000}
+              aria-invalid={Boolean(composerError)} aria-describedby={`chef-question-help${composerError ? " chef-composer-error" : ""}`}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && query.trim()) { event.preventDefault(); void askChef(query); } }}
+              placeholder={pinnedRecipe ? "e.g. What does step 1 mean?" : refining ? "e.g. Without fish, vegetarian, or within 30 minutes" : "e.g. What can I cook with rice and tomatoes?"} />
+            <p className="quantity-note chef-question-help" id="chef-question-help">{pinnedRecipe
+              ? "Ask about ingredients, a numbered step, or a substitution. Use New dinner search when you want a different meal."
+              : refining ? "Add a requirement to narrow these ideas. For cooking questions, choose Ask about this recipe on a card."
+              : "Include any requirements, or leave this blank to use your pantry."}</p>
+            <div className="composer-bottom"><span>{pinnedRecipe ? "Answers stay with this recipe" : pantry.length ? `${pantry.length} ${pantry.length === 1 ? "ingredient" : "ingredients"} in your pantry` : "No pantry items yet. You can still choose dinner."}</span>
+              <button className="primary-button" disabled={askingChef || Boolean(composerError) || Boolean((pinnedRecipe || refining) && !query.trim())}>{askingChef ? "Checking recipes…" : pinnedRecipe ? "Ask recipe question" : refining ? "Update dinner ideas" : "Find my dinner"}</button>
+              {askingChef && <button className="secondary-button" type="button" onClick={cancelChef}>Cancel request</button>}
+            </div>
+            {composerError && <p id="chef-composer-error" role="alert">{composerError}</p>}
+          </form>
+          {refinements.length > 0 && <div className="chip-row chef-refinements" aria-label="Dinner refinements">{refinements.map((filter) => <button className="ingredient-chip" key={filter} onClick={() => changeRefinements(refinements.filter((item) => item !== filter))} aria-label={`Remove refinement ${filter}`}>{filter} ×</button>)}</div>}
+          {!pinnedRecipe && refinements.length >= 6 && <p className="quantity-note">Six refinements are active. Remove one or start a new dinner search to change these choices. You can still ask a recipe question.</p>}
+        </section>
+        <div className="dinner-margin">{dinnerContext}{!localPicks && useSoon}</div>
+        {localPicks && <>
+          <div className="chef-first-results">{chefErrorNotice}{recipeSection}</div>
+          <div className="dinner-margin chef-first-use-soon">{useSoon}</div>
+        </>}
+      </div>
       {askingChef && <p className="grounding-intro" role="status">Searching recipes and checking their sources…</p>}
-      {chefError && <section className="inline-confirm chef-error" role="alert"><div><strong>Chef is unavailable</strong><p>{chefError}</p><p>Your local pantry picks are still available below.</p></div><button className="secondary-button" disabled={askingChef} onClick={retryChef}>Retry Chef</button></section>}
+      {!localPicks && chefErrorNotice}
       {chefResult && (
         <section ref={answerRef} tabIndex={-1} className="chef-answer" aria-live="polite" aria-label="Chef answer">
           <div className="chef-stamp">{chefResult.answerKind === "planning_quantities" ? "Dinner amounts" : chefResult.answerKind === "cooking_technique" ? "Cooking reference" : chefResult.generation === "ai" ? "AI + sources" : "Catalog results"}</div>
@@ -1829,57 +2004,19 @@ function ChefView({
             {chefResult.answerKind !== "cooking_technique" && (chefResult.answerKind !== "planning_quantities" || chefResult.answerStatus !== "answered") && <p>{chefResult.answer}</p>}
             <CookingTechniqueReferences guides={chefResult.cookingTechniques} />
             {chefResult.answerStatus === "unsupported" && <strong className="answer-status">Question not established by this source</strong>}
-            {chefResult.answerStatus === "unverified" && <><strong className="answer-status">AI answer withheld · Check original evidence</strong><button className="secondary-button" disabled={askingChef} onClick={retryChef}>Retry answer</button></>}
+            {chefResult.answerStatus === "unverified" && <><strong className="answer-status">AI answer withheld. Check original evidence.</strong><button className="secondary-button" disabled={askingChef} onClick={retryChef}>Retry answer</button></>}
             {chefResult.answerStatus === "needs_clarification" && <strong className="answer-status">{chefResult.answerKind === "planning_quantities" ? "Clarify the ingredient or review its amount" : "Choose a recipe or clarify your question"}</strong>}
-            {chefResult.chefChanges.map((change, index) => <div className="advisory-change" key={index}><strong>Suggested change — original recipe unchanged</strong><p>{change.change}</p><small>{change.reason}</small></div>)}
+            {chefResult.chefChanges.map((change, index) => <div className="advisory-change" key={index}><strong>Suggested change. Original recipe unchanged.</strong><p>{change.change}</p><small>{change.reason}</small></div>)}
             {chefResult.warnings.map((warning) => <small key={warning}>{warning}</small>)}
           </div>
         </section>
       )}
 
       {chefResult && <ChefGrounding result={chefResult} openRecipe={openRecipe} />}
-      {!askingChef && (!chefResult || chefResult.recommendations.length > 0 && recipes.length > 0) && <section className="recipe-section">
-        <div className="section-heading">
-          <div>
-            <h3>{chefResult ? "Your chef’s shortlist" : pantry.length ? "Pantry picks" : "Dinner ideas"}</h3>
-            {chefResult?.retrieval && <p>{chefResult.retrieval.catalogCount} approved recipes searched · {chefResult.generation === "ai" ? "Chef recommendations" : "catalog suggestions"}</p>}
-          </div>
-        </div>
-
-        <div className="recipe-grid">
-          {recipes.slice(0, 3).map((recipe, index) => (
-            <RecipeCard
-              key={recipe.id}
-              recipe={recipe}
-              details={detailsFor(recipe)}
-              pantryFit={fitFor?.(recipe)}
-              dietUnknowns={eligibilityFor(recipe).dietUnknowns}
-              recommendation={chefResult?.recommendations.find((item) => item.recipeId === recipe.id)}
-              readiness={chefResult?.readinessByRecipeId?.[recipe.id]}
-              evidence={chefResult ? recipeEvidenceExcerpt(chefResult, recipe) : undefined}
-              metadata={metadataForRecipe(recipe)}
-              featured={index === 0}
-              open={() => openRecipe(recipe)}
-              askAboutRecipe={() => askAboutRecipe(recipe)}
-              add={() => addRecipeToPlan(recipe)}
-              addLabel={addLabel}
-            />
-          ))}
-        </div>
-        {!chefResult && catalogState === "loading" ? <div className="empty-state" role="status"><strong>Loading your recipe collection…</strong></div>
-          : !chefResult && catalogState === "error" ? <div className="empty-state" role="alert"><strong>The recipe collection could not load.</strong><p>Your saved dinners are unchanged.</p><button className="primary-button" onClick={retryCatalog}>Retry recipes</button></div>
-          : !chefResult && !recipes.length ? <div className="empty-state"><strong>{catalogEmpty ? "Your recipe collection is empty." : "Your saved exclusions hide the available recipes."}</strong><p>{catalogEmpty ? "Import approved recipes to see dinner ideas." : "Keep your exclusions and review the available recipe collection."}</p></div>
-          : !recipes.length && (
-          <div className="empty-state">
-            <strong>{chefResult?.outcome === "no_match" ? "No relevant recipe found." : "No recipes to show."}</strong>
-            <p>{chefResult?.outcome === "constraints_unsatisfied" ? "Keep your exclusions and review the available recipe collection." : "Try a different dish or a broader dinner request."}</p>
-          </div>
-        )}
-      </section>}
+      {!localPicks && recipeSection}
       <section className="pantry-strip">
         <div className="section-heading compact">
           <div>
-            <span className="eyebrow">On hand</span>
             <h3>Your pantry</h3>
           </div>
           <button
@@ -1921,7 +2058,7 @@ function ChefView({
         <div className="chip-row">
           {pantryGroups.slice(0, 8).map((group) => (
             <button className="ingredient-chip" key={group.key} onClick={() => reviewPantryItem(group.batches[0].id)} aria-label={`Review pantry ${group.name}`} title="Review pantry batches">
-              <span>{ingredientGlyph(group.name)}</span>{group.name}<small>{group.batches.length} {group.batches.length === 1 ? "batch" : "batches"}</small>
+              {group.name}<small>{group.batches.length} {group.batches.length === 1 ? "batch" : "batches"}</small>
             </button>
           ))}
           {pantryGroups.length > 8 && <span className="more-chip">+{pantryGroups.length - 8} ingredients</span>}
@@ -1971,9 +2108,13 @@ export function RecipeCard({
   const supportingFood = pantryFit?.matchedFood.filter(name => !pickedKeys.has(canonicalIngredient(normalizePlanningIngredient({ name, measure: "" }).name))) ?? [];
   const title = <button className="recipe-title-button" onClick={open}>{recipe.title}</button>;
   const introduction = recipeIntroduction(recipe);
-  const quality = <small className="recipe-quality">{recipe.servings ? `${recipe.servings} source servings` : "Yield unknown · recipe batches"}{completeness.amountReviewCount ? ` · ${completeness.amountReviewCount} amounts to review` : " · Amounts quantified"}{metadata?.totalMinutes !== null && metadata?.totalMinutes !== undefined ? ` · ${metadata.totalMinutes} min${metadata.provenance.totalMinutes?.basis === "source" ? " total" : " estimated"}` : ""}</small>;
+  const quality = <small className="recipe-quality">
+    <span>{recipe.servings ? `${recipe.servings} source servings` : "Yield unknown, recipe batches"}</span>
+    <span>{completeness.amountReviewCount ? `${completeness.amountReviewCount} amounts to review` : "Amounts quantified"}</span>
+    {metadata?.totalMinutes != null && <span>{metadata.totalMinutes} min {metadata.provenance.totalMinutes?.basis === "source" ? "total" : "estimated"}</span>}
+  </small>;
   const badges = <>
-    {isEverydayRecipe(recipe) && <span className="core-badge">Everyday dinner · original recipe</span>}
+    {isEverydayRecipe(recipe) && <span className="core-badge">Everyday dinner, original recipe</span>}
     {metadata?.coreDinner && <span className="core-badge">Reviewed dinner</span>}
   </>;
   const dietary = dietUnknowns.length > 0 && <p className="diet-note">Diet not verified: {dietUnknowns.map((diet) => diet.replaceAll("_", " ")).join(", ")}</p>;
@@ -1987,14 +2128,17 @@ export function RecipeCard({
     <p><strong>Missing:</strong> {pantryFit.missingFood.filter(name => !pantryFit.inFreezer.includes(name)).join(", ") || "No other food ingredients missing by name."}</p>
     {pantryFit.inFreezer.length > 0 && <p><strong>In freezer:</strong> {pantryFit.inFreezer.join(", ")}. Select these ingredients in Pantry to include them in suggestions; check any preparation needed.</p>}
     {pantryFit.missingSeasonings.some(name => !pantryFit.inFreezer.includes(name)) && <p><strong>Also check:</strong> {pantryFit.missingSeasonings.filter(name => !pantryFit.inFreezer.includes(name)).join(", ")}</p>}
-    <small>{candidate ? "Ingredient names matched" : "Names only · amounts not checked"}</small>
+    <small>{candidate ? "Ingredient names matched" : "Names only. Amounts not checked."}</small>
   </>;
   return (
     <article className={`recipe-card ${featured ? "featured" : ""} ${candidate ? "measured-recipe" : ""}`}>
-      {recipe.image && !candidate && <button className="recipe-image" onClick={open} aria-label={`Open ${recipe.title}`}><img src={recipe.image} alt="" loading="lazy" /></button>}
+      <header className="recipe-index-heading">
+        <div className="measured-recipe-heading"><h3>{title}</h3>{favoriteButton}</div>
+        {!candidate && <p className="recipe-meta">{recipe.cuisine || recipe.category}</p>}
+        {recipe.image && !candidate && <button className="recipe-image" onClick={open} aria-label={`Open ${recipe.title}`}><img src={recipe.image} alt="" loading="lazy" /></button>}
+      </header>
       <div className="recipe-card-body">
         {candidate ? <>
-          <div className="measured-recipe-heading"><h3>{title}</h3>{favoriteButton}</div>
           {pantryPicks && <p className="recipe-picks"><strong>Uses your picks:</strong> {pantryPicks.usesPicks.map(pick => pick.name).join(", ")}</p>}
           {dietary}
           <DinnerEstimate compact {...candidate} choice={choose}>
@@ -2004,30 +2148,27 @@ export function RecipeCard({
             {recipe.image && <button className="recipe-image" onClick={open} aria-label={`Open ${recipe.title}`}><img src={recipe.image} alt="" loading="lazy" /></button>}
           </DinnerEstimate>
         </> : <>
-          <div className="recipe-meta"><span>{recipe.cuisine || recipe.category}</span>{favoriteButton}</div>
-          <h4>{title}</h4>
           {introduction && <p className="recipe-description">{introduction}</p>}
           {badges}
           {pantryFit && <div className="recipe-pantry-fit">{names}</div>}
-          {!estimate && !pantryFit && <><p className="pantry-coverage">{details.matched.length} of {details.total} ingredients in pantry</p><small className="coverage-note">Names only · amounts not checked</small></>}
+          {!estimate && !pantryFit && <><p className="pantry-coverage">{details.matched.length} of {details.total} ingredients in pantry</p><small className="coverage-note">Names only. Amounts not checked.</small></>}
           {dietary}{quality}
           {estimate && <DinnerEstimate readiness={estimate} />}
         </>}
         {evidence && <blockquote className="card-source-excerpt"><small>Recipe excerpt</small>{evidence}</blockquote>}
         {!candidate && choose}
         {recommendation && <div className="recommendation-details">{recommendation.matchReason && <p className="match-reason"><strong>Why this match:</strong> {recommendation.matchReason}</p>}{recommendation.reason !== recommendation.matchReason && <p>{recommendation.reason}</p>}<p className="quantity-note" hidden={Boolean(estimate)}>{recommendation.missingIngredients.length ? `Missing ingredient names: ${recommendation.missingIngredients.join(", ")}` : "All ingredient names match your pantry; check quantities before cooking."}</p></div>}
-        <div className="recipe-footer">
-          <a href={recipe.sourceUrl} target={recipe.sourceUrl.startsWith("#") ? undefined : "_blank"} rel="noreferrer" onClick={(event) => event.stopPropagation()}>
-            Source: {sourceLabel(recipe)}
-          </a>
-          <button className="text-button" onClick={open} aria-label={`View ${recipe.title}`}>View recipe</button>
-          {askAboutRecipe && <button className="text-button recipe-question-action" onClick={askAboutRecipe} aria-label={`Ask about ${recipe.title}`}>Ask about this recipe</button>}
-        </div>
+      </div>
+      <div className="recipe-footer">
+        <a href={recipe.sourceUrl} target={recipe.sourceUrl.startsWith("#") ? undefined : "_blank"} rel="noreferrer" onClick={(event) => event.stopPropagation()}>
+          Source: {sourceLabel(recipe)}
+        </a>
+        <button className="text-button" onClick={open} aria-label={`View ${recipe.title}`}>View recipe</button>
+        {askAboutRecipe && <button className="text-button recipe-question-action" onClick={askAboutRecipe} aria-label={`Ask about ${recipe.title}`}>Ask about this recipe</button>}
       </div>
     </article>
   );
 }
-
 
 function SettingsView({
   profile,
@@ -2109,8 +2250,8 @@ function SettingsView({
         {restoreError && <p role="alert">{restoreError}</p>}
         {restorePreview && <section className="restore-preview" role="region" aria-label="Backup preview">
           <h3>Review this backup</h3><p>Exported {new Date(restorePreview.exportedAt).toLocaleString()}</p>
-          <p>Backup: {restorePreview.state.pantry.length} pantry rows · {Object.keys(restorePreview.state.meals).length} dinners · {restorePreview.state.favoriteRecipeIds?.length ?? 0} favorites · {Object.keys(restorePreview.state.personalRecipeAmounts ?? {}).length} personal amount sets</p>
-          <p>Current kitchen: {currentKitchen.pantry.length} pantry rows · {Object.keys(currentKitchen.meals).length} dinners · {currentKitchen.favoriteRecipeIds?.length ?? 0} favorites · {Object.keys(currentKitchen.personalRecipeAmounts ?? {}).length} personal amount sets</p>
+          <p>Backup: {restorePreview.state.pantry.length} pantry rows, {Object.keys(restorePreview.state.meals).length} dinners, {restorePreview.state.favoriteRecipeIds?.length ?? 0} favorites, {Object.keys(restorePreview.state.personalRecipeAmounts ?? {}).length} personal amount sets</p>
+          <p>Current kitchen: {currentKitchen.pantry.length} pantry rows, {Object.keys(currentKitchen.meals).length} dinners, {currentKitchen.favoriteRecipeIds?.length ?? 0} favorites, {Object.keys(currentKitchen.personalRecipeAmounts ?? {}).length} personal amount sets</p>
           <p>{compareKitchens(currentKitchen, restorePreview.state).personalAmountsChanged} personal amount sets changed. Older backups without personal amounts restore an empty set.</p>
           <p>{compareKitchens(currentKitchen, restorePreview.state).shoppingCyclesChanged} purchase cycles and {compareKitchens(currentKitchen, restorePreview.state).shoppingPurchasesChanged} purchase receipts changed. These records control repeat purchases and purchase undo.</p>
           <p>Amounts, favorites, cooked records, shopping checks, and purchase history will be replaced with the backup’s values.</p>
@@ -2132,8 +2273,8 @@ function SettingsView({
       {hosted ? <section className="panel settings-panel"><h2>Chef in your shared kitchen</h2><p>Browse recipes, plan dinners, and manage pantry and shopping together. Chef can use saved recipe and kitchen facts. AI model connections are not enabled for shared kitchens yet.</p></section> : <section className="panel settings-panel">
         <div className="section-heading"><div><h2>AI settings</h2><p>Choose where Chef answers are generated. Recipe search stays local.</p></div></div>
         <div className="provider-grid" role="group" aria-label="Chef provider">
-          <button className={`provider-card ${settings.provider === "ollama" ? "selected" : ""}`} aria-pressed={settings.provider === "ollama"} onClick={() => setSettings({ ...settings, provider: "ollama" })}><span className="provider-symbol" aria-hidden="true">OL</span><strong>Ollama</strong><small>Private · runs on this Mac</small></button>
-          <button className={`provider-card ${settings.provider === "openai" ? "selected" : ""}`} aria-pressed={settings.provider === "openai"} onClick={() => setSettings({ ...settings, provider: "openai" })}><span className="provider-symbol cloud" aria-hidden="true">OA</span><strong>OpenAI</strong><small>Cloud · API key required</small></button>
+          <button className={`provider-card ${settings.provider === "ollama" ? "selected" : ""}`} aria-pressed={settings.provider === "ollama"} onClick={() => setSettings({ ...settings, provider: "ollama" })}><strong>Ollama</strong><small>Runs privately on this Mac</small></button>
+          <button className={`provider-card ${settings.provider === "openai" ? "selected" : ""}`} aria-pressed={settings.provider === "openai"} onClick={() => setSettings({ ...settings, provider: "openai" })}><strong>OpenAI</strong><small>Cloud service, API key required</small></button>
         </div>
         <label className="model-field">Model<input value={settings.provider === "ollama" ? settings.ollamaModel : settings.openaiModel} onChange={(event) => setSettings(settings.provider === "ollama" ? { ...settings, ollamaModel: event.target.value } : { ...settings, openaiModel: event.target.value })} /></label>
         <div className="connection-row"><button className="secondary-button" onClick={testConnection}>Test connection</button><span role="status">{connectionStatus || "Not tested"}</span></div>
@@ -2143,7 +2284,7 @@ function SettingsView({
       <details className="panel settings-panel wide-panel settings-sources">
         <summary>Where recipes come from</summary>
         <div className="source-list">
-          {sources.map((source) => <div key={source.name}><span className="source-logo active">{source.name.slice(0, 1)}</span><div><strong>{source.name}</strong><small>{source.licenseId || "Prototype-approved · attributed"}</small></div><b>Cataloged</b></div>)}
+          {sources.map((source) => <div key={source.name}><div><strong>{source.name}</strong><small>{source.licenseId || "Prototype-approved, attributed"}</small></div><b>Cataloged</b></div>)}
           {!sources.length && <p>Load the recipe collection to see its sources.</p>}
         </div>
       </details>
@@ -2165,7 +2306,7 @@ export function RecipeDrawer({
   close,
   addToPlan,
   addLabel,
-  selectionError,
+  selectionError, selectionUnavailable,
   start,
   eligibility,
   metadata,
@@ -2183,7 +2324,7 @@ export function RecipeDrawer({
   close: () => void;
   addToPlan: () => void;
   addLabel: string;
-  selectionError?: string;
+  selectionError?: string; selectionUnavailable?: boolean;
   start: (steps: string[], method: string) => void;
   eligibility?: ReturnType<typeof evaluateRecipeConstraints>;
   metadata?: RecipeMetadata;
@@ -2194,6 +2335,7 @@ export function RecipeDrawer({
   const directions = useMemo(() => instructionSections(recipe), [recipe]);
   const [directionIndex, setDirectionIndex] = useState(0);
   const activeDirection = directions[Math.min(directionIndex, directions.length - 1)];
+  const authoredSteps = useMemo(() => activeDirection && everydayDirections(recipe, activeDirection.steps), [recipe, activeDirection]);
   const originalIngredients = <><div className="drawer-section-heading"><h3>{plannedMeal ? "Original ingredients" : "Ingredients"}</h3><div className="unit-toggle"><button className={!metric ? "active" : ""} aria-pressed={!metric} onClick={() => setMetric(false)}>Original</button><button className={metric ? "active" : ""} aria-pressed={metric} onClick={() => setMetric(true)}>Metric</button></div></div>
     <ul className="ingredient-list">{recipe.ingredients.map((ingredient, index) => <li key={`${ingredient.name}-${index}`}><strong>{ingredient.name}</strong><small>{metricMeasure(ingredient.measure, metric)}</small></li>)}</ul></>;
   return (
@@ -2202,11 +2344,11 @@ export function RecipeDrawer({
         <header className="drawer-toolbar"><button className="drawer-close" onClick={close} aria-label="Close recipe">×</button></header>
         {recipe.image && <div className="drawer-hero"><img src={recipe.image} alt="" /></div>}
         <div className="drawer-content">
-          <span className="eyebrow">{recipe.category}</span>
           <h2 id="recipe-title">{recipe.title}</h2>
-          {candidate ? <DinnerEstimate compact {...candidate} /> : <p className="drawer-pantry-match">{details.matched.length} of {details.total} ingredient names match your pantry. Amounts haven’t been checked.</p>}
+          <p className="drawer-category">{recipe.category}</p>
+          {candidate ? <DinnerEstimate compact {...candidate} /> : !selectionUnavailable && <p className="drawer-pantry-match">{details.matched.length} of {details.total} ingredient names match your pantry. Amounts haven’t been checked.</p>}
           {recipeIntroduction(recipe) && <p className="recipe-description">{recipeIntroduction(recipe)}</p>}
-          {metadata?.coreDinner && <span className="core-badge">Core dinner · reviewed source record</span>}
+          {metadata?.coreDinner && <span className="core-badge">Core dinner, reviewed source record</span>}
           {eligibility && !eligibility.eligible && <p className="diet-note" role="alert">This recipe conflicts with your saved exclusions. Your saved dinner is unchanged. {eligibility.reasons.join(" ")}</p>}
           {Boolean(eligibility?.dietUnknowns.length) && <p className="diet-note">Diet not verified: {eligibility?.dietUnknowns.map((diet) => diet.replaceAll("_", " ")).join(", ")}</p>}
           {toggleFavorite && <button className="secondary-button" aria-pressed={Boolean(favorite)} onClick={toggleFavorite}>{favorite ? "Remove favorite" : "Save favorite"}</button>}
@@ -2230,10 +2372,10 @@ export function RecipeDrawer({
           )}
           {plannedMeal?.status === "cooked" && <p className="quantity-note">This dinner is already cooked. Starting again uses original recipe quantities; your saved dinner and pantry stay unchanged.</p>}
           {selectionError && <p role="alert" className="field-error">{selectionError}</p>}
-          <div className="drawer-actions">{askAboutRecipe && <button className="secondary-button" onClick={askAboutRecipe}>Ask Chef about this recipe</button>}<button className="primary-button" onClick={() => activeDirection && start(activeDirection.steps, activeDirection.title)} disabled={!activeDirection}>{plannedMeal?.status === "cooked" ? "Start cooking again" : "Start cooking"}{activeDirection && directions.length > 1 ? ` · ${activeDirection.title}` : ""}</button><button className="secondary-button" disabled={eligibility && !eligibility.eligible} onClick={addToPlan}>{addLabel}</button></div>
+          <div className="drawer-actions">{askAboutRecipe && <button className="secondary-button" onClick={askAboutRecipe}>Ask Chef about this recipe</button>}<button className="primary-button" onClick={() => activeDirection && start(activeDirection.steps, activeDirection.title)} disabled={!activeDirection}>{plannedMeal?.status === "cooked" ? "Start cooking again" : "Start cooking"}{activeDirection && directions.length > 1 ? ` using ${activeDirection.title}` : ""}</button><button className="secondary-button" disabled={selectionUnavailable || eligibility && !eligibility.eligible} onClick={addToPlan}>{addLabel}</button></div>
           <p className="drawer-source-link">Source: <a href={recipe.sourceUrl} target={recipe.sourceUrl.startsWith("#") ? undefined : "_blank"} rel="noreferrer">{sourceLabel(recipe)}</a></p>
-          {plannedMeal ? <section className="planned-amounts" aria-label="Planned dinner ingredients"><h3>Ingredients for your dinner</h3><p className="quantity-note">{dateLabel(plannedMeal.date)} · {plannedMeal.servings ? `${plannedMeal.servings} servings` : `${mealScale(plannedMeal)} recipe batches`}. Final amounts for this dinner; source directions below use original recipe quantities.</p><ul className="ingredient-list">{resolvedMealIngredients(plannedMeal).map((ingredient, index) => {
-            const amount = `${ingredient.measure || "Amount needs review"}${ingredient.needsReview && mealScale(plannedMeal) !== 1 ? ` · review for ${mealScale(plannedMeal)} batches` : ""}`;
+          {plannedMeal ? <section className="planned-amounts" aria-label="Planned dinner ingredients"><h3>Ingredients for your dinner</h3><p className="quantity-note">{dateLabel(plannedMeal.date)}, {plannedMeal.servings ? `${plannedMeal.servings} servings` : `${mealScale(plannedMeal)} recipe batches`}. Final amounts for this dinner.{!authoredSteps && " Source directions below use original recipe quantities."}</p><ul className="ingredient-list">{resolvedMealIngredients(plannedMeal).map((ingredient, index) => {
+            const amount = `${ingredient.measure || "Amount needs review"}${ingredient.needsReview && mealScale(plannedMeal) !== 1 ? `, review for ${mealScale(plannedMeal)} batches` : ""}`;
             return <li key={index}><strong>{ingredient.name}</strong><small>{amount}<span className="amount-basis">{mealAmountLabel(plannedMeal, index)}</span></small></li>;
           })}</ul><details className="original-ingredients"><summary>Original recipe quantities</summary>{originalIngredients}</details></section> : originalIngredients}
           {personalAmountsEditor}
@@ -2242,7 +2384,7 @@ export function RecipeDrawer({
             <small>{activeDirection?.steps.length ?? 0} steps</small>
           </div>
           {activeDirection ? (
-            <ol className="instruction-list">{activeDirection.steps.map((step, index) => <li key={`${recipe.id}-${activeDirection.title}-step-${index}`}><span>{index + 1}</span><p>{step}</p></li>)}</ol>
+            <ol className="instruction-list">{(authoredSteps ?? activeDirection.steps).map((step, index) => <li key={`${recipe.id}-${activeDirection.title}-step-${index}`}><span>{index + 1}</span><p>{step}</p></li>)}</ol>
           ) : (
             <div className="empty-directions">No source directions are available for this recipe.</div>
           )}
@@ -2258,20 +2400,9 @@ export function RecipeDrawer({
               </ul>
             )}
           </div>
-          {changes.length > 0 && <section className="changes-panel"><span className="eyebrow">Chef’s changes</span><h3>Adapted for your kitchen</h3>{changes.map((change, index) => <div key={`${change.change}-${index}`}><strong>{change.change}</strong><p>{change.reason}</p></div>)}</section>}
+          {changes.length > 0 && <section className="changes-panel"><h3>Chef’s changes</h3>{changes.map((change, index) => <div key={`${change.change}-${index}`}><strong>{change.change}</strong><p>{change.reason}</p></div>)}</section>}
         </div>
       </article>
     </Modal>
   );
-}
-
-function ingredientGlyph(value: string) {
-  const ingredient = tidyIngredient(value);
-  if (ingredient.includes("chicken")) return "◒";
-  if (ingredient.includes("rice") || ingredient.includes("pasta")) return "≋";
-  if (ingredient.includes("tomato")) return "●";
-  if (ingredient.includes("garlic") || ingredient.includes("onion")) return "◉";
-  if (ingredient.includes("lemon")) return "◐";
-  if (ingredient.includes("bean") || ingredient.includes("chickpea")) return "◆";
-  return "•";
 }

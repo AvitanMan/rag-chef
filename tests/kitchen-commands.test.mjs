@@ -123,6 +123,25 @@ test("reviewed purchases add all batches once and reject a partially invalid dra
   assert.deepEqual(state, before);
 });
 
+test("shopping check Undo only unchecks the reviewed cycle before a purchase is recorded", () => {
+  const state = { ...kitchen(), pantry: [] };
+  const [item] = shoppingForWeek(state, week, today);
+  const key = item.key;
+  const check = { type: "SetShoppingBought", key, bought: true, commandId: "first-check" };
+  const undo = { type: "UndoShoppingCheck", key, cycleId: check.commandId };
+  const checked = apply(state, check);
+  assert.strictEqual(apply(checked, { ...undo, key: [key] }), checked);
+  const undone = apply(checked, undo);
+  assert.deepEqual(undone, apply(checked, { type: "SetShoppingBought", key, bought: false }));
+  assert.strictEqual(apply(undone, undo), undone);
+  const rechecked = apply(undone, { ...check, commandId: "second-check" });
+  assert.strictEqual(apply(rechecked, undo), rechecked);
+  const purchased = apply(checked, { type: "RecordPurchase", week, today, occurredAt,
+    drafts: [{ key, cycleId: check.commandId, name: item.name, measure: item.measure, pantryId: "bought-batch" }] });
+  assert.equal(purchased.pantry.length, 1);
+  assert.strictEqual(apply(purchased, undo), purchased);
+});
+
 test("stocktake commands preserve concurrent batch changes and reject invalid replacements atomically", () => {
   const state = kitchen(), snapshot = structuredClone(state.pantry[0]);
   const intent = { type: "ReplacePantryBatch", snapshot, replacement: { ...snapshot, measure: "500 g" } };

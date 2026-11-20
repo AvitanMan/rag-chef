@@ -52,7 +52,6 @@ export function CatalogSetup({ loaded, expand = false }: { loaded: () => Promise
   if (session.mode === "hosted" && !session.platformAdmin && expand) return <p className="quantity-note">Ask the administrator to add the everyday dinner collection, then refresh recipes.</p>;
   if (session.mode === "hosted" && !session.platformAdmin) return <section className="panel catalog-setup" aria-label="Set up your recipe collection"><h2>The shared recipe collection is empty</h2><p>Ask the administrator to add approved recipes. You can still manage pantry stock and saved dinners.</p><button className="secondary-button" onClick={() => void loaded()}>Refresh recipes</button></section>;
   return <section className="panel catalog-setup" aria-label={expand ? "Add everyday dinners" : "Set up your recipe collection"} aria-busy={busy}>
-    <span className="eyebrow">Everyday cooking</span>
     <h2>{expand ? "Add eight everyday dinners" : `Start with ${DEMO_RECIPES.length} dinner ideas`}</h2>
     <p>Garlic tomato pasta, chicken and potatoes, egg fried rice, and more familiar meals with complete preparation steps.</p>
     <p>Eight new original dinners alongside the three starters. These recipes have not been kitchen-tested; total times are unmeasured.</p>

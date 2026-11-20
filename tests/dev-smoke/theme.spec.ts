@@ -20,8 +20,7 @@ for (const disconnected of [false, true]) {
     await toggle.click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
-    const background = await page.locator("body").evaluate(el => getComputedStyle(el).backgroundColor);
-    expect(background).toBe("rgb(9, 10, 11)");
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(23, 29, 25)");
     await page.reload();
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
     await toggle.click();

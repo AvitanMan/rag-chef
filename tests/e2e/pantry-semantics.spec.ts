@@ -138,7 +138,7 @@ test("duplicate ingredients require an explicit new-batch confirmation and never
 
   let preview = await previewInput(page, "raw rice: 200 g");
   await expect(preview).toContainText("Already in your pantry");
-  await expect(preview).toContainText("Existing batch 1: rice · 100 g · Use by 2026-10-22");
+  await expect(preview).toContainText("Existing batch 1: rice, 100 g, Use by 2026-10-22");
   await preview.getByLabel("Use by 1", { exact: true }).fill("2026-10-24");
   expect(await document(request)).toEqual(before);
   await preview.getByRole("button", { name: "Confirm new batch", exact: true }).click();
@@ -204,15 +204,15 @@ test("canonical groups total only compatible dimensions while all batches and ma
   await openPantry(page);
   const group = page.getByRole("region", { name: "tomato", exact: true });
   await expect(group.locator(".pantry-batch-row")).toHaveCount(6);
-  await expect(total(group, "Amount on hand")).toHaveText("750 g · 490 ml · 2 cans · 3");
-  await expect(total(group, "Available today after reservations")).toHaveText("750 g · 490 ml · 2 cans · 3");
+  await expect(total(group, "Amount on hand")).toHaveText("750 g, 490 ml, 2 cans, 3");
+  await expect(total(group, "Available today after reservations")).toHaveText("750 g, 490 ml, 2 cans, 3");
   await expect(total(page.getByRole("region", { name: "canned tomato", exact: true }), "Amount on hand")).toHaveText("400 g");
   await expect(page.locator("#pantry-row-mass-a").getByRole("textbox", { name: "Available tomato", exact: true })).toHaveValue(".25 kg");
   await expect(page.locator("#pantry-row-cans")).toContainText("Package contents are not converted to weight, volume or other counts");
   await page.getByRole("searchbox", { name: "Search pantry", exact: true }).fill("tomatoes");
   await expect(group.locator(".pantry-batch-row")).toHaveCount(1);
   await expect(group).toContainText("Totals include all 6 batches of this ingredient; 1 shown in this view");
-  await expect(total(group, "Amount on hand")).toHaveText("750 g · 490 ml · 2 cans · 3");
+  await expect(total(group, "Amount on hand")).toHaveText("750 g, 490 ml, 2 cans, 3");
   expect((await read(request)).pantry).toEqual(pantry);
   expect(await page.evaluate(() => window.document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
@@ -317,7 +317,7 @@ test("unknown stock cannot fill a shortage and reservations use the full pantry 
   await save(request, { ...empty(), pantry, meals });
   await openPantry(page);
   const group = page.getByRole("region", { name: "rice", exact: true });
-  await expect(total(group, "Amount on hand")).toContainText("650 g · 240 ml");
+  await expect(total(group, "Amount on hand")).toContainText("650 g, 240 ml");
   await expect(total(group, "Amount on hand")).toContainText("Plus 1 batch with an unknown amount");
   await expect(total(group, "Reserved for selected week")).toHaveText("600 g");
   await expect(total(group, "Available today after reservations")).toHaveText("240 ml");
@@ -336,7 +336,7 @@ test("unknown stock cannot fill a shortage and reservations use the full pantry 
   await page.getByRole("button", { name: "Next week", exact: true }).click();
   await navigate(page, "Pantry");
   await expect(total(group, "Reserved for selected week")).toHaveText("500 g");
-  await expect(total(group, "Available today after reservations")).toHaveText("100 g · 240 ml");
+  await expect(total(group, "Available today after reservations")).toHaveText("100 g, 240 ml");
   expect((await read(request)).pantry).toEqual(pantry);
   expect((await read(request)).meals).toEqual(meals);
 });
@@ -442,6 +442,7 @@ for (const kind of ["batch correction", "pantry import", "purchase"] as const) {
         await expect(page.locator(".save-indicator")).toHaveText("Saved");
         await page.getByRole("button", { name: "Add bought items to pantry", exact: true }).click();
         dialog = page.getByRole("dialog", { name: "Add bought items to pantry", exact: true });
+        await dialog.getByLabel(/^Batch details for rice,/).click();
         date = dialog.getByLabel("Use by rice", { exact: true });
         amount = dialog.getByRole("textbox", { name: "Amount bought rice", exact: true });
         confirm = dialog.getByRole("button", { name: "Confirm pantry additions", exact: true });
@@ -463,6 +464,12 @@ for (const kind of ["batch correction", "pantry import", "purchase"] as const) {
       await form.evaluate((form: HTMLFormElement) => form.requestSubmit());
       await expect(date).toHaveAttribute("aria-invalid", "true");
       await expect(dialog.getByRole("alert").first()).toBeVisible();
+      if (kind === "purchase") {
+        await dialog.getByLabel(/^Batch details for rice,/).click();
+        await expect(date).toBeVisible();
+        await expect(dialog.locator(".purchase-batch-details").getByRole("alert")).toBeVisible();
+        await expect(date).toHaveAccessibleDescription(/valid use-by date/);
+      }
       // Also exercise the handler's last-moment guard without native submit-event suppression.
       await form.dispatchEvent("submit");
       await page.clock.runFor(600);
@@ -496,8 +503,10 @@ for (const action of ["Record another purchase", "Need to buy again"]) {
     await page.getByRole("checkbox", { name: "Bought rice 200 g", exact: true }).click();
     await page.getByRole("button", { name: "Add bought items to pantry", exact: true }).click();
     let preview = page.getByRole("dialog", { name: "Add bought items to pantry", exact: true });
+    await preview.getByLabel(/^Batch details for rice,/).click();
     await preview.getByLabel("Use by rice", { exact: true }).fill("2026-10-21");
-    await expect(preview).toContainText("Past entered use-by date");
+    await preview.getByLabel(/^Batch details for rice,/).click();
+    await expect(preview.getByText(/Past entered use-by date/)).toBeVisible();
     await preview.getByRole("button", { name: "Confirm pantry additions", exact: true }).click();
     await expect.poll(async () => (await read(request)).shoppingPurchases?.length).toBe(1);
     const first = await read(request);
@@ -514,6 +523,7 @@ for (const action of ["Record another purchase", "Need to buy again"]) {
     expect((await read(request)).pantry).toEqual([originalBatch]);
     await page.getByRole("button", { name: "Add bought items to pantry", exact: true }).click();
     preview = page.getByRole("dialog", { name: "Add bought items to pantry", exact: true });
+    await preview.getByLabel(/^Batch details for rice,/).click();
     await expect(preview.getByLabel("Use by rice", { exact: true })).toHaveValue("");
     await preview.getByRole("textbox", { name: "Amount bought rice", exact: true }).fill("300 g");
     await preview.getByLabel("Use by rice", { exact: true }).fill("2026-10-25");

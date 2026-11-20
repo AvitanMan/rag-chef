@@ -320,8 +320,8 @@ test("preview shows duplicate notices and every matching existing batch with exp
   ];
   const html = preview({ rows: parsePantryInput("rice: 200 g; raw rice: 400 g"), pantry, editExisting: noop });
   assert.match(html, /Each row will be added as a separate batch; amounts and dates will not be merged/);
-  assert.match(html, /Existing batch 1: <strong>rice<\/strong> · 100 g · Use by 2026-11-08/);
-  assert.match(html, /Existing batch 2: <strong>raw rice<\/strong> · Amount unknown · Use-by date unknown/);
+  assert.match(html, /Existing batch 1: <strong>rice<\/strong>, 100 g, Use by 2026-11-08/);
+  assert.match(html, /Existing batch 2: <strong>raw rice<\/strong>, Amount unknown, Use-by date unknown/);
   assert.doesNotMatch(html, /<strong>cooked rice<\/strong>/);
   assert.match(html, /aria-label="Correct existing rice batch 1 for ingredient 1"/);
   assert.match(html, />Confirm new batches<\/button>/);

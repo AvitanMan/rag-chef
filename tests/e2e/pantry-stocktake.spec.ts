@@ -158,7 +158,7 @@ test("compact physical summaries and keyboard disclosures retain mounted invalid
   await expect(page.locator(".pantry-group-body[hidden]")).toHaveCount(2);
   await expect(page.locator(".pantry-batch-row")).toHaveCount(7);
   const rice = group(page, "rice"), disclosure = rice.getByRole("button", { name: "Show batches for rice", exact: true });
-  await expect(rice.locator(".pantry-on-hand-summary")).toHaveText("On hand: 750 g · 2 cans + 2 batches with unknown amount");
+  await expect(rice.locator(".pantry-on-hand-summary")).toHaveText("On hand: 750 g, 2 cans + 2 batches with unknown amount");
   await expect(disclosure).toHaveAttribute("aria-expanded", "false");
   const bodyId = await disclosure.getAttribute("aria-controls");
   expect(bodyId).toBeTruthy();

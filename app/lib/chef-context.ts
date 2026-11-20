@@ -2,6 +2,7 @@ import type { Recipe, RecipeSearchOptions } from "./recipe-types";
 import type { PantryStock, PlannedMeal } from "./kitchen-types";
 import type { ChefDinnerContext, PantryItem } from "./chef-schema";
 import { cookingStepText } from "./recipe-instructions";
+import { everydayDirections } from "./everyday-collection";
 import { allocateStockForMeals, mealReadiness, pantryStockEligibility } from "./quantities";
 
 export type CookingTechniqueGuide = { term: string; explanation: string; sourceName: string; sourceUrl: string; licenseUrl: string };
@@ -70,8 +71,14 @@ export function chefMealReadiness(meal: PlannedMeal, stock: NonNullable<RecipeSe
   return mealReadiness(meal, allocateStockForMeals(stock.meals, stock.pantry, stock.today).pantry, stock.today);
 }
 
+export function chefEvidenceRecipe(recipe: Recipe): Recipe {
+  const instructions = everydayDirections(recipe);
+  return instructions && instructions !== recipe.instructions ? { ...recipe, instructions } : recipe;
+}
+
 export async function chefRecipeHash(recipe: Recipe): Promise<string> {
-  const text = JSON.stringify([recipe.id, recipe.title, recipe.ingredients, recipe.instructions, recipe.servings ?? null, recipe.sourceUrl, ...(recipe.sourceNotes?.length ? [recipe.sourceNotes] : [])]);
+  const ingredients = recipe.ingredients.map(({ name, measure }) => ({ name, measure }));
+  const text = JSON.stringify([recipe.id, recipe.title, ingredients, chefEvidenceRecipe(recipe).instructions, recipe.servings ?? null, recipe.sourceUrl, ...(recipe.sourceNotes?.length ? [recipe.sourceNotes] : [])]);
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -130,9 +137,14 @@ function matchingCookingSteps(source: string[], instructions: string[], step: nu
 /** Prefer exact evidence; older/display-only numbering may match only uniquely. */
 export function cookingSourceStep(recipe: Recipe, instructions: string[], step: number): string | undefined {
   if (step < 0 || step >= instructions.length) return undefined;
+  if (everydayDirections(recipe, instructions)) return `S${step + 1}`;
   const exact = matchingCookingSteps(recipe.instructions, instructions, step);
   const matches = exact.length ? exact : matchingCookingSteps(recipe.instructions.map(cookingStepText), instructions.map(cookingStepText), step);
-  return matches.length === 1 ? `S${matches[0] + 1}` : undefined;
+  if (matches.length !== 1) return undefined;
+  const index = matches[0], current = everydayDirections(recipe);
+  // A customized method can include a legacy step whose authored wording changed.
+  if (current && current[index] !== recipe.instructions[index]) return undefined;
+  return `S${index + 1}`;
 }
 
 export async function chefMealHash(meal: import("./kitchen-types").PlannedMeal): Promise<string> {

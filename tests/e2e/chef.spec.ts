@@ -2,6 +2,9 @@ import { test, expect, type APIRequestContext, type Page } from "@playwright/tes
 import type { Recipe, RecipeMetadata } from "../../app/lib/recipe-types";
 import type { KitchenState } from "../../app/lib/kitchen-types";
 import { openPantryAdd, showPantryBatches } from "./pantry-helpers";
+import { createPlannedMeal } from "../../app/lib/kitchen-state";
+import { isKitchenWrite } from "./kitchen-requests";
+import { saved } from "./pending-kitchen-outbox";
 
 const modelURL = process.env.RAG_CHEF_TEST_MODEL_URL;
 if (!modelURL || new URL(modelURL).hostname !== "127.0.0.1") throw new Error("Use the disposable model stub through pnpm test:e2e.");
@@ -28,11 +31,19 @@ async function submitChef(page: Page, query: string) {
 test.beforeEach(async () => { await control({ resetCalls: true }); });
 test.afterEach(async () => { await control({ resetCalls: true, release: true }); });
 
+const emptyKitchen = (): KitchenState => ({ schemaVersion: 2, pantry: [], meals: {}, shoppingChecked: {}, migratedLegacy: false });
+async function saveKitchen(request: APIRequestContext, state: KitchenState) {
+  const current = await (await request.get("/api/kitchen")).json();
+  expect((await request.put("/api/kitchen", { data: { revision: current.revision, state } })).ok()).toBeTruthy();
+}
+
 test.describe("instant dinner picks", () => {
-  const emptyKitchen = (): KitchenState => ({ schemaVersion: 2, pantry: [], meals: {}, shoppingChecked: {}, migratedLegacy: false });
-  async function saveKitchen(request: APIRequestContext, state: KitchenState) {
-    const current = await (await request.get("/api/kitchen")).json();
-    expect((await request.put("/api/kitchen", { data: { revision: current.revision, state } })).ok()).toBeTruthy();
+  function trackDiscoveryRequests(page: Page) {
+    const requests: string[] = [];
+    page.on("request", req => {
+      if (isKitchenWrite(req) || ["/api/chef", "/api/recipes"].includes(new URL(req.url()).pathname)) requests.push(req.url());
+    });
+    return requests;
   }
   async function openChef(page: Page) {
     await page.goto("/");
@@ -43,6 +54,11 @@ test.describe("instant dinner picks", () => {
     const status = await (await fetch(`${modelURL}/__test/control`)).json() as { calls: unknown[] };
     expect(status.calls).toEqual([]);
   }
+  async function refreshFromKitchen(page: Page) {
+    const response = page.waitForResponse(r => new URL(r.url()).pathname === "/api/kitchen" && r.request().method() === "GET");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    expect((await response).ok()).toBeTruthy();
+  }
   test.beforeEach(async ({ request }) => { await saveKitchen(request, emptyKitchen()); });
 
   test("opening Chef shows three catalog picks without searching or calling a model", async ({ page, request }, testInfo) => {
@@ -50,21 +66,18 @@ test.describe("instant dinner picks", () => {
     await saveKitchen(request, state);
     const kitchenBefore = await (await request.get("/api/kitchen")).json();
     const catalogBefore = await (await request.get("/api/recipes/catalog")).json();
-    const searches: string[] = [];
-    page.on("request", (request) => { if (new URL(request.url()).pathname === "/api/recipes") searches.push(request.url()); });
+    const unexpectedRequests = trackDiscoveryRequests(page);
     await openChef(page);
     await expect(page.getByRole("heading", { name: "Pantry picks", exact: true })).toBeVisible();
     await expect(page.locator(".recipe-card")).toHaveCount(3);
     await expect(page.locator(".recipe-card").first()).toContainText("Tomato Rice");
-    await expect(page.locator(".recipe-card").first().locator(".recipe-pantry-fit p").filter({ hasText: /^Have:/ })).toHaveText("Have: rice, tomato");
-    await expect(page.locator(".recipe-card").first().locator(".recipe-pantry-fit p").filter({ hasText: /^Missing:/ })).toHaveText("Missing: No other food ingredients missing by name.");
-    await expect(page.locator(".recipe-card").first()).toContainText("Names only · amounts not checked");
+    await expect(page.locator(".recipe-card").first().locator(".estimate-outcome")).toHaveText("Known quantities are covered.");
     await expect(page.getByRole("button", { name: "Find my dinner", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Refresh matches", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Plan the week", exact: true })).toHaveCount(0);
     await expect(page.getByLabel("Quick prompts", { exact: true })).toHaveCount(0);
     await expectNoModelCalls();
-    expect(searches).toEqual([]);
+    expect(unexpectedRequests).toEqual([]);
     expect(await (await request.get("/api/kitchen")).json()).toEqual(kitchenBefore);
     expect(await (await request.get("/api/recipes/catalog")).json()).toEqual(catalogBefore);
     await page.screenshot({ path: testInfo.outputPath("instant-picks.png"), fullPage: true });
@@ -75,7 +88,8 @@ test.describe("instant dinner picks", () => {
     await openChef(page);
     await expect(page.getByRole("heading", { name: "Dinner ideas", exact: true })).toBeVisible();
     await expect(page.locator(".recipe-card")).toHaveCount(3);
-    await expect(page.locator(".chef-composer")).toContainText("No pantry items yet — you can still choose dinner.");
+    await expect(page.locator(".recipe-card .estimate-outcome")).toHaveText([/^Needs /, /^Needs /, /^Needs /]);
+    await expect(page.locator(".chef-composer")).toContainText("No pantry items yet. You can still choose dinner.");
     await expectNoModelCalls();
     const outgoing = page.waitForRequest((request) => request.url().endsWith("/api/chef"));
     const answer = await submitChef(page, "");
@@ -141,30 +155,204 @@ test.describe("instant dinner picks", () => {
     await expectNoModelCalls();
   });
 
+  test("local discovery ranks the full catalog and keeps the latest portion edit and typed request", async ({ page, request }, info) => {
+    const { recipes: originals }: { recipes: Recipe[] } = await (await request.get("/api/recipes/catalog")).json();
+    const source = originals.find(recipe => recipe.id === "fixture-tomato-rice")!;
+    const food = ["tomato", "carrot", "broccoli", "onion", "pepper"];
+    // All 214 recipes match the same pantry names. Alphabetical order used to put Dill fourth.
+    const labels = ["Apple Rice", "Basil Rice", "Carrot Rice", "Dill Rice"];
+    const recipes = Array.from({ length: 214 }, (_, index) => ({
+      ...source, id: `synthetic-rice-${index}`, title: labels[index] ?? `Z Rice ${index}`,
+      ingredients: [{ name: "rice", measure: index === 3 ? "70 g" : "200 g" }, ...food.map(name => ({ name, measure: "1" }))],
+    }));
+    const pantry = [{ id: "rice", name: "rice", measure: "140 g" }, ...food.map(name => ({ id: name, name, measure: "5" })),
+      ...Array.from({ length: 34 }, (_, i) => ({ id: `spare-${i}`, name: `spare ingredient ${i}`, measure: "1" }))];
+    await saveKitchen(request, { ...emptyKitchen(), migratedLegacy: true, pantry });
+    await page.route("**/api/recipes/catalog", route => route.fulfill({ json: { recipes } }));
+    const activity = trackDiscoveryRequests(page);
+    const before = await saved(request);
+    await page.goto("/");
+    const titles = page.locator(".recipe-card .recipe-title-button");
+    await expect(titles).toHaveText(["Dill Rice", "Apple Rice", "Basil Rice"]);
+    const dill = page.locator(".recipe-card").filter({ has: page.getByRole("button", { name: "Dill Rice", exact: true }) });
+    await expect(dill.locator(".estimate-outcome")).toHaveText("Known quantities are covered.");
+    await page.locator(".dinner-context > summary").click();
+    const portions = page.getByRole("spinbutton", { name: "Chef portions" });
+    // Schedule typing from a separate browser task as soon as the latest scan becomes visible.
+    // A synchronous scan that monopolizes the UI cannot satisfy this observation.
+    const probe = await page.evaluateHandle(() => {
+      const observation = { pendingAtEdit: false, inserted: false };
+      const pending = () => Array.from(document.querySelectorAll<HTMLElement>('[role="status"]'))
+        .some(el => el.textContent?.includes("Checking pantry amounts for dinner") && el.getClientRects().length > 0);
+      const observer = new MutationObserver(() => {
+        if (!pending() || !document.querySelector(".dinner-context > summary")?.textContent?.includes("4 servings")) return;
+        observer.disconnect();
+        setTimeout(() => {
+          observation.pendingAtEdit = pending();
+          const field = document.querySelector<HTMLTextAreaElement>("#chef-query")!;
+          field.focus();
+          observation.inserted = document.execCommand("insertText", false, "Quick dinner for four");
+        }, 0);
+      });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      return observation;
+    });
+    const start = await page.evaluate(() => performance.now());
+    await portions.fill("6");
+    await portions.press("Enter");
+    await portions.fill("4");
+    await portions.press("Enter");
+    const input = page.getByRole("textbox", { name: "Dinner request" });
+    await expect(input).toHaveValue("Quick dinner for four");
+    const interaction = await probe.jsonValue();
+    await probe.dispose();
+    expect(interaction).toEqual({ pendingAtEdit: true, inserted: true });
+    await expect(titles).toHaveText(["Dill Rice", "Apple Rice", "Basil Rice"]);
+    await expect(dill.locator(".estimate-outcome")).toHaveText("Known quantities are covered.");
+    const apple = page.locator(".recipe-card").filter({ has: page.getByRole("button", { name: "Apple Rice", exact: true }) });
+    await expect(apple.locator(".estimate-outcome")).toHaveText("Needs 260 g more rice");
+    await expect(input).toHaveValue("Quick dinner for four");
+    const elapsedMs = Math.round(await page.evaluate(() => performance.now()) - start);
+    await info.attach("large catalog interaction", { contentType: "application/json",
+      body: JSON.stringify({ recipes: recipes.length, pantryEntries: pantry.length, finalPortions: 4, elapsedMs, ...interaction }) });
+    expect(activity).toEqual([]);
+    await expectNoModelCalls();
+    expect(await saved(request)).toEqual(before);
+
+    await dill.getByRole("button", { name: "Dill Rice", exact: true }).click();
+    const drawer = page.getByRole("dialog", { name: "Dill Rice", exact: true });
+    await expect(drawer.locator(".estimate-outcome")).toHaveText("Known quantities are covered.");
+    await saveKitchen(request, { ...before.state!, pantry: pantry.filter(stock => stock.id !== "rice") });
+    await refreshFromKitchen(page);
+    await expect(titles).toHaveText(["Apple Rice", "Basil Rice", "Carrot Rice"]);
+    await expect(drawer.locator(".estimate-outcome")).toHaveText("Needs 140 g more rice");
+    await expect(drawer.getByRole("button", { name: "Choose for tonight", exact: true })).toBeEnabled();
+    expect(activity).toEqual([]);
+    await expectNoModelCalls();
+  });
+
+  test("card, drawer and replacement review use the same measured dinner and refresh changed stock", async ({ page, request }) => {
+    await page.clock.setFixedTime(new Date("2026-10-22T12:00:00+03:00"));
+    const { recipes: catalog }: { recipes: Recipe[] } = await (await request.get("/api/recipes/catalog")).json();
+    const recipes = catalog.filter(r => ["fixture-tomato-rice", "fixture-cheese-pasta", "fixture-unknown-soup"].includes(r.id));
+    const rice = recipes.find(r => r.id === "fixture-tomato-rice")!;
+    const original = createPlannedMeal("2026-10-23", recipes.find(r => r.id === "fixture-cheese-pasta")!);
+    const reserved = createPlannedMeal("2026-10-25", rice);
+    const state: KitchenState = { ...emptyKitchen(), migratedLegacy: true, meals: { [original.date]: original, [reserved.date]: reserved }, pantry: [
+      { id: "rice", name: "rice", measure: "340 g" }, { id: "tomato", name: "tomato", measure: "8", location: "freezer" },
+      { id: "carrot", name: "carrot", measure: "200 g" }, { id: "stock", name: "vegetable stock", measure: "" },
+    ] };
+    await saveKitchen(request, state);
+    await page.route("**/api/recipes/catalog", route => route.fulfill({ json: { recipes } }));
+    const activity = trackDiscoveryRequests(page);
+    await page.goto("/");
+    const card = page.locator(".recipe-card").filter({ has: page.getByRole("button", { name: rice.title, exact: true }) });
+    const soup = page.locator(".recipe-card").filter({ has: page.getByRole("button", { name: "Garden Soup", exact: true }) });
+    await expect(soup).toContainText("Review amount: vegetable stock.");
+    await expect(soup).toContainText("Yield unknown, one recipe batch");
+    await page.locator(".dinner-context > summary").click();
+    const day = page.getByLabel("Dinner day", { exact: true });
+    await day.fill("2026-10-29");
+    await expect(card.locator(".estimate-outcome")).toHaveText("Known quantities are covered.");
+    const portions = page.getByRole("spinbutton", { name: "Chef portions" });
+    await portions.fill("4");
+    await portions.press("Enter");
+    await expect(card.locator(".estimate-outcome")).toHaveText("Needs 60 g more rice");
+    await day.fill(original.date);
+    await expect(card.locator(".estimate-outcome")).toHaveText("Needs 260 g more rice");
+    await portions.fill("2");
+    await portions.press("Enter");
+    await expect(card.locator(".estimate-outcome")).toHaveText("Needs 60 g more rice");
+    await expect(card).toContainText("Includes frozen stock:");
+    await card.getByRole("button", { name: rice.title, exact: true }).click();
+    const drawer = page.getByRole("dialog", { name: rice.title, exact: true });
+    await expect(drawer.locator(".estimate-outcome")).toHaveText("Needs 60 g more rice");
+    await expect(drawer).toContainText("Check preparation before cooking.");
+    await drawer.getByRole("button", { name: "Choose for Friday", exact: true }).click();
+    const review = page.getByRole("dialog", { name: "Replace dinner", exact: true });
+    await expect(review.locator(".estimate-outcome")).toHaveText("Needs 60 g more rice");
+    await saveKitchen(request, { ...state, pantry: state.pantry.map(batch => batch.id === "rice" ? { ...batch, measure: "300 g" } : batch) });
+    const beforeConfirm = await saved(request);
+    await refreshFromKitchen(page);
+    await expect(review.getByRole("status")).toContainText("The dinner estimate below has been refreshed");
+    await expect(review.locator(".estimate-outcome")).toHaveText("Needs 100 g more rice");
+    expect(activity).toEqual([]);
+    await expectNoModelCalls();
+    await review.getByRole("button", { name: "Replace dinner", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Chosen dinner" })).toContainText("rice: 100 g");
+    await expect.poll(async () => (await saved(request)).state?.meals[original.date]?.recipeId).toBe(rice.id);
+    const after = (await saved(request)).state!;
+    expect(after.meals[original.date]).toMatchObject({ servings: 2, status: "planned", recipe: rice });
+    expect(after.meals[reserved.date]).toEqual(beforeConfirm.state!.meals[reserved.date]);
+    expect(after.pantry).toEqual(beforeConfirm.state!.pantry);
+  });
+
+  test("local picks respect the original query and its refinement after a failed Chef request", async ({ page, request }) => {
+    const { recipes }: { recipes: Recipe[] } = await (await request.get("/api/recipes/catalog")).json();
+    await page.route("**/api/recipes/catalog", route => route.fulfill({ json: { recipes: recipes.filter(recipe =>
+      ["fixture-tomato-rice", "fixture-cheese-pasta", "fixture-vegan-beans", "fixture-unknown-soup"].includes(recipe.id)) } }));
+    await openChef(page);
+    const query = "Find dinner without rice";
+    await submitChef(page, query);
+    await submitChef(page, "without pasta");
+    const failed: Array<{ query: string; refinements: string[] }> = [];
+    await page.route("**/api/chef", route => {
+      failed.push(route.request().postDataJSON());
+      return route.fulfill({ status: 503, json: { error: "Synthetic Chef outage" } });
+    });
+    await page.getByRole("textbox", { name: "Dinner request" }).fill("without beans");
+    await page.getByRole("button", { name: "Update dinner ideas", exact: true }).click();
+    await expect(page.getByRole("alert")).toContainText("Chef is unavailable");
+    await expect(page.locator(".recipe-card .recipe-title-button")).toHaveText(["Garden Soup"]);
+    await expect(page.locator(".recipe-card .estimate-outcome")).toContainText("Needs ");
+    await saveKitchen(request, { ...emptyKitchen(), migratedLegacy: true, pantry: [
+      { id: "carrot", name: "carrot", measure: "200 g" }, { id: "stock", name: "vegetable stock", measure: "500 ml" },
+    ] });
+    const refreshed = await saved(request);
+    await refreshFromKitchen(page);
+    await expect(page.getByRole("alert")).toContainText("Chef is unavailable");
+    await expect(page.locator(".recipe-card .recipe-title-button")).toHaveText(["Garden Soup"]);
+    await expect(page.locator(".recipe-card .estimate-outcome")).toHaveText("Known quantities are covered.");
+    await page.getByRole("button", { name: "Retry Chef", exact: true }).click();
+    await expect(page.getByRole("alert")).toContainText("Chef is unavailable");
+    await expect(page.locator(".recipe-card .recipe-title-button")).toHaveText(["Garden Soup"]);
+    expect(failed).toHaveLength(2);
+    for (const body of failed) expect(body).toMatchObject({ query, refinements: ["without pasta", "without beans"] });
+    await page.getByRole("textbox", { name: "Dinner request" }).fill("without carrots");
+    await page.getByRole("button", { name: "Update dinner ideas", exact: true }).click();
+    await expect(page.getByText("No local dinner fits this request.", { exact: true })).toBeVisible();
+    await expect(page.locator(".recipe-card")).toHaveCount(0);
+    expect(await saved(request)).toEqual(refreshed);
+  });
+
   test("instant picks update as stock expires, is added, and becomes depleted", async ({ page, request }) => {
     const tomatoCard = page.locator(".recipe-card").filter({ has: page.getByRole("heading", { name: "Tomato Rice", exact: true }) });
     await page.clock.install({ time: new Date("2026-10-22T23:59:45+03:00") });
     await saveKitchen(request, { ...emptyKitchen(), pantry: [{ id: "rice", name: "rice", measure: "200 g", useBy: "2026-10-22" }, { id: "tomato-zero", name: "tomato", measure: "0" }] });
+    const { recipes }: { recipes: Recipe[] } = await (await request.get("/api/recipes/catalog")).json();
+    await page.route("**/api/recipes/catalog", route => route.fulfill({ json: {
+      recipes: recipes.filter(recipe => ["fixture-tomato-rice", "fixture-cheese-pasta", "fixture-vegan-beans"].includes(recipe.id)),
+    } }));
     await openChef(page);
     await expect(page.getByRole("heading", { name: "Pantry picks", exact: true })).toBeVisible();
-    await expect(tomatoCard.locator(".recipe-pantry-fit p").filter({ hasText: /^Have:/ })).toHaveText("Have: rice");
-    await expect(tomatoCard.locator(".recipe-pantry-fit p").filter({ hasText: /^Missing:/ })).toHaveText("Missing: tomato");
+    await expect(tomatoCard.locator(".estimate-outcome")).toHaveText("Needs 2 more tomato");
     await page.clock.fastForward(31_000);
     await expect(page.getByRole("heading", { name: "Dinner ideas", exact: true })).toBeVisible();
-    await expect(page.locator(".recipe-card .recipe-pantry-fit p").filter({ hasText: /^Have:/ })).toHaveText(Array(3).fill("Have: No food ingredients matched yet."));
+    await expect(tomatoCard.locator(".estimate-outcome")).toContainText("Needs 200 g more rice");
     await page.getByRole("button", { name: "+ Add ingredient", exact: true }).click();
     await page.getByRole("textbox", { name: "Ingredient name", exact: true }).fill("tomato");
     await page.getByRole("button", { name: "Add to pantry", exact: true }).click();
     await page.getByRole("button", { name: "Confirm new batch", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Pantry picks", exact: true })).toBeVisible();
-    await expect(tomatoCard.locator(".recipe-pantry-fit p").filter({ hasText: /^Have:/ })).toHaveText("Have: tomato");
-    await expect(tomatoCard.locator(".recipe-pantry-fit p").filter({ hasText: /^Missing:/ })).toHaveText("Missing: rice");
+    await expect(tomatoCard).toContainText("Review amount: tomato.");
+    await expect(tomatoCard.locator(".estimate-outcome")).toContainText("Needs 200 g more rice");
     await page.getByRole("button", { name: /Pantry/ }).filter({ visible: true }).first().click();
     await showPantryBatches(page);
     await page.getByRole("textbox", { name: "Available tomato", exact: true }).last().fill("0");
     await page.getByRole("button", { name: /Recipes/ }).filter({ visible: true }).first().click();
     await page.getByRole("button", { name: "Ask Chef", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Dinner ideas", exact: true })).toBeVisible();
+    await expect(tomatoCard).not.toContainText("Review amount: tomato.");
     await expectNoModelCalls();
   });
 });
@@ -247,7 +435,8 @@ test("named searches and ingredient requests use the same concise shortlist in s
   }
 });
 
-test("invalid evidence IDs produce a labeled fallback rather than invented facts", async ({ page }) => {
+test("invalid evidence IDs produce a labeled fallback rather than invented facts", async ({ page, request }) => {
+  await saveKitchen(request, { ...emptyKitchen(), pantry: [{ id: "rice", name: "rice", measure: "200 g" }] });
   await control({ mode: "invalid_evidence", resetCalls: true });
   const answer = await ask(page, "Tomato Rice");
   expect(answer.generation).toBe("catalog_fallback");
@@ -260,7 +449,7 @@ test("invalid evidence IDs produce a labeled fallback rather than invented facts
   expect(answer.recommendations[0].recipeId).toBe("fixture-tomato-rice");
   expect(answer.recommendations[0].matchReason).toBe("Matches the recipe you named.");
   await expect(page.locator(".match-reason")).toHaveText("Why this match: Matches the recipe you named.");
-  await expect(page.locator(".recommendation-details")).toContainText("Missing ingredient names:");
+  await expect(page.locator(".recommendation-details")).toContainText("Missing ingredient names: tomato");
   await expect(page.locator(".chef-answer")).toContainText(/catalog|suggestions|unavailable/i);
 });
 

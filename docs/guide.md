@@ -83,8 +83,17 @@ and Forward restore the section and dinner context. Reloading starts at today’
 dinner. Browsing and choosing dinner do not require an AI model.
 
 Chef opens with up to three **Pantry picks**, or **Dinner ideas** when your pantry
-is empty, using the loaded catalog without a model call. Saved exclusions and
-dislikes still apply. Use **Find my dinner** for a specific request, or leave it
+is empty. It compares the eligible catalog locally for the selected day and
+portions, using the same priorities as Favorites. After dinner role and dislikes,
+it favors measured use of food due soon, then fewer ingredients to buy or check.
+Each pick shows its shortage or coverage after reservations for other dinners.
+Unknown amounts stay marked for review. Open **Shopping needs** for the quantities
+and **View recipe** to inspect the source. From the opening screen, selecting
+an occupied day opens its saved dinner. While searching for a replacement or
+previewing a serving count, changing the day keeps the picks and portions in view.
+On phones the picks come before **Use soon**.
+
+Use **Find my dinner** for a specific request, or leave it
 blank for the default pantry-dinner question. Weekly filling stays on **Plan**.
 Natural questions such as “What can I cook with eggplant?” request dinner
 choices; questions about a pinned recipe continue to use that source.
@@ -160,9 +169,18 @@ correction attempt using the same evidence and verifies that replacement too.
 Unsupported replacements remain withheld; this does not add paid-provider calls.
 
 **Finish cooking** opens a final review inside the existing cooking workspace.
-Pantry deductions are optional and off by default. **Back to directions** preserves
-the step and timer; **Mark dinner cooked** removes the meal’s remaining shopping
-needs and returns to its dinner panel, where **Undo cooked** remains available.
+For a saved dinner, **Mark cooked without cooking mode** under **More options** in
+Plan opens the same review. Each proposed Pantry deduction shows the storage
+location, entered use-by date, amount before cooking, and amount that would
+remain. If you have several batches of an ingredient, match the batch number
+to its entry in Pantry Details. **Unsorted** means no location was saved, and
+**No date entered** means the use-by date is unknown.
+
+One checkbox applies all the deductions shown and starts unchecked.
+In cooking mode, **Back to directions** preserves the step and timer. From Plan,
+**Back to Plan** returns to the saved dinner on the schedule. **Mark dinner cooked**
+removes the meal’s remaining shopping needs and returns to its dinner panel,
+where **Undo cooked** remains available.
 The session is retained until the completion is recoverable in browser storage
 or saved to this Mac. If both fail, keep the review open and use **Retry save**.
 Changed dinner snapshots cannot be completed from an old cooking session.
@@ -188,7 +206,8 @@ Recipe collection cards show **Have**, **Missing**, and **Also check**. Pantry
 dinner options distinguish **Uses your picks** from **Also have**. **Also check**
 keeps missing salt, black pepper, water and common oils visible. No ingredient is
 assumed to be in your pantry. Pantry results and the Everyday dinners collection
-lead with the measured shortage or coverage for the selected day and portions.
+show up to two measured food shortages in recipe order for the selected day and
+portions. When only seasoning is short, its measured deficit leads the card.
 Unknown amounts and relevant frozen-stock preparation stay visible beside the
 choice. Expand **Shopping needs** for the ingredient breakdown and reservations
 for other dinners that week. Comparing choices does not save a dinner.
@@ -198,6 +217,20 @@ more picked foods, and measured coverage. Exact-title search still comes first
 in Everyday dinners. Duplicate ingredient lines cannot inflate the match.
 [Collection contents and cooking feedback](everyday-dinners.md).
 
+**Favorites** and **Cook again** show the same measured estimate before you choose.
+On a cooked dinner, choose **Save favorite** to keep the recipe in your household’s
+Favorites. **Remove favorite** leaves the dinner marked cooked. **Undo cooked**
+keeps your favorite.
+Favorites uses the Everyday dinners ranking, with exact title matches first.
+Cook again shows each dish once, most recently cooked first. Both use the
+current recipe and your selected portions for the new dinner.
+
+In either collection, open **Filters → Pantry covers all amounts** to show dishes
+whose ingredients, including seasonings, are fully covered after reservations.
+Measured freezer stock counts and carries a preparation note. A recipe with an
+unknown yield is checked as one batch. **Clear pantry filter** keeps your search,
+reviewed-dinner choice and time limit. Switching between Favorites and Cook
+again keeps this filter. Opening All recipes or Everyday dinners clears it.
 
 Collected recipes are local database content, **not a checked-in seed dataset**.
 A fresh checkout does not include the recipe collection built on this Mac.
@@ -640,10 +673,17 @@ their own identities. No cooked-to-dry weight or volume ratio is assumed.
 Shopping flags a preparation mismatch for review instead of subtracting the
 wrong stock. Enter leftovers as `cooked rice: 300 g`, for example.
 
-Checked items move into **Bought** without changing pantry stock. Use **Add bought
-items to pantry** to review actual purchased amounts, editable suggested locations,
-and optional per-batch **Use by** dates, then **Confirm pantry additions**. Location
-changes remain drafts until confirmation; Cancel and Skip item do not add stock.
+Checking a shopping item moves it to **Bought**. With a keyboard, press Space to
+check an item and move to the next checkbox. After the last check, focus moves to
+**Bought**. **Undo** beside the checked ingredient returns it to
+the list while that check is still current and awaiting purchase review.
+Next to **Add bought items to pantry**,
+the count shows how many bought items in this view are ready to put away. In the
+review, **On weekly list** shows the original amount while you edit **Amount bought**.
+Measured amounts start with the list quantity. When the list amount is unknown,
+the field starts blank. Open **Batch details** to change the suggested location
+or enter a **Use by** date. **Skip item** leaves that row for later. **Cancel**
+discards the review. Stock changes when you choose **Confirm pantry additions**.
 If confirmation cannot be applied, the review stays open with its amounts, dates,
 locations, skipped items and batch identities intact for another attempt.
 Leave unknown dates blank;
@@ -656,9 +696,12 @@ the purchased batch snapshot, including any entered date and location.
 
 In **For this dinner**, Copy and Print include the unchecked rows in that view.
 **Add bought items to pantry** opens a review of the visible bought rows eligible
-for addition. Enter what you actually purchased, including a smaller amount if
-needed. Switch to **Whole week** to review purchases across all dinners, uncheck
-all items, or undo a pantry addition from its receipt.
+for addition. After confirmation you stay on the same list and see what went
+into Pantry. For several items, expand the confirmation to see each amount.
+For example, if the week needs 300 g of rice and you buy 150 g, the list shows
+the remaining 150 g. Use **Back to dinner** to return to that meal or **Whole week**
+to review purchases across all dinners, uncheck all items, or undo a pantry
+addition from its receipt.
 
 For a bought item still on the shopping list whose current cycle was already
 added to Pantry, **Need to buy again** returns it to To buy, while **Record another
@@ -685,6 +728,10 @@ Saved meals retain independent recipe snapshots, so catalog updates do not
 silently rewrite existing dinners or historical quantities.
 
 Cooking mode shows the same final amounts and overrides as the dinner details.
+The eight Everyday originals use portion-aware directions, including in saved
+dinners and resumed cooks that contain the previous bundled method. Imported
+recipes keep their attributed directions. A resumed cook keeps its current
+step and timer deadlines.
 For an already-cooked dinner, **Start cooking again** opens an independent session
 using original recipe quantities. **Finish session** leaves the saved dinner,
 shopping, and pantry unchanged. Choose **Cook again** from Recipes to plan a new
@@ -702,8 +749,12 @@ settings. Running timers show Pause; paused timers show Resume and Reset.
 not depend on background interval ticks. Single explicit source-step durations
 offer shortcuts; ranges and ambiguous durations require a custom timer. Sound is
 optional and requires browser audio support. Timer completion never marks dinner
-cooked. **Exit cooking** preserves progress; **Resume cooking** or **Discard
-cooking session** appears after reopening. Starting another dinner asks before
+cooked. **Exit cooking** saves your place. The resume banner shows your dish and
+step, including after you reopen the app. A finished timer appears first,
+followed in priority by the next timer due, then a paused timer. Open **Timers**
+to see all running, paused and finished timers when there is more than one.
+**Resume cooking** returns to the same instruction. **Discard** asks you to
+confirm before clearing the saved session and its timers. Starting another dinner asks before
 replacing progress. Changed meal identities or quantities require reopening the
 current dinner before completion and pantry deduction.
 
@@ -1051,7 +1102,7 @@ ranges and prepared ingredients; missing amounts are not invented.
 
 In **Recipes**, enable **Reviewed dinners** to narrow results to reviewed mains.
 Its matching count respects the selected collection, search, saved exclusions,
-and time limit before pagination. It also works in **Favorites** and **Cook again**.
+pantry filter and time limit before pagination. It also works in **Favorites** and **Cook again**.
 Main-dish classification does not establish quantified amounts or dietary safety.
 
 **Maximum total minutes** includes only complete, source-backed totals, never

@@ -1,6 +1,6 @@
 import type { ChefApiResponse } from "../lib/chef-schema";
 import type { Recipe } from "../lib/recipe-types";
-import { recipeEvidence } from "../lib/chef-context";
+import { chefEvidenceRecipe, recipeEvidence } from "../lib/chef-context";
 
 type GroundingResult = Pick<ChefApiResponse, "recipes" | "citations" | "sourceFacts" | "generation" | "chefChanges">
   & { answerKind?: ChefApiResponse["answerKind"]; verification?: ChefApiResponse["verification"]; evidenceRetrieval?: ChefApiResponse["evidenceRetrieval"]; retrieval?: Partial<ChefApiResponse["retrieval"]>; requestQuery?: string; selectedEvidenceByRecipeId?: ChefApiResponse["selectedEvidenceByRecipeId"]; resolvedContext?: ChefApiResponse["resolvedContext"]; answerStatus?: ChefApiResponse["answerStatus"] };
@@ -13,7 +13,7 @@ export function recipeEvidenceExcerpt(result: GroundingResult, recipe: Recipe): 
   const selected = result.selectedEvidenceByRecipeId?.[recipe.id] ?? [];
   const preferred = (result.resolvedContext?.recipeId === recipe.id ? result.resolvedContext.stepEvidenceId : undefined)
     ?? selected.find((id) => id.startsWith("S")) ?? selected[0] ?? "I1";
-  return recipeEvidence(recipe).find(item => item.evidenceId === preferred)?.text ?? "";
+  return recipeEvidence(chefEvidenceRecipe(recipe)).find(item => item.evidenceId === preferred)?.text ?? "";
 }
 
 /** Display completed retrieval and canonical source text, never simulated progress. */

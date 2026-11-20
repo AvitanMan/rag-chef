@@ -2,7 +2,7 @@ import type { CookingProfile, KitchenState, PantryStock, PersonalRecipeAmounts, 
 import { dinnerSelectionStatus } from "./kitchen-state";
 import { plannedDinnerFingerprint } from "./cooking-session";
 import { completeMeal, undoMeal } from "./quantities";
-import { applyBoughtItems, beginShoppingPurchaseCycle, setShoppingItemBought, undoPurchase, type PurchaseDraft, type ShoppingPurchaseSelection } from "./shopping-purchases";
+import { applyBoughtItems, beginShoppingPurchaseCycle, canUndoShoppingCheck, setShoppingItemBought, undoPurchase, type PurchaseDraft, type ShoppingPurchaseSelection } from "./shopping-purchases";
 import { replacePantryBatch, samePantryBatch, undoPantryBatch, type PantryBatchChange } from "./pantry-browser";
 import { pantryInputProblem } from "./pantry-input";
 import { validateKitchenState } from "./kitchen-validation";
@@ -26,15 +26,17 @@ export type KitchenCommandInput =
   | { type: "SetCookingProfile"; profile: CookingProfile }
   | { type: "SetPersonalRecipeAmounts"; recipeId: string; amounts?: PersonalRecipeAmounts }
   | { type: "SetShoppingBought"; key: string; bought: boolean }
+  | { type: "UndoShoppingCheck"; key: string; cycleId: string }
   | { type: "BeginPurchaseCycle"; previous: ShoppingPurchaseSelection; bought: boolean }
   | { type: "UncheckShoppingWeek"; week: string };
 
 export type KitchenCommand = KitchenCommandInput & { commandId: string; expectedRevision: number };
 /** True only when the command advances the local kitchen and enters its save queue. */
-export type KitchenCommandSender = (command: KitchenCommandInput) => boolean;
+export type KitchenCommandSender = (command: KitchenCommandInput, commandId?: string) => boolean;
 
 const amountKeys = new Set(["baseServings", "servings", "batches", "ingredientOverrides"]);
 const validId = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim()) && value.length <= 200;
+const validShoppingKey = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim()) && value.length <= 500;
 function validTimestamp(value: unknown): value is string {
   return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 }
@@ -139,8 +141,11 @@ function reduceKitchenCommand(state: KitchenState, command: KitchenCommand, cont
       return { ...state, personalRecipeAmounts };
     }
     case "SetShoppingBought":
-      if (typeof command.key !== "string" || !command.key.trim() || command.key.length > 500 || typeof command.bought !== "boolean") return state;
+      if (!validShoppingKey(command.key) || typeof command.bought !== "boolean") return state;
       return setShoppingItemBought(state, command.key, command.bought, command.commandId);
+    case "UndoShoppingCheck":
+      if (!validShoppingKey(command.key) || !validId(command.cycleId) || !canUndoShoppingCheck(state, command.key, command.cycleId)) return state;
+      return setShoppingItemBought(state, command.key, false, command.cycleId);
     case "BeginPurchaseCycle":
       if (typeof command.bought !== "boolean") return state;
       return beginShoppingPurchaseCycle(state, command.previous, command.commandId, command.bought);

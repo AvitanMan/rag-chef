@@ -92,6 +92,7 @@ test("shopping for a pantry pick exports the visible weekly totals and returns t
   await page.locator(".bought-items > summary").click();
   await expect(rice).toBeChecked();
   await page.getByRole("checkbox", { name: "Bought salmon 200 g" }).click();
+  await expect(page.getByText("2 bought items to review", { exact: true })).toBeVisible();
   await button(page, "For this dinner").click();
   await expect.poll(async () => Object.values((await saved(request)).state!.shoppingChecked).filter(Boolean).length).toBe(2);
   const checked = await saved(request);
@@ -106,14 +107,19 @@ test("shopping for a pantry pick exports the visible weekly totals and returns t
   await openShopping(page);
 
   const preview = page.getByRole("dialog", { name: "Add bought items to pantry" });
+  await expect(page.getByText("1 bought item to review", { exact: true })).toBeVisible();
   await button(page, "Add bought items to pantry").click();
-  const amount = preview.getByRole("textbox", { name: "Amount bought rice" });
+  const amount = preview.getByRole("textbox", { name: "Amount bought rice", exact: true });
+  const weeklyReference = preview.locator(".purchase-list-amount");
+  await expect(weeklyReference).toHaveText(/^On weekly list\s*300 g$/);
   await expect(amount).toHaveValue("300 g");
   await expect(preview.getByRole("textbox", { name: "Amount bought salmon" })).toHaveCount(0);
   await amount.fill("150 g");
+  await expect(weeklyReference).toHaveText(/^On weekly list\s*300 g$/);
   await preview.getByRole("button", { name: "Cancel" }).click();
   expect(await saved(request)).toEqual(checked);
   await button(page, "Add bought items to pantry").click();
+  await expect(amount).toHaveValue("300 g");
   await amount.fill("150 g");
 
   // Lose the first acknowledgement after the server actually committed it.
@@ -128,6 +134,11 @@ test("shopping for a pantry pick exports the visible weekly totals and returns t
     await route.abort("failed");
   });
   await button(page, "Confirm pantry additions").click();
+  const confirmation = page.getByText("Added 150 g of rice to Pantry.", { exact: true });
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation).toBeFocused();
+  await expect(button(page, "For this dinner")).toHaveAttribute("aria-pressed", "true");
+  await expect(button(page, "Add bought items to pantry")).toHaveCount(0);
   await button(page, "Retry save").click();
   await expect(page.locator(".save-indicator")).toHaveText("Saved");
   expect(purchaseIds).toHaveLength(2);
@@ -140,6 +151,7 @@ test("shopping for a pantry pick exports the visible weekly totals and returns t
   await expect(page.locator(".purchase-history")).toHaveCount(0);
   await expect(page.getByRole("checkbox", { name: "Bought rice 150 g" })).toBeVisible();
   await button(page, "Whole week").click();
+  await expect(page.getByText("1 bought item to review", { exact: true })).toBeVisible();
   await page.locator(".bought-items > summary").click();
   await expect(page.getByRole("checkbox", { name: "Bought salmon 200 g" })).toBeChecked();
   await expect(button(page, "Uncheck all")).toBeVisible();
@@ -163,9 +175,44 @@ test("shopping for a pantry pick exports the visible weekly totals and returns t
   await expect(page.getByRole("heading", { name: "Shopping", exact: true })).toBeVisible();
 });
 
-test("entering shopping from a scrolled dinner focuses the meal and shows both scopes", async ({ page, request }, info) => {
+test("an open dinner purchase cannot add a checked ingredient reassigned to another dinner", async ({ page, request }) => {
   const { rice, salmon } = await dinners(request);
-  const recipe = { ...rice.recipe!, ingredients: [
+  const state = { ...empty(), meals: { [TODAY]: rice, [FRIDAY]: salmon } };
+  const shared = shoppingForWeek(state, weekStart(TODAY), TODAY).find(item => item.name === "rice")!;
+  expect(shared.mealDates.sort()).toEqual([TODAY, FRIDAY]);
+  state.shoppingChecked[shared.key] = true;
+  await save(request, state);
+  await page.goto("/");
+  await openShopping(page);
+  await button(page, "Add bought items to pantry").click();
+  const preview = page.getByRole("dialog", { name: "Add bought items to pantry", exact: true });
+  const amount = preview.getByRole("textbox", { name: "Amount bought rice", exact: true });
+  await amount.fill("150 g");
+
+  // Another household member changes Thursday's rice to zero and puts the full amount on Friday.
+  const other = { ...state, meals: {
+    [TODAY]: { ...rice, ingredientOverrides: { "0": "0 g" } },
+    [FRIDAY]: { ...salmon, ingredientOverrides: { "1": "400 g" } },
+  } };
+  expect(shoppingForWeek(other, weekStart(TODAY), TODAY).find(item => item.key === shared.key)?.mealDates).toEqual([FRIDAY]);
+  await save(request, other);
+  const changed = await saved(request);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("1 bought item to review", { exact: true })).toHaveCount(0);
+  await preview.getByRole("button", { name: "Confirm pantry additions", exact: true }).click();
+  await expect(preview.getByRole("alert")).toContainText("Shopping for this dinner changed");
+  await expect(amount).toHaveValue("150 g");
+  await preview.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(button(page, "For this dinner")).toHaveAttribute("aria-pressed", "true");
+  await expect(button(page, "Add bought items to pantry")).toHaveCount(0);
+  await button(page, "Whole week").click();
+  await expect(page.getByText("1 bought item to review", { exact: true })).toBeVisible();
+  expect(await saved(request)).toEqual(changed);
+});
+
+test("entering shopping from a scrolled dinner focuses the meal and shows both scopes and the first item", async ({ page, request }, info) => {
+  const { rice, salmon } = await dinners(request);
+  const recipe = { ...rice.recipe!, title: "Tomato Rice with Peppers and Chickpeas", ingredients: [
     ...rice.recipe!.ingredients,
     ...Array.from({ length: 12 }, (_, index) => ({ name: `Test ingredient ${index + 1}`, measure: "20 g" })),
   ] };
@@ -178,6 +225,7 @@ test("entering shopping from a scrolled dinner focuses the meal and shows both s
     await expect(page.getByRole("region", { name: "Chosen dinner" })).toBeVisible();
     const inputs = mobile ? ["click", "tap", "keyboard"] : ["click", "keyboard"];
     for (const input of inputs) {
+      await page.emulateMedia({ colorScheme: input === "keyboard" ? "dark" : "light" });
       // A remembered position from the whole list must not hide the next dinner heading.
       await navigate(page, "Shopping");
       await expect(page.getByRole("region", { name: "To buy" })).toBeVisible();
@@ -189,7 +237,7 @@ test("entering shopping from a scrolled dinner focuses the meal and shows both s
       await page.clock.runFor(100);
       const entry = button(page, "Shop for this dinner");
       if (input === "keyboard") {
-        await page.getByRole("region", { name: "Chosen dinner" }).getByRole("heading", { name: "Tomato Rice" }).focus();
+        await page.getByRole("region", { name: "Chosen dinner" }).getByRole("heading", { name: recipe.title }).focus();
         await page.keyboard.press("Tab");
         await expect(entry).toBeFocused();
       } else {
@@ -201,17 +249,24 @@ test("entering shopping from a scrolled dinner focuses the meal and shows both s
       else await entry.click();
       // Measure after the transition without focusing, clicking or scrolling a destination control.
       const context = origin(page);
-      await expect(context.getByRole("heading", { name: "Tomato Rice" })).toBeFocused();
+      await expect(context.getByRole("heading", { name: recipe.title })).toBeFocused();
       await page.clock.runFor(700);
       const bounds = await context.evaluate(section => {
         const title = section.querySelector("h2")!.getBoundingClientRect();
         const scope = section.querySelector('[role="group"]')!.getBoundingClientRect();
+        const firstItem = document.querySelector('[aria-label="To buy"] label')!.getBoundingClientRect();
         const nav = document.querySelector(".mobile-nav")!.getBoundingClientRect();
-        return { scrollY, titleTop: title.top, scopeBottom: scope.bottom, usableBottom: nav.height ? nav.top : innerHeight };
+        return { scrollY, titleTop: title.top, scopeBottom: scope.bottom,
+          itemTop: firstItem.top, itemHeight: firstItem.height, itemBottom: firstItem.bottom,
+          width: document.documentElement.scrollWidth, usableBottom: nav.height ? nav.top : innerHeight };
       });
       expect(bounds.scrollY).toBe(0);
       expect(bounds.titleTop).toBeGreaterThanOrEqual(0);
       expect(bounds.scopeBottom).toBeLessThanOrEqual(bounds.usableBottom);
+      expect(bounds.itemTop).toBeGreaterThanOrEqual(bounds.scopeBottom);
+      expect(bounds.itemHeight).toBeGreaterThanOrEqual(44);
+      expect(bounds.itemBottom).toBeLessThanOrEqual(bounds.usableBottom);
+      expect(bounds.width).toBe(width);
       await expect(button(page, "For this dinner")).toHaveAttribute("aria-pressed", "true");
       await info.attach(`shopping-${width}-${input}-bounds`, { body: JSON.stringify(bounds), contentType: "application/json" });
       if (input === "click") await page.screenshot({ path: info.outputPath(`shopping-arrival-${width}.png`), animations: "disabled" });
@@ -220,7 +275,7 @@ test("entering shopping from a scrolled dinner focuses the meal and shows both s
       await expect(button(page, "Whole week")).toHaveAttribute("aria-pressed", "true");
       await expect(button(page, "Whole week")).toBeFocused();
       await button(page, "Back to dinner").click();
-      await expect(page.getByRole("region", { name: "Chosen dinner" }).getByRole("heading", { name: "Tomato Rice" })).toBeFocused();
+      await expect(page.getByRole("region", { name: "Chosen dinner" }).getByRole("heading", { name: recipe.title })).toBeFocused();
     }
   }
 });

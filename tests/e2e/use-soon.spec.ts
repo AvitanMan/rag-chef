@@ -106,7 +106,7 @@ test("unknown amounts remain uncertain and midnight removes old selections", asy
   await page.goto("/");
   const results = await selectRice(page);
   await expect(results).toContainText("Amount unknown");
-  await expect(results).toContainText("Check amount");
+  await expect(results).toContainText("Check amount before counting this pantry item toward dinner.");
   await expect(results).not.toContainText("Estimated use from this pantry item");
   await page.clock.setSystemTime(new Date("2026-10-23T00:00:01+03:00"));
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -198,8 +198,23 @@ test("Back clears a removed ingredient without adding a history loop", async ({ 
   await page.goBack();
   await expect(results).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Use soon", exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => history.state.ragChefNavigation)).toMatchObject({
+    view: "chef", flow: { kind: "discovery" }, useSoonId: null,
+  });
   expect(await page.evaluate(() => window.history.length)).toBe(historyLength);
   await page.goBack();
-  await expect(results).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => history.state.ragChefNavigation)).toMatchObject({
+    view: "chef", flow: { kind: "dinner" }, useSoonId: null,
+  });
+  await page.goForward();
+  await expect.poll(() => page.evaluate(() => history.state.ragChefNavigation)).toMatchObject({
+    view: "chef", flow: { kind: "discovery" }, useSoonId: null,
+  });
+  await page.goForward();
+  await expect(page.getByRole("heading", { name: "Your pantry", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use soon (0)", exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => history.state.ragChefNavigation)).toMatchObject({
+    view: "pantry", pantryFocusId: null, useSoonId: null,
+  });
   expect(await page.evaluate(() => window.history.length)).toBe(historyLength);
 });

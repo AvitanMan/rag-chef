@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import "./globals.css";
+import "./notebook-recipes.css";
+import "./notebook-kitchen.css";
 
 export async function generateMetadata(): Promise<Metadata> {
   const requestHeaders = await headers();

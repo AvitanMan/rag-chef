@@ -62,7 +62,7 @@ export interface PantryViewProps {
 }
 
 function totalsText(totals: ParsedMeasure[], empty: string) {
-  return totals.filter(amount => amount.quantity > 0).map(amount => formatMeasure(amount.quantity, amount.unit)).join(" · ") || empty;
+  return totals.filter(amount => amount.quantity > 0).map(amount => formatMeasure(amount.quantity, amount.unit)).join(", ") || empty;
 }
 
 function withDate(stock: PantryStock, useBy: string): PantryStock {
@@ -209,11 +209,11 @@ function PantryBatchEditor({ snapshot, current, command, close, reload, done, re
           {review.reasons.length ? <ul aria-label="Reasons to review this batch">{review.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
             : <p>No remaining amount, past-date, or selected-week unit issue for this batch. Nothing else needs changing for this review.</p>}
           <p>Reviewing does not change stock. Confirm one change, or skip this batch without saving.</p></div>}
-        <p><strong>{snapshot.name}</strong> · {pantryLocationLabel(snapshot.location)} · {snapshot.measure || "Amount unknown"} · {snapshot.useBy ? `Entered date ${dateLabel(snapshot.useBy)}` : "No date entered"}</p>
+        <p><strong>{snapshot.name}</strong>, {pantryLocationLabel(snapshot.location)}, {snapshot.measure || "Amount unknown"}. {snapshot.useBy ? `Entered date ${dateLabel(snapshot.useBy)}` : "No date entered"}</p>
         <p className="quantity-note">Changes apply to this batch only.</p></header>
       {applied && requested ? <>
         <p role="status">{requested.message}</p>
-        <p>{requested.stock.name} · Amount on hand: {requested.stock.measure || "Unknown"} · {requested.stock.useBy ? `Entered date ${dateLabel(requested.stock.useBy)}` : "No date entered"}</p>
+        <p>{requested.stock.name}. Amount on hand: {requested.stock.measure || "Unknown"}. {requested.stock.useBy ? `Entered date ${dateLabel(requested.stock.useBy)}` : "No date entered"}</p>
         <div className="modal-actions"><button className={review ? "secondary-button" : "primary-button"} onClick={() => done(requested.message)}>Done</button>
           {review && <button className="primary-button" onClick={review.next}>{review.last ? "Finish review" : "Review next"}</button>}</div>
       </> : <>
@@ -258,7 +258,7 @@ function PantryBatchEditor({ snapshot, current, command, close, reload, done, re
               <p id={`${id}-usage-help`} className="quantity-note">Subtract only what you actually used, in compatible units. Planned reservations are recalculated, not subtracted a second time. This does not mark a dinner cooked.</p>
             </> : <p>Set the amount on hand to zero. The batch, its name and entered date stay in All items. Use Remove in the pantry if you want to remove it with Undo instead.</p>}
           </fieldset>
-          {next && !problem && <p className="pantry-batch-preview">After this change: <strong>{next.name}</strong> · Amount on hand: <strong>{next.measure || "Unknown"}</strong> · {next.useBy ? `Entered date ${dateLabel(next.useBy)}` : "No date entered"}</p>}
+          {next && !problem && <p className="pantry-batch-preview">After this change: <strong>{next.name}</strong>. Amount on hand: <strong>{next.measure || "Unknown"}</strong>. {next.useBy ? `Entered date ${dateLabel(next.useBy)}` : "No date entered"}</p>}
           {(problem || submitError) && <p id={`${id}-error`} className="field-error" role="alert">{problem || submitError}</p>}
           {requested && !stale && <p role="status">Applying this batch change…</p>}
           <div className="modal-actions"><button className="secondary-button" type="button" onClick={close}>Cancel</button>
@@ -280,7 +280,7 @@ export function PantryView({ today, filter, setFilter, focusId, focusRequest = 0
   const findActions = useRef<HTMLDivElement>(null);
   const focusedPicks = useRef(false);
   const [showPicks, setShowPicks] = useState(focusPicks || selectedIngredients.length > 0);
-  const undoFocusId = useRef<string | null>(null);
+  const undoFocus = useRef<{ stockId: string; preventScroll: boolean } | null>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
   const amountsButton = useRef<HTMLButtonElement>(null);
   const [reviewMode, setReviewMode] = useState<"attention" | "amounts">("attention");
@@ -303,7 +303,7 @@ export function PantryView({ today, filter, setFilter, focusId, focusRequest = 0
   const [undoError, setUndoError] = useState("");
   const [undoFromDetails, setUndoFromDetails] = useState(false);
   const rememberChange = useCallback((change: PantryBatchChange) => {
-    undoFocusId.current = null;
+    undoFocus.current = null;
     setLastChange(change); setUndoRequested(false); setUndoError("");
     setExpandedGroups(current => ({ context: disclosureContext,
       values: { ...(current.context === disclosureContext ? current.values : {}), [canonicalIngredient(change.after.name)]: true } }));
@@ -429,7 +429,7 @@ export function PantryView({ today, filter, setFilter, focusId, focusRequest = 0
     setLocalNotice(message);
   }
 
-  function undoLastChange(fromDetails: boolean) {
+  function undoLastChange(fromDetails: boolean, pointer: boolean) {
     if (!lastChange || pantryBatchUndoProblem(pantry, lastChange)) return;
     if (!command({ type: "UndoPantryBatch", change: lastChange })) {
       setUndoError("Undo was not applied. Resolve pending kitchen changes and try again.");
@@ -438,17 +438,17 @@ export function PantryView({ today, filter, setFilter, focusId, focusRequest = 0
     setUndoError("");
     setUndoFromDetails(fromDetails);
     if (!fromDetails) {
-      undoFocusId.current = lastChange.before.id;
+      undoFocus.current = { stockId: lastChange.before.id, preventScroll: pointer };
       setStorage("all");
       setGroupExpanded(canonicalIngredient(lastChange.before.name), true);
     }
     setUndoRequested(true);
   }
 
-  function dismissEditUndo(fromDetails: boolean) {
+  function dismissEditUndo(fromDetails: boolean, pointer: boolean) {
     if (!lastChange) return;
     if (!fromDetails) {
-      undoFocusId.current = lastChange.after.id;
+      undoFocus.current = { stockId: lastChange.after.id, preventScroll: pointer };
       const current = pantry.find(stock => stock.id === lastChange.after.id);
       if (current) setGroupExpanded(canonicalIngredient(current.name), true);
     } else setDetailsFocusRequest(request => request + 1);
@@ -458,12 +458,13 @@ export function PantryView({ today, filter, setFilter, focusId, focusRequest = 0
   function editUndo(fromDetails = false) {
     return lastChange && <section className="pantry-edit-undo" aria-label="Last pantry batch edit">
       <div><strong>Last batch edit: {lastChange.after.name}</strong>
-        <p>{lastChange.before.name}: {pantryLocationLabel(lastChange.before.location)} · {lastChange.before.measure || "Amount unknown"} · {lastChange.before.useBy ? `Entered date ${dateLabel(lastChange.before.useBy)}` : "No date entered"} → {lastChange.after.name}: {pantryLocationLabel(lastChange.after.location)} · {lastChange.after.measure || "Amount unknown"} · {lastChange.after.useBy ? `Entered date ${dateLabel(lastChange.after.useBy)}` : "No date entered"}</p>
+        <p><strong>Before</strong> {lastChange.before.name}, {pantryLocationLabel(lastChange.before.location)}, {lastChange.before.measure || "Amount unknown"}. {lastChange.before.useBy ? `Entered date ${dateLabel(lastChange.before.useBy)}` : "No date entered"}</p>
+        <p><strong>After</strong> {lastChange.after.name}, {pantryLocationLabel(lastChange.after.location)}, {lastChange.after.measure || "Amount unknown"}. {lastChange.after.useBy ? `Entered date ${dateLabel(lastChange.after.useBy)}` : "No date entered"}</p>
         <small>Undo restores this batch only, if it has not changed again. Available until you leave Pantry, reload, or dismiss it.</small>
         {undoProblem && <p role="status">{undoProblem}</p>}</div>
       {undoError && <p role="alert" className="field-error">{undoError}</p>}
-      <div className="modal-actions"><button type="button" className="secondary-button" disabled={Boolean(undoProblem) || undoRequested || Boolean(editing) || Boolean(moving)} onClick={() => undoLastChange(fromDetails)}>Undo last batch edit</button>
-        <button type="button" className="text-button" disabled={undoRequested} onClick={() => dismissEditUndo(fromDetails)}>Dismiss edit undo</button></div>
+      <div className="modal-actions"><button type="button" className="secondary-button" disabled={Boolean(undoProblem) || undoRequested || Boolean(editing) || Boolean(moving)} onClick={event => undoLastChange(fromDetails, event.detail > 0)}>Undo last batch edit</button>
+        <button type="button" className="text-button" disabled={undoRequested} onClick={event => dismissEditUndo(fromDetails, event.detail > 0)}>Dismiss edit undo</button></div>
     </section>;
   }
 
@@ -583,10 +584,12 @@ export function PantryView({ today, filter, setFilter, focusId, focusRequest = 0
   }, [focusId, focusRequest, filter]);
 
   useEffect(() => {
-    if (lastChange || !undoFocusId.current) return;
-    const target = document.getElementById(`pantry-edit-${undoFocusId.current}`);
-    undoFocusId.current = null;
-    (target?.getClientRects().length ? target : heading.current)?.focus();
+    if (lastChange || !undoFocus.current) return;
+    // Returning keyboard focus should reveal the batch. A pointer stays where it acted.
+    const { stockId, preventScroll } = undoFocus.current;
+    const target = document.getElementById(`pantry-edit-${stockId}`);
+    undoFocus.current = null;
+    (target?.getClientRects().length ? target : heading.current)?.focus({ preventScroll });
   }, [lastChange]);
 
   return <div className="pantry-page pantry-batch-browser">
@@ -638,7 +641,14 @@ export function PantryView({ today, filter, setFilter, focusId, focusRequest = 0
               <button type="button" className="pantry-tonight-ingredient" aria-pressed={selected}
                 aria-label={`Use ${group.name} tonight`} onClick={() => toggleIngredient(group.key)}>
                 <span className="pantry-selection-mark" aria-hidden="true">{selected ? "✓" : "+"}</span>
-                <span><strong>{group.name}</strong><small className="pantry-location-badges">{[...new Set(group.batches.map(stock => pantryLocationLabel(stock.location)))].join(" · ")}</small>{(amount || date) && <small>{[amount ? `${group.unknownCount ? "Known amount: " : ""}${amount}` : "", date ? `Use by ${dateLabel(date)}` : ""].filter(Boolean).join(" · ")}</small>}</span>
+                <span className="stock-identity">
+                  <strong>{group.name}</strong>
+                  <small className="pantry-location-badges">{[...new Set(group.batches.map(stock => pantryLocationLabel(stock.location)))].join(", ")}</small>
+                </span>
+                {(amount || date) && <span className="stock-amount">
+                  {amount && <span>{group.unknownCount ? "Known amount: " : ""}{amount}</span>}
+                  {date && <small>Use by {dateLabel(date)}</small>}
+                </span>}
               </button>
               <button type="button" className="text-button pantry-ingredient-details" aria-label={`Details for ${group.name}`}
                 onClick={event => showIngredientDetails(group.key, event.currentTarget)}>Details</button>
@@ -669,12 +679,12 @@ export function PantryView({ today, filter, setFilter, focusId, focusRequest = 0
         <p>Inline changes apply when you leave the field, or with Enter where supported by the date control. Escape restores the current value.</p>
       </details>
       <div className="pantry-reservation-week" role="group" aria-label="Pantry reservation week">
-        <span><strong>Reservation week</strong> · {weekLabel}</span>
+        <span><strong>Reservation week</strong> {weekLabel}</span>
         <div><button type="button" className="secondary-button" aria-label="Previous week for pantry reservations" onClick={() => setWeek(addDateDays(weekStart(week), -7))}>Previous week</button>
           <button type="button" className="secondary-button" disabled={weekStart(week) === weekStart(today)} onClick={() => setWeek(weekStart(today))}>Current week</button>
           <button type="button" className="secondary-button" aria-label="Next week for pantry reservations" onClick={() => setWeek(addDateDays(weekStart(week), 7))}>Next week</button></div>
       </div>
-      <div className="pantry-browser-controls">
+      <div className="pantry-inventory-controls">
         <label>Sort pantry<select value={sort} onChange={event => setSort(event.target.value as PantrySort)}><option value="current">Current order</option><option value="name">Name (A–Z)</option><option value="useBy">Earliest use-by date</option></select></label>
       </div>
       <div className="pantry-filters" role="group" aria-label="Pantry review filters">
@@ -707,9 +717,9 @@ export function PantryView({ today, filter, setFilter, focusId, focusRequest = 0
               if (event.relatedTarget instanceof HTMLElement && event.relatedTarget.closest(".pantry-disclosure-actions")) return;
               if (!event.currentTarget.contains(event.relatedTarget)) setPin(current => current && full.batches.some(stock => stock.id === current.id) ? null : current);
             }}>
-            <header className="pantry-group-heading"><div><h3 id={groupId}>{full.name}</h3><p>{full.batches.length} {full.batches.length === 1 ? "batch" : "batches"}{full.emptyCount > 0 ? ` · ${full.emptyCount} finished` : ""}</p>
+            <header className="pantry-group-heading"><div><h3 id={groupId}>{full.name}</h3><p>{full.batches.length} {full.batches.length === 1 ? "batch" : "batches"}{full.emptyCount > 0 ? `, ${full.emptyCount} finished` : ""}</p>
                 {!expanded && <p className="pantry-on-hand-summary"><strong>On hand: {totalsText(full.onHand, full.unknownCount ? "No known amount" : "0")}</strong>{full.unknownCount > 0 ? ` + ${full.unknownCount} ${full.unknownCount === 1 ? "batch" : "batches"} with unknown amount` : ""}</p>}
-                {(needsReview > 0 || optionalAmounts > 0 || dueSoon > 0) && <p className="pantry-attention">{[needsReview ? `${needsReview} to review` : "", dueSoon ? `${dueSoon} use soon` : "", optionalAmounts ? `${optionalAmounts} optional amounts` : ""].filter(Boolean).join(" · ")}</p>}</div>
+                {(needsReview > 0 || optionalAmounts > 0 || dueSoon > 0) && <p className="pantry-attention">{[needsReview ? `${needsReview} to review` : "", dueSoon ? `${dueSoon} use soon` : "", optionalAmounts ? `${optionalAmounts} optional amounts` : ""].filter(Boolean).join(", ")}</p>}</div>
               <div className="pantry-group-actions"><button type="button" className="secondary-button" onMouseDown={focusDisclosure} aria-expanded={expanded} aria-controls={`${groupId}-batches`}
                 aria-label={`${expanded ? "Hide" : "Show"} batches for ${full.name}`} onClick={() => setGroupExpanded(group.key, !expanded)}>{expanded ? "Hide batches" : "Show batches"}</button>
               <button className="secondary-button" aria-label={`Add another batch of ${full.name}`} onClick={() => {
@@ -731,17 +741,17 @@ export function PantryView({ today, filter, setFilter, focusId, focusRequest = 0
               const rowId = `${id}-batch-${encodeURIComponent(item.id)}`;
               return <div className="unified-pantry-item pantry-batch-row" key={item.id} id={`pantry-row-${item.id}`}
                 onFocusCapture={() => setPin(current => current?.id === item.id && current.context === context ? current : { id: item.id, order: displayed.map(stock => stock.id), context })}>
-                <div className="pantry-batch-identity"><strong>{item.name}</strong><small>{pantryLocationLabel(item.location)} · Batch {full.batches.findIndex(stock => stock.id === item.id) + 1} of {full.batches.length}</small>
+                <div className="pantry-batch-identity"><strong>{item.name}</strong><small>{pantryLocationLabel(item.location)}, batch {full.batches.findIndex(stock => stock.id === item.id) + 1} of {full.batches.length}</small>
                   {addedIds.includes(item.id) && <span className="pantry-new-batch">Just added</span>}</div>
                 <PantryBatchField stock={item} field="measure" command={command} descriptionId={`${rowId}-amount`} />
                 <PantryBatchField stock={item} field="useBy" command={command} descriptionId={`${rowId}-date`} />
                 <div className="pantry-batch-notes">
                   <p id={`${rowId}-amount`}>{amount.explanation}</p>
                   <p id={`${rowId}-date`}>{!item.useBy ? "No date entered; date is unknown." : !eligibility.eligible && amount.kind !== "empty" ? `${eligibility.reason} Still included in physical on-hand totals.` : "Entered planning date, inclusive; not a food-safety assessment."}</p>
-                  {planning?.reserved && planning.available ? <p>Reserved for selected week: {formatMeasure(planning.reserved.quantity, planning.reserved.unit)} · Available today after reservations: {formatMeasure(planning.available.quantity, planning.available.unit)}</p>
+                  {planning?.reserved && planning.available ? <p>Reserved for selected week: {formatMeasure(planning.reserved.quantity, planning.reserved.unit)}. Available today after reservations: {formatMeasure(planning.available.quantity, planning.available.unit)}</p>
                     : <p>No confirmed reservation or availability for an unknown amount.</p>}
                   {Boolean(planning?.reservations.length) && <details className="pantry-reservation-details"><summary>Reserved for {planning!.reservations.length} {planning!.reservations.length === 1 ? "dinner" : "dinners"}</summary>
-                    <ul>{planning!.reservations.map(reservation => <li key={reservation.mealId}><span>{dateLabel(reservation.date)} · {reservation.title} · <strong>{reservation.measure}</strong></span>
+                    <ul>{planning!.reservations.map(reservation => <li key={reservation.mealId}><span>{dateLabel(reservation.date)}, {reservation.title}, <strong>{reservation.measure}</strong></span>
                       <button type="button" className="text-button" aria-label={`Review dinner: ${reservation.title} on ${reservation.date}`} onClick={() => reviewMeal(reservation.date)}>Review dinner</button></li>)}</ul>
                   </details>}
                 </div>

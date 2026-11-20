@@ -7,7 +7,12 @@ after(() => loader.dispose());
 const { createEverydayRecipes } = await loader.import("app/lib/everyday-recipes.ts");
 const { validateRecipeSnapshot } = await loader.import("app/lib/kitchen-validation.ts");
 const { recipeCompleteness } = await loader.import("app/lib/recipe-browser.ts");
-const { canonicalIngredient } = await loader.import("app/lib/quantities.ts");
+const { canonicalIngredient, resolvedMealIngredients } = await loader.import("app/lib/quantities.ts");
+const { createPlannedMeal } = await loader.import("app/lib/kitchen-state.ts");
+const { stepTimerSeconds } = await loader.import("app/lib/cooking-session.ts");
+const { everydayDirections, EVERYDAY_RECIPES } = await loader.import("app/lib/everyday-collection.ts");
+const { DEMO_SOURCE } = await loader.import("app/lib/demo-recipes.ts");
+const { LEGACY_EVERYDAY_DIRECTIONS } = await loader.import("app/lib/everyday-legacy-directions.ts");
 const { findPantryDinners } = await loader.import("app/lib/pantry-dinner.ts");
 const { normalizeConstraints } = await loader.import("app/lib/recipe-constraints.ts");
 const common = {
@@ -27,6 +32,66 @@ test("everyday dinners can be saved and portioned with complete numeric ingredie
     assert.deepEqual(recipeCompleteness(recipe), { knownServings: true, amountReviewCount: 0 }, recipe.title);
     assert.ok(recipe.instructions.length >= 4, recipe.title);
   }
+});
+
+test("all eight Everyday methods work at two and four servings with the same checking times", () => {
+  for (const original of EVERYDAY_RECIPES) {
+    const recipe = { ...original, id: `${DEMO_SOURCE.id}:${original.id}` };
+    const prior = { ...recipe, instructions: [...LEGACY_EVERYDAY_DIRECTIONS[original.id]] };
+    const snapshot = structuredClone(prior);
+    const revised = everydayDirections(prior, prior.instructions);
+    assert.equal(everydayDirections(recipe), recipe.instructions);
+    assert.deepEqual(revised, recipe.instructions);
+    assert.deepEqual(revised.map(stepTimerSeconds), prior.instructions.map(stepTimerSeconds));
+    assert.doesNotMatch(revised.join(" "), /between two (plates|bowls)|four shallow wells|give 150 g|reserve (100|150) ml|1 tablespoon of the/i);
+    assert.deepEqual(prior, snapshot);
+
+    for (const servings of [2, 4]) {
+      const meal = { ...createPlannedMeal(today, prior), servings };
+      const ingredients = resolvedMealIngredients(meal);
+      if (original.id === "everyday-tomato-eggs-toast") {
+        assert.equal(ingredients.find(item => item.name === "eggs").measure, String(servings * 2));
+        assert.match(revised[2], /one shallow well per egg/);
+      }
+      if (original.id === "everyday-tuna-tomato-pasta") {
+        assert.equal(ingredients.find(item => item.name.startsWith("canned tuna")).measure, `${servings * 75} g`);
+        assert.match(revised[0], /drained amount in the ingredient list/);
+      }
+    }
+    if (original.title.includes("Pasta")) assert.match(revised.join(" "), /a tablespoon at a time/);
+  }
+});
+
+test("only an exact known Everyday recipe and matching full saved method get revised steps", () => {
+  const original = EVERYDAY_RECIPES.find(recipe => recipe.id === "everyday-tomato-eggs-toast");
+  const prior = { ...original, id: `${DEMO_SOURCE.id}:${original.id}`, source: { ...original.source, url: DEMO_SOURCE.url },
+    instructions: [...LEGACY_EVERYDAY_DIRECTIONS[original.id]] };
+  assert.match(prior.instructions[2], /four shallow wells/);
+  assert.deepEqual(everydayDirections(prior, prior.instructions), original.instructions);
+  for (const different of [
+    { ...prior, id: `other:${original.id}` },
+    { ...prior, source: { ...prior.source, licenseId: "unknown" } },
+    { ...prior, sourceUrl: "https://example.test/other" },
+    { ...prior, servings: 4 },
+    { ...prior, ingredients: prior.ingredients.slice(1) },
+    { ...prior, instructions: prior.instructions.map((step, index) => index ? step : `${step} Stir once.`) },
+  ]) assert.equal(everydayDirections(different), undefined);
+  assert.equal(everydayDirections(prior, prior.instructions.slice(0, -1)), undefined);
+  assert.equal(everydayDirections(prior, [...prior.instructions].reverse()), undefined);
+  assert.equal(everydayDirections(prior, prior.instructions.map(step => step.replace("four", "three"))), undefined);
+});
+
+test("an existing four-serving mushroom pasta cook gets the batch decision before melting butter", () => {
+  const original = EVERYDAY_RECIPES.find(recipe => recipe.id === "everyday-creamy-mushroom-pasta");
+  const instructions = [...original.instructions];
+  instructions[2] = "While the pasta cooks, heat a wide frying pan over medium-high heat. Melt the butter and spread the mushrooms in a single layer. If they won't fit, cook them in batches, using some of the butter for each batch. Stir occasionally until their liquid has evaporated and the edges are golden. Return all the mushrooms to the pan.";
+  const prior = { ...original, id: `${DEMO_SOURCE.id}:${original.id}`, instructions };
+  const meal = { ...createPlannedMeal(today, prior), servings: 4 };
+  const amounts = resolvedMealIngredients(meal);
+  assert.equal(amounts.find(item => item.name === "mushrooms").measure, "500 g");
+  assert.equal(amounts.find(item => item.name === "butter").measure, "40 g");
+  assert.match(everydayDirections(meal.recipe, instructions)[2], /divide the mushrooms and butter into batches.*melt its share/i);
+  assert.equal(meal.recipe.instructions[2], instructions[2]);
 });
 
 test("fresh rice, pasta, chicken, eggs and potatoes lead to concrete everyday dinners", () => {

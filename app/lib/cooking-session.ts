@@ -52,6 +52,10 @@ export interface CookingSession {
   soundEnabled: boolean;
 }
 
+export function namedCookingTimers(session: CookingSession) {
+  return [{ ...session.timer, id: "main", label: session.timerLabel ?? "Main timer" }, ...(session.extraTimers ?? [])];
+}
+
 function validTimer(timer: CookingTimer): boolean {
   return Boolean(timer && ["idle", "running", "paused", "finished"].includes(timer.status)
     && Number.isFinite(timer.durationMs) && timer.durationMs >= 1000 && timer.durationMs <= MAX_TIMER_MS
@@ -85,6 +89,12 @@ export function canCompleteCookingSession(session: CookingSession, current: Plan
 
 export function remainingTimerMs(timer: CookingTimer, now = Date.now()): number {
   return Math.max(0, timer.status === "running" && timer.endAt !== null ? timer.endAt - now : timer.remainingMs);
+}
+
+export function timerDisplay(milliseconds: number): string {
+  const remaining = Math.ceil(milliseconds / 1000);
+  const hours = Math.floor(remaining / 3600);
+  return `${hours ? `${hours}:` : ""}${Math.floor((remaining % 3600) / 60).toString().padStart(2, "0")}:${(remaining % 60).toString().padStart(2, "0")}`;
 }
 
 export function timerAction(timer: CookingTimer, action: "start" | "pause" | "reset" | "finish", now = Date.now(), durationMs = timer.durationMs): CookingTimer {

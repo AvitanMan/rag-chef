@@ -22,6 +22,11 @@ function purchaseIdentity(key: string, cycleId?: string): string {
   return JSON.stringify([key, cycleId ?? null]);
 }
 
+export function canUndoShoppingCheck(state: Pick<KitchenState, "shoppingChecked" | "shoppingCycles" | "shoppingPurchases">, key: string, cycleId: string): boolean {
+  return state.shoppingChecked[key] === true && state.shoppingCycles?.[key] === cycleId
+    && !state.shoppingPurchases?.some(purchase => purchase.items.some(item => item.key === key && item.cycleId === cycleId));
+}
+
 /** Retried events keep their identity; marking an item bought again starts a new purchase. */
 export function setShoppingItemBought(state: KitchenState, key: string, bought: boolean, cycleId: string): KitchenState {
   if (Boolean(state.shoppingChecked[key]) === bought) return state;

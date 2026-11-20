@@ -120,7 +120,7 @@ test("tab additions stay in that location, deduplicate there, and preserve exist
   expect((await state(request)).pantry.find(stock => stock.id === original.id)).toEqual(original);
   await choosePantryLocation(page, "All");
   await expect(ingredient(page, "rice")).toHaveCount(1);
-  await expect(ingredient(page, "rice").locator(".pantry-location-badges")).toHaveText("Unsorted · Cupboard · Fridge");
+  await expect(ingredient(page, "rice").locator(".pantry-location-badges")).toHaveText("Unsorted, Cupboard, Fridge");
 });
 
 test("location counts match available ingredient identities and search reports the scoped total", async ({ page, request, isMobile }) => {
@@ -217,7 +217,7 @@ test("ingredient details move one chosen batch and exact undo restores its locat
   const dialog = page.getByRole("dialog", { name: "Move rice", exact: true });
   await expect(dialog.getByRole("button", { name: "Move entry", exact: true })).toBeDisabled();
   await expect(dialog.getByRole("combobox", { name: "Batch to move", exact: true })).toHaveCount(0);
-  await expect(dialog).toContainText("rice · Fridge · 200 g");
+  await expect(dialog).toContainText("rice, Fridge, 200 g");
   await dialog.getByRole("combobox", { name: "Move to", exact: true }).selectOption("freezer");
   await screenshot(page, info, "move-specific-entry");
   await unchanged(page, request, before, writes);
@@ -248,7 +248,7 @@ test("an externally changed move is blocked until current stock is loaded and ca
   await dialog.locator("form").evaluate(form => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
   await unchanged(page, request, before, writes);
   await dialog.getByRole("button", { name: "Load current entry", exact: true }).click();
-  await expect(dialog).toContainText("rice · Fridge · 80 g");
+  await expect(dialog).toContainText("rice, Fridge, 80 g");
   await dialog.getByRole("combobox", { name: "Move to", exact: true }).selectOption("freezer");
   await dialog.getByRole("button", { name: "Move entry", exact: true }).click();
   await expect.poll(async () => (await state(request)).pantry).toEqual([{ ...external.pantry[0], location: "freezer" }]);
@@ -351,6 +351,7 @@ test("purchase previews review locations before adding and preserve the confirme
   const before = await document(request), writes = watchWrites(page);
   await page.getByRole("button", { name: "Add bought items to pantry", exact: true }).click();
   const preview = page.getByRole("dialog", { name: "Add bought items to pantry", exact: true });
+  await preview.getByLabel(/^Batch details for rice,/).click();
   await expect(preview.getByRole("combobox", { name: "Location for rice", exact: true })).toHaveValue("cupboard");
   await preview.getByRole("combobox", { name: "Location for rice", exact: true }).selectOption("freezer");
   await unchanged(page, request, before, writes);

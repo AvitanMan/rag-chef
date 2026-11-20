@@ -28,17 +28,23 @@ export function recipePantryDetails(recipe: Recipe, pantry: string[]) {
   return { matched, missing, total, coverage: total ? matched.length / total : 0 };
 }
 
+/** Match every search word against the title and ingredient names, keeping input order. */
+export function filterRecipesBySearch(recipes: readonly Recipe[], query: string): Recipe[] {
+  const search = normalizeRecipeSearch(query);
+  if (!search) return recipes.slice();
+  const words = search.split(" ");
+  return recipes.filter(recipe => {
+    const haystack = normalizeRecipeSearch([recipe.title, ...recipe.ingredients.map(item => item.name)].join(" "));
+    return words.every(word => haystack.includes(word));
+  });
+}
+
 /** Local catalog browsing only; never calls an AI provider or changes recipes. */
 export function browseRecipes(recipes: Recipe[], query: string, pantry: string[]): Recipe[] {
   const search = normalizeRecipeSearch(query);
-  const words = search.split(" ").filter(Boolean);
-  return recipes.map((recipe) => {
-    const title = normalizeRecipeSearch(recipe.title);
-    const names = recipe.ingredients.map((item) => normalizeRecipeSearch(item.name));
-    const haystack = [title, ...names].join(" ");
-    const coverage = recipePantryDetails(recipe, pantry).coverage;
-    return { recipe, matches: words.every((word) => haystack.includes(word)), exact: Boolean(search) && title === search, coverage };
-  }).filter((item) => item.matches)
+  return filterRecipesBySearch(recipes, query)
+    .map(recipe => ({ recipe, exact: Boolean(search) && normalizeRecipeSearch(recipe.title) === search,
+      coverage: recipePantryDetails(recipe, pantry).coverage }))
     .sort((a, b) => Number(b.exact) - Number(a.exact) || b.coverage - a.coverage
       || a.recipe.title.localeCompare(b.recipe.title, "en", { sensitivity: "base" })
       || a.recipe.id.localeCompare(b.recipe.id))

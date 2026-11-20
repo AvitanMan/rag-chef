@@ -1,7 +1,7 @@
 import { EMPTY_KITCHEN, type KitchenState, type PantryStock, type PlannedMeal } from "./kitchen-types";
 import { weekStart } from "./kitchen-state";
 import { measureInputProblem, validateKitchenState } from "./kitchen-validation";
-import { allocateStockForMeals, canonicalIngredient, formatMeasure, pantryAmountDetails, pantryStockEligibility, parseMeasure, type ParsedMeasure } from "./quantities";
+import { allocateStockForMeals, canonicalIngredient, consumptionPreview, formatMeasure, pantryAmountDetails, pantryStockEligibility, parseMeasure, type ParsedMeasure } from "./quantities";
 import { normalizeRecipeSearch } from "./recipe-browser";
 
 export type PantrySort = "current" | "name" | "useBy";
@@ -53,6 +53,19 @@ export function groupPantryBatches(pantry: PantryStock[]): PantryIngredientGroup
   }
   for (const group of groups.values()) group.onHand = compatiblePantryTotals(group.batches.map(stock => parseMeasure(stock.measure)));
   return [...groups.values()];
+}
+
+export function dinnerCompletionPreview(meal: PlannedMeal, pantry: PantryStock[], today: string) {
+  const { deductions, notes } = consumptionPreview(meal, pantry, today);
+  const batchNumbers = new Map<string, number>();
+  // Pantry Details numbers the full ingredient group, even when only one batch will be used.
+  for (const { batches } of groupPantryBatches(pantry)) {
+    if (batches.length > 1) batches.forEach((batch, index) => batchNumbers.set(batch.id, index + 1));
+  }
+  return {
+    deductions: deductions.map(item => ({ ...item, batchNumber: batchNumbers.get(item.pantryId) })),
+    notes,
+  };
 }
 
 export type PantryReservation = {

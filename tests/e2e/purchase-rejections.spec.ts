@@ -40,15 +40,28 @@ test.beforeEach(async ({ page, request, baseURL }) => {
 
 test("rejected purchase additions retain all choices and retry once after real outbox capacity recovers", async ({ page, request }) => {
   const { before, attempts, allowOneSave } = await openPendingKitchenOutbox(page, request, { view: "Shopping" });
+  await expect(page.getByText("3 bought items to review", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Add bought items to pantry", exact: true }).click();
   const preview = page.getByRole("dialog", { name: "Add bought items to pantry", exact: true });
   const riceAmount = preview.getByRole("textbox", { name: "Amount bought rice", exact: true });
   const riceDate = preview.getByLabel("Use by rice", { exact: true });
   const riceLocation = preview.getByRole("combobox", { name: "Location for rice", exact: true });
+  const riceDetails = preview.getByLabel(/^Batch details for rice,/);
+  await expect(riceDetails).toContainText(/Cupboard/i);
+  await expect(riceDate).toBeHidden();
   await riceAmount.fill("375 g");
+  await riceDetails.click();
   await riceDate.fill("2026-10-25");
   await riceLocation.selectOption("freezer");
+  await riceDetails.click();
+  await expect(riceDate).toBeHidden();
+  await expect(riceDetails).toContainText(/Freezer/i);
+  await expect(riceDetails).toContainText(/Oct(?:ober)?\s+25/);
+  await riceDetails.click();
+  await expect(riceLocation).toHaveValue("freezer");
+  await expect(riceDate).toHaveValue("2026-10-25");
   await preview.getByRole("textbox", { name: "Amount bought milk", exact: true }).fill("one bottle");
+  await preview.getByLabel(/^Batch details for milk,/).click();
   await preview.getByLabel("Use by milk", { exact: true }).fill("2026-10-26");
   await preview.getByRole("combobox", { name: "Location for milk", exact: true }).selectOption("cupboard");
   await preview.getByRole("button", { name: "Skip purchased tomato", exact: true }).click();
@@ -85,6 +98,15 @@ test("rejected purchase additions retain all choices and retry once after real o
   await expect(preview.getByRole("combobox", { name: "Location for milk", exact: true })).toHaveValue("cupboard");
   await confirm.click();
   await expect(preview).toHaveCount(0);
+  const added = page.locator("details").filter({ has: page.locator("summary", { hasText: "Added 2 items to Pantry" }) });
+  await expect(added).toBeVisible();
+  await expect(added.locator("summary")).toBeFocused();
+  await added.locator("summary").click();
+  const addedLines = added.getByRole("listitem");
+  await expect(addedLines).toHaveCount(2);
+  await expect(addedLines.filter({ hasText: "400 g" })).toContainText("rice");
+  await expect(addedLines.filter({ hasText: "one bottle" })).toContainText("milk");
+  await expect(page.getByText("1 bought item to review", { exact: true })).toBeVisible();
   await expect.poll(async () => (await draft(page)).state.shoppingPurchases.length).toBe(2);
   cached = await draft(page);
   const purchases = cached.writeQueue.writes.filter((write: { command: KitchenCommand }) => write.command.type === "RecordPurchase");
@@ -106,6 +128,9 @@ test("rejected purchase additions retain all choices and retry once after real o
   await expect(preview.getByRole("textbox", { name: "Amount bought tomato", exact: true })).toBeVisible();
   await expect(preview.getByRole("textbox", { name: "Amount bought rice", exact: true })).toHaveCount(0);
   await expect(preview.getByRole("textbox", { name: "Amount bought milk", exact: true })).toHaveCount(0);
+  await preview.getByRole("button", { name: "Skip purchased tomato", exact: true }).click();
+  await expect(confirm).toBeDisabled();
   await preview.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByText("1 bought item to review", { exact: true })).toBeVisible();
   expect((await draft(page)).state.shoppingPurchases).toEqual(cached.state.shoppingPurchases);
 });

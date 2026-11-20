@@ -55,6 +55,14 @@ test("saved dinner and timer survive a real offline shell reload", async ({ page
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator(".save-indicator")).toHaveText("Offline", { timeout: 15_000 });
   await expect(page.getByRole("region", { name: "Chosen dinner", exact: true })).toContainText("Tomato Rice");
+  const banner = page.getByRole("region", { name: "Saved cooking session" });
+  await expect(banner).toContainText("Step 1 of 2");
+  const discard = banner.getByRole("button", { name: "Discard cooking session" });
+  await discard.click();
+  const keep = page.getByRole("button", { name: "Keep cooking session" });
+  await expect(keep).toBeFocused();
+  await keep.press("Escape");
+  await expect(discard).toBeFocused();
   await page.getByRole("button", { name: "Resume cooking", exact: true }).click();
   await expect(cooking).toBeVisible();
   const timer = cooking.getByRole("timer", { name: "Time remaining", exact: true });
@@ -98,6 +106,36 @@ test("shopping copy fallback and print layout work without changing kitchen data
   expect((await (await request.get("/api/kitchen")).json()).state).toEqual(before.state);
 });
 
+test.describe("grocery check-off at 320 px", () => {
+  test.use({ viewport: { width: 320, height: 568 }, hasTouch: true });
+
+  for (const activation of ["click", "tap", "Space"] as const) {
+    test(`${activation} keeps the expected shopping focus and keyboard Undo restores it`, async ({ page }) => {
+      await page.goto("/");
+      await page.getByRole("button", { name: "Shop for this dinner", exact: true }).click();
+      const list = page.getByRole("region", { name: "To buy", exact: true });
+      const rice = list.getByRole("checkbox", { name: "Bought rice 200 g", exact: true });
+      const tomato = list.getByRole("checkbox", { name: "Bought tomato 2", exact: true });
+      if (activation === "Space") {
+        await rice.press("Space");
+      } else {
+        // A pointer can check a grocery by its visible name as well as its checkbox.
+        await list.getByText("rice", { exact: true })[activation]();
+      }
+
+      const undo = list.getByRole("button", { name: "Undo checking rice", exact: true });
+      await expect(undo).toBeVisible();
+      if (activation === "Space") await expect(tomato).toBeFocused();
+      else await expect(tomato).not.toBeFocused();
+
+      await undo.press("Enter");
+      await expect(rice).toBeFocused();
+      await expect(rice).not.toBeChecked();
+      await expect(undo).toHaveCount(0);
+      await expect(page.locator(".save-indicator")).toHaveText("Saved");
+    });
+  }
+});
 
 test("native Pantry Details keeps keyboard boundaries and returns from confirmed usage and Undo", async ({ page, request }, testInfo) => {
   const current = await (await request.get("/api/kitchen")).json();
@@ -164,7 +202,7 @@ test("native dinner preview keeps picks across date and portion edits and saves 
   await page.getByRole("button", { name: "Find dinners", exact: true }).click();
   const results = page.locator(".pantry-dinner-results");
   const card = results.locator(".recipe-card").filter({ has: page.getByRole("button", { name: "Tomato Rice", exact: true }) });
-  await expect(card.locator(".recipe-readiness")).toContainText("2 covered · 0 partial · 0 missing · 0 need review");
+  await expect(card.locator(".recipe-readiness")).toContainText("2 covered, 0 partial, 0 missing, 0 need review");
   const controls = page.locator("details.dinner-context");
   if (await controls.getAttribute("open") === null) await controls.locator("summary").click();
   await controls.getByRole("spinbutton", { name: "Chef portions", exact: true }).fill("4");
@@ -172,7 +210,7 @@ test("native dinner preview keeps picks across date and portion edits and saves 
   await expect(controls.getByRole("spinbutton", { name: "Chef portions", exact: true })).toHaveValue("4");
   await expect(results.getByRole("button", { name: "Remove rice from picks", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { level: 1, name: "Dinner ideas for Friday", exact: true })).toBeVisible();
-  await expect(card.locator(".recipe-readiness")).toContainText("1 covered · 1 partial · 0 missing · 0 need review");
+  await expect(card.locator(".recipe-readiness")).toContainText("1 covered, 1 partial, 0 missing, 0 need review");
   const shopping = card.locator(".recipe-readiness details");
   await shopping.locator("summary").focus();
   await shopping.locator("summary").press("Enter");

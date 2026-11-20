@@ -22,7 +22,6 @@ const sources = await createSourceLoader({ name: "chef-context", externals: { "c
   `,
 } });
 const operationalSql = await createSqliteD1();
-after(async () => { operationalSql.close(); await sources.dispose(); });
 const load = name => sources.import(name === "chef-route" ? "app/api/chef/route.ts" : `app/lib/${name}.ts`);
 const { chefMealPreview, chefMealHash, chefMealReadiness, chefPantryProjection, chefRecipeHash, recipeEvidence, selectQuestionEvidence, cookingSourceStep, focusedCookingStep, cookingTechniqueGuides, isCookingMeaningQuestion, focusedCookingMeaningAnswer } = await load("chef-context");
 const { parseChefRequest, CHEF_RESPONSE_JSON_SCHEMA } = await load("chef-schema");
@@ -31,11 +30,16 @@ const { createPlannedMeal, localDate, addDateDays } = await load("kitchen-state"
 const { plannedDinnerFingerprint } = await load("cooking-session");
 const { fixture: kitchenFixture } = await load("kitchen-store");
 const { fixture: catalogFixture } = await load("recipe-store");
+const { EVERYDAY_RECIPES } = await load("everyday-collection");
+const { LEGACY_EVERYDAY_DIRECTIONS } = await load("everyday-legacy-directions");
+const { recipeEvidenceExcerpt } = await sources.import("app/components/ChefGrounding.tsx");
 const { env } = await sources.import("cloudflare:workers");
 env.DB = operationalSql.binding;
 await attachCatalogReadBinding(sources, env);
 await attachChefBinding(sources, env);
 const { POST } = await load("chef-route");
+const { isPlanningQuantityQuestion, planningQuantityAnswer } = await load("chef-planning-answer");
+after(async () => { operationalSql.close(); await sources.dispose(); });
 const recipe = { id: "rice", title: "Rice", ingredients: [{ name: "rice, cooked", measure: "400 g" }, { name: "tomato", measure: "2" }], instructions: Array.from({ length: 30 }, (_, i) => `Source direction ${i + 1}.`), servings: 2, sourceUrl: "https://example.invalid/rice" };
 test("recipe version includes source quantities, directions and yield while ignoring display-only images", async () => {
   assert.equal(await chefRecipeHash(recipe), await chefRecipeHash({ ...recipe, image: "new" }));
@@ -258,7 +262,6 @@ test("planning previews apply portions while preserving final overrides and cook
   assert.throws(() => parseChefRequest({ query: "Dinner", context: { purpose: "unknown" } }));
 });
 
-const { isPlanningQuantityQuestion, planningQuantityAnswer } = await load("chef-planning-answer");
 test("saved amount answers use final overrides, scale source amounts, and retain source IDs", () => {
   const source = { ...recipe, ingredients: [{ name: "pasta", measure: "400 g" }, { name: "milk", measure: "100 ml" }], servings: 4 };
   const meal = { recipeId: source.id, recipe: source, baseServings: 4, servings: 2, batches: 1, ingredientOverrides: { "1": "80 ml" } };
@@ -340,6 +343,39 @@ function chefHarness(t, state, source = routeRecipe, onGeneration) {
 function kitchenState(pantry, meals = []) {
   return { schemaVersion: 2, pantry, meals: Object.fromEntries(meals.map(meal => [meal.date, meal])), shoppingChecked: {}, migratedLegacy: false };
 }
+
+test("step help uses the displayed Everyday directions for legacy dinners across catalog versions", async t => {
+  const original = EVERYDAY_RECIPES.find(recipe => recipe.id === "everyday-tomato-eggs-toast");
+  const current = { ...original, id: `rag-chef-starters:${original.id}` };
+  const previous = { ...current, instructions: [...LEGACY_EVERYDAY_DIRECTIONS[original.id]] };
+  // A JSON backup can write the same ingredient fields in a different order.
+  const restored = { ...previous, ingredients: previous.ingredients.map(({ name, measure }) => ({ measure, name })) };
+  const saved = { ...createPlannedMeal(today, restored), servings: 4 };
+  const before = structuredClone(saved);
+  assert.equal(await chefRecipeHash(previous), await chefRecipeHash(current));
+  assert.equal(await chefRecipeHash(restored), await chefRecipeHash(current));
+  assert.notEqual(await chefRecipeHash({ ...restored, ingredients: [...restored.ingredients].reverse() }), await chefRecipeHash(current));
+  assert.notEqual(await chefMealHash(saved), await chefMealHash({ ...saved, recipe: current }));
+  assert.equal(cookingSourceStep(previous, previous.instructions, 2), "S3");
+  assert.equal(cookingSourceStep(previous, previous.instructions.slice(2, 3), 0), undefined);
+  for (const catalogRecipe of [previous, current]) {
+    const harness = chefHarness(t, kitchenState([], [saved]), catalogRecipe);
+    const result = await harness.ask(await savedContext(saved, { stepEvidenceId: "S3" }), [], "Explain this step.");
+    assert.equal(result.status, 200, result.body.error?.message);
+    const evidence = result.body.sourceFacts.find(fact => fact.evidenceId === "S3");
+    assert.equal(evidence?.fact, current.instructions[2]);
+    assert.match(evidence.fact, /one shallow well per egg/i);
+    assert.deepEqual(result.body.recipes[0], catalogRecipe);
+    assert.equal(recipeEvidenceExcerpt({ ...result.body, answerStatus: "unverified", sourceFacts: [] }, result.body.recipes[0]), evidence.fact);
+    assert.deepEqual(saved, before);
+  }
+  const changed = chefHarness(t, kitchenState([], [saved]), previous, () => {
+    catalogFixture.records = [{ recipe: current, contentHash: "revised" }];
+  });
+  const stale = await changed.ask(await savedContext(saved));
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.error.code, "context_changed");
+});
 
 for (const useBy of [today, "2026-11-04"]) test(`early cross-week cooking ignores planned reservations and uses stock eligible today (use-by ${useBy})`, async t => {
   const saved = savedDinner("2026-11-03");

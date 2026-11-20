@@ -31,6 +31,7 @@ const variants = [
   { type: "SetShoppingBought", key: `${week}:rice`, bought: true },
   { type: "BeginPurchaseCycle", previous: { purchaseId: "purchase", key: `${week}:rice`, pantryId: "bought" }, bought: true },
   { type: "UncheckShoppingWeek", week },
+  { type: "UndoShoppingCheck", key: `${week}:rice`, cycleId: "bought-once" },
 ];
 const command = input => ({ commandId: "intent", expectedRevision: 0, ...input });
 
@@ -69,6 +70,8 @@ test("nested unknown fields, duplicate identities and impossible dates are rejec
     { ...variants[14], profile: { ...DEFAULT_COOKING_PROFILE, admin: true } },
     { ...variants[16], bought: 1 },
     { ...variants[17], previous: { ...variants[17].previous, extra: true } },
+    { type: "UndoShoppingCheck", key: `${week}:rice`, cycleId: "" },
+    { type: "UndoShoppingCheck", key: "", cycleId: "bought-once" },
   ];
   for (const example of examples) assert.throws(() => parseKitchenCommand(command(example)), KitchenCommandValidationError, JSON.stringify(example));
   for (const id of ["__proto__", "constructor", "prototype"]) assert.throws(() => parseKitchenCommand({ ...command(variants[9]), commandId: id }), KitchenCommandValidationError);

@@ -57,8 +57,8 @@ test("personal editor keeps drafts local and saved dinner, shopping, cooking and
   await expect(override).toHaveAttribute("placeholder", "150 g");
   await expect(dinner).toContainText("Personal amount · scaled for this dinner");
   await override.fill("175 g");
-  await expect(dinner).toContainText("Personal amount · scaled for this dinner · Baseline: 150 g");
-  await expect(dinner).toContainText("Dinner override · final amount for this dinner");
+  await expect(dinner).toContainText("Personal amount · scaled for this dinner. Baseline: 150 g");
+  await expect(dinner).toContainText("Dinner override (final amount for this dinner)");
   await expect.poll(async () => (await read(request)).state.meals[TODAY]?.ingredientOverrides["0"]).toBe("175 g");
   let document = await read(request);
   const ask = async (query: string) => {

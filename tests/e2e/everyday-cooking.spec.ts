@@ -37,6 +37,7 @@ test("unknown and estimated recipe times explain empty results and clearing time
   const recipes = await catalog(request);
   await mockCatalog(page, recipes, { "fixture-tomato-rice": metadata(10, "curator_estimate") });
   await page.goto("/"); await navigate(page, "Recipes");
+  await page.locator(".catalog-filter-options > summary").click();
   await page.getByRole("searchbox", { name: "Search recipes", exact: true }).fill("rice");
   await page.getByRole("checkbox", { name: "Reviewed dinners", exact: true }).check();
   await page.getByRole("spinbutton", { name: "Maximum total minutes", exact: true }).fill("30");
@@ -56,6 +57,7 @@ test("mixed times count only source totals and distinguish a low limit from an u
   const recipes = (await catalog(request)).filter(recipe => ["fixture-tomato-rice", "fixture-vegan-beans", "fixture-cheese-pasta", "fixture-eggplant"].includes(recipe.id));
   await mockCatalog(page, recipes, { "fixture-tomato-rice": metadata(40), "fixture-vegan-beans": metadata(20), "fixture-cheese-pasta": metadata(10, "curator_estimate") });
   await page.goto("/"); await navigate(page, "Recipes");
+  await page.locator(".catalog-filter-options > summary").click();
   await expect(page.getByText("2 of 4 matching recipes have verified total cooking times.", { exact: true })).toBeVisible();
   const limit = page.getByRole("spinbutton", { name: "Maximum total minutes", exact: true });
   await limit.fill("30");
@@ -75,6 +77,7 @@ test("reviewed dinner counts compose with collections, search, time and saved ex
   await save(request, { ...empty(), meals: { [TODAY]: meal }, favoriteRecipeIds: [rice.id, "fixture-cheese-pasta"] });
   await mockCatalog(page, recipes, { [rice.id]: metadata(40), "fixture-vegan-beans": metadata(20), "fixture-cheese-pasta": metadata(null) });
   await page.goto("/"); await navigate(page, "Recipes");
+  await page.locator(".catalog-filter-options > summary").click();
   const reviewed = page.getByRole("checkbox", { name: "Reviewed dinners", exact: true });
   const explanation = page.locator("#reviewed-dinners-help");
   await expect(reviewed).not.toBeChecked();
@@ -91,6 +94,7 @@ test("reviewed dinner counts compose with collections, search, time and saved ex
   await page.getByRole("searchbox", { name: "Search recipes", exact: true }).fill("rice");
   await expect(explanation).toContainText("1 reviewed dinner matches these filters.");
   await navigate(page, "Pantry"); await navigate(page, "Recipes");
+  await page.locator(".catalog-filter-options > summary").click();
   await expect(reviewed).toBeChecked();
   await expect(page.locator(".recipe-card")).toHaveCount(1);
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
@@ -102,6 +106,7 @@ test("reviewed dinner counts compose with collections, search, time and saved ex
   await page.getByRole("textbox", { name: "Allergies", exact: true }).fill("cheese");
   await page.getByRole("textbox", { name: "Allergies", exact: true }).press("Enter");
   await navigate(page, "Recipes");
+  await page.locator(".catalog-filter-options > summary").click();
   await expect(explanation).toContainText("2 reviewed dinners match these filters.");
   await expect(page.locator(".recipe-card")).toHaveCount(2);
   await narrowScreenshot(page, "reviewed-dinners");
@@ -113,6 +118,7 @@ test("reviewed dinner count includes all matches before pagination and excludes 
   const reviews = Object.fromEntries(recipes.slice(0, 30).map(recipe => [recipe.id, metadata(40)]));
   await mockCatalog(page, recipes, reviews);
   await page.goto("/"); await navigate(page, "Recipes");
+  await page.locator(".catalog-filter-options > summary").click();
   await expect(page.locator("#reviewed-dinners-help")).toContainText("30 reviewed dinners match these filters.");
   await expect(page.locator(".recipe-card")).toHaveCount(24);
   await page.getByRole("button", { name: "Show more", exact: true }).click();
@@ -164,7 +170,7 @@ test("pantry search and sorting compose with dates, preserve batches, editing, U
   await expect(rows).toHaveCount(1); await expect(rows).toHaveAttribute("id", "pantry-row-past");
   await page.getByRole("button", { name: "All items (5)", exact: true }).click();
   if (test.info().project.name === "mobile") await page.getByRole("button", { name: "Dark mode", exact: true }).click();
-  await page.locator(".pantry-browser-controls").scrollIntoViewIfNeeded();
+  await page.locator(".pantry-inventory-controls").scrollIntoViewIfNeeded();
   await narrowScreenshot(page, "pantry-navigation");
   const saved = (await read(request)).state.pantry;
   expect(saved.find((item: { id: string }) => item.id === "rice-late").measure).toBe("400 g");

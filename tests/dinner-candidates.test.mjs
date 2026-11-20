@@ -4,7 +4,7 @@ import { createSourceLoader } from "../tools/testing/load-source.mjs";
 
 const loader = await createSourceLoader({ name: "dinner-candidates" });
 after(() => loader.dispose());
-const { evaluateDinnerCandidates, compareDinnerCandidates } = await loader.import("app/lib/dinner-candidates.ts");
+const { evaluateDinnerCandidates, rankInstantDinnerCandidates, compareDinnerCandidates, isDinnerFullyCovered } = await loader.import("app/lib/dinner-candidates.ts");
 const { findPantryDinners } = await loader.import("app/lib/pantry-dinner.ts");
 const { normalizeConstraints } = await loader.import("app/lib/recipe-constraints.ts");
 const { mealReadiness, allocateStockForMeals, resolvedMealIngredients, createPantryIngredientSelector } = await loader.import("app/lib/quantities.ts");
@@ -33,6 +33,26 @@ test("confirmed food due soon comes before fewer unresolved foods; seasoning dat
   assert.equal(result[0].rank.usesSoon, true);
   assert.equal(result[0].reason, "Uses rice due soon.");
   assert.ok(result.slice(1).every(candidate => !candidate.rank.usesSoon));
+});
+
+test("full pantry coverage requires every ingredient including seasonings to have a covered amount", () => {
+  const recipes = [recipe("Salted rice", [["rice", "200 g"], ["salt", "2 g"]])];
+  const rice = stock("rice", "rice", "200 g");
+  for (const [saltAmount, covered] of [["2 g", true], ["1 g", false], ["", false], ["1 tsp", false]]) {
+    const candidate = evaluate({ recipes, kitchen: kitchen([rice, stock("salt", "salt", saltAmount)]) })[0];
+    assert.equal(isDinnerFullyCovered(candidate.readiness), covered, JSON.stringify(saltAmount));
+  }
+  assert.equal(isDinnerFullyCovered(evaluate({ recipes, kitchen: kitchen([rice]) })[0].readiness), false);
+  assert.equal(isDinnerFullyCovered(evaluate({ recipes: [recipe("Empty", [])] })[0].readiness), false);
+});
+
+test("a fully measured frozen batch can qualify when the source yield is unknown", () => {
+  const source = recipe("Rice", [["rice", "200 g"]], { servings: null });
+  const [candidate] = evaluate({ recipes: [source], portions: 4, kitchen: kitchen([stock("rice", "rice", "200 g", { location: "freezer" })]) });
+  assert.equal(candidate.meal.batches, 1);
+  assert.equal(candidate.meal.servings, null);
+  assert.equal(isDinnerFullyCovered(candidate.readiness), true);
+  assert.deepEqual(candidate.frozenCoverage, ["rice: 200 g"]);
 });
 
 test("other same-week dinners reserve stock first; replacement, cooked and other-week meals do not", () => {
@@ -210,4 +230,30 @@ test("candidate evaluation is repeatable, order-stable and pure with no network 
     assert.equal(result[0].recipe, input.recipes[1]);
     assert.notEqual(result[0].meal.recipe, result[0].recipe);
   } finally { globalThis.fetch = fetch; }
+});
+
+test("opening picks match the best three complete previews even when the winners arrive in the last batch", async () => {
+  const records = Array.from({ length: 214 }, (_, i) => recipe(`Rice dinner ${i}`));
+  const lateRecipes = [recipe("Due soon", [["tomato", "100 g"]]), recipe("Covered", [["peas", "100 g"]])];
+  const options = args({ recipes: [...records, ...lateRecipes], kitchen: kitchen([
+    stock("rice", "rice", "40 g"), stock("peas", "peas", "120 g"), stock("tomato", "tomato", "200 g", { useBy: TODAY }),
+  ]) });
+  const snapshot = structuredClone(options);
+  const signal = new AbortController().signal;
+  const top = await rankInstantDinnerCandidates(options, signal);
+  assert.deepEqual(top, evaluateDinnerCandidates(options).slice(0, 3));
+  assert.deepEqual(ids(top).slice(0, 2), ["Due soon", "Covered"]);
+  assert.deepEqual(options, snapshot);
+  assert.deepEqual(await rankInstantDinnerCandidates({ ...options, recipes: lateRecipes }, signal), top.slice(0, 2));
+  assert.deepEqual(await rankInstantDinnerCandidates({ ...options, recipes: [] }, signal), []);
+});
+
+test("opening picks yield to queued work and abandon a superseded ranking before evaluating its last recipe", async () => {
+  const controller = new AbortController();
+  const records = Array.from({ length: 214 }, (_, i) => recipe(String(i)));
+  const options = args({ recipes: records });
+  Object.defineProperty(records.at(-1), "ingredients", { get() { assert.fail("canceled ranking reached its last recipe"); } });
+  setTimeout(() => controller.abort(), 0);
+  await assert.rejects(rankInstantDinnerCandidates(options, controller.signal), { name: "AbortError" });
+  await assert.rejects(rankInstantDinnerCandidates(options, controller.signal), { name: "AbortError" });
 });

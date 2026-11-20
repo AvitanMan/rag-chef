@@ -66,6 +66,7 @@ test("reviewed metadata previews, applies idempotently and drives public constra
     await page.getByRole("searchbox", { name: "Search recipes" }).fill("Eggplant Stew");
     await expect(page.locator(".recipe-card")).toBeVisible();
     await expect(page.locator(".recipe-card")).not.toContainText("Diet not verified");
+    await page.locator(".catalog-filter-options > summary").click();
     await page.getByRole("checkbox", { name: "Reviewed dinners", exact: true }).check();
     await expect(page.locator(".recipe-card")).toHaveCount(0);
     await page.getByRole("checkbox", { name: "Reviewed dinners", exact: true }).uncheck();

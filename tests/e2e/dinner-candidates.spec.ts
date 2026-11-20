@@ -185,12 +185,12 @@ test("Pantry estimates reserve saved dinners and preserve picks and portions whe
   await open(page);
   const before = await saved(request), activity = watch(page);
   await pick(page, ["rice", "tomato"]);
-  await expect(card(page).locator(".recipe-readiness")).toContainText("1 covered · 1 partial · 0 missing · 0 need review");
+  await expect(card(page).locator(".recipe-readiness")).toContainText("1 covered, 1 partial, 0 missing, 0 need review");
   await expect(card(page).locator(".estimate-outcome")).toHaveText("Needs 100 g more rice");
   await expect(await shopping(card(page))).toContainText("rice: 100 g");
   const controls = await context(page);
   await controls.getByRole("spinbutton", { name: "Chef portions", exact: true }).fill("4");
-  await expect(card(page).locator(".recipe-readiness")).toContainText("0 covered · 2 partial · 0 missing · 0 need review");
+  await expect(card(page).locator(".recipe-readiness")).toContainText("0 covered, 2 partial, 0 missing, 0 need review");
   await expect(card(page).locator(".estimate-outcome")).toContainText("Needs 300 g more rice");
   await expect(await shopping(card(page))).toContainText("rice: 300 g");
   await expect(await shopping(card(page))).toContainText("tomato: 2");
@@ -198,7 +198,7 @@ test("Pantry estimates reserve saved dinners and preserve picks and portions whe
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Dinner ideas for Tuesday");
   await expect(controls.getByRole("spinbutton", { name: "Chef portions", exact: true })).toHaveValue("4");
   for (const name of ["rice", "tomato"]) await expect(page.getByRole("button", { name: `Remove ${name} from picks`, exact: true })).toBeVisible();
-  await expect(card(page).locator(".recipe-readiness")).toContainText("1 covered · 1 partial · 0 missing · 0 need review");
+  await expect(card(page).locator(".recipe-readiness")).toContainText("1 covered, 1 partial, 0 missing, 0 need review");
   await expect(card(page).locator(".estimate-outcome")).toHaveText("Needs 100 g more rice");
   await expect(await shopping(card(page))).toContainText("rice: 100 g");
   await unchanged(page, request, before, activity);
@@ -221,7 +221,7 @@ test("unknown pantry amounts remain review items and measured freezer stock carr
   const before = await saved(request), activity = watch(page);
   await pick(page);
   const dinner = card(page);
-  await expect(dinner.locator(".recipe-readiness")).toContainText("1 covered · 0 partial · 0 missing · 1 need review");
+  await expect(dinner.locator(".recipe-readiness")).toContainText("1 covered, 0 partial, 0 missing, 1 need review");
   await expect(dinner.getByText("Review amount: rice.", { exact: true })).toBeVisible();
   await expect(dinner.getByText("Includes frozen stock:", { exact: true })).toBeVisible();
   await expect(await shopping(dinner)).toContainText(/rice:.*review/i);
@@ -251,7 +251,7 @@ test("a confirmed use-soon reason disappears when another saved dinner reserves 
   const before = await saved(request);
   await refreshKitchen(page);
   await expect(card(page).locator(".dinner-ranking-reason")).not.toContainText(/due soon/i);
-  await expect(card(page).locator(".recipe-readiness")).toContainText("1 covered · 0 partial · 1 missing · 0 need review");
+  await expect(card(page).locator(".recipe-readiness")).toContainText("1 covered, 0 partial, 1 missing, 0 need review");
   await unchanged(page, request, before, activity);
 });
 
@@ -265,7 +265,7 @@ test("Everyday dinners rank by measured fit while an exact title remains findabl
   const before = await saved(request), activity = watch(page);
   await page.getByRole("button", { name: "Everyday dinners", exact: true }).click();
   await expect(page.locator(".recipe-card .recipe-title-button").first()).toHaveText("Garlic Tomato Pasta");
-  await expect(card(page, "Garlic Tomato Pasta").locator(".recipe-readiness")).toContainText("8 covered · 0 partial · 0 missing · 0 need review");
+  await expect(card(page, "Garlic Tomato Pasta").locator(".recipe-readiness")).toContainText("8 covered, 0 partial, 0 missing, 0 need review");
   await expect(card(page, "Garlic Tomato Pasta").locator(".estimate-outcome")).toHaveText("Known quantities are covered.");
   const title = card(page, "Garlic Tomato Pasta").getByRole("button", { name: "Garlic Tomato Pasta", exact: true });
   await title.press("Enter");
@@ -286,6 +286,34 @@ test("Everyday dinners rank by measured fit while an exact title remains findabl
   await unchanged(page, request, before, activity);
 });
 
+test("dinner cards show the main groceries with keyboard access to the full estimate", async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 568 });
+  await page.route("**/api/recipes/catalog", route => route.fulfill({ json: { recipes: bundled } }));
+  await open(page, "Chef");
+  const title = "Golden Potato & Onion Frittata";
+  const dinner = card(page, title);
+  const headline = "Needs 4 more eggs and 350 g more potatoes";
+  const outcome = dinner.locator(".estimate-outcome");
+  await expect(outcome).toContainText(headline);
+  await expect(outcome).toContainText("Plus 5 other shortages.");
+  await expect(card(page, "Garlic Tomato Pasta").locator(".estimate-outcome")).toContainText("Needs 200 g more pasta and 400 g more canned chopped tomatoes");
+  const summary = dinner.getByText("Shopping needs (7)", { exact: true });
+  await summary.press("Enter");
+  await expect(summary).toBeFocused();
+  const rows = dinner.locator(".recipe-readiness details li");
+  await expect(rows).toHaveCount(7);
+  await expect(rows.filter({ hasText: "black pepper: 1.25 ml" })).toBeVisible();
+  await summary.press("Enter");
+  await expect(summary).toBeFocused();
+  const origin = dinner.getByRole("button", { name: title, exact: true });
+  await origin.press("Enter");
+  const drawer = page.getByRole("dialog", { name: title, exact: true });
+  await expect(drawer.locator(".estimate-outcome")).toContainText(headline);
+  await drawer.press("Escape");
+  await expect(origin).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test("Everyday replacement after a Pantry search uses the collection scope rather than old ingredient picks", async ({ page, request }) => {
   const original = meal(await source(request, "fixture-cheese-pasta"), TODAY);
   const pasta = bundled.find(recipe => recipe.title === "Garlic Tomato Pasta")!;
@@ -300,7 +328,8 @@ test("Everyday replacement after a Pantry search uses the collection scope rathe
   await page.getByRole("searchbox", { name: "Search recipes", exact: true }).fill(pasta.title);
   await card(page, pasta.title).getByRole("button", { name: `Choose for tonight: ${pasta.title}`, exact: true }).click();
   const replace = page.getByRole("dialog", { name: "Replace dinner", exact: true });
-  await expect(replace.locator(".recipe-readiness")).toContainText("0 covered · 0 partial · 8 missing · 0 need review");
+  await expect(replace.locator(".estimate-outcome")).toContainText("Needs 200 g more pasta and 400 g more canned chopped tomatoes");
+  await expect(await shopping(replace)).toContainText("0 covered, 0 partial, 8 missing, 0 need review");
   await expect(replace).not.toContainText("This choice is no longer available");
   await expect(replace.getByRole("button", { name: "Replace dinner", exact: true })).toBeEnabled();
   await unchanged(page, request, before, activity);
@@ -326,11 +355,13 @@ test("replacement review refreshes changed stock and saves the reviewed portions
   await card(page).getByRole("button", { name: "Choose for tonight: Tomato Rice", exact: true }).click();
   const replace = page.getByRole("dialog", { name: "Replace dinner", exact: true });
   await expect(replace).toContainText("Cheese Pasta");
+  await expect(replace.locator(".estimate-outcome")).toHaveText("Needs 100 g more rice");
   await expect(await shopping(replace)).toContainText("rice: 100 g");
   await save(request, { ...state, pantry: state.pantry.map(stock => stock.id === "rice" ? { ...stock, measure: "100 g" } : stock) });
   const before = await saved(request);
   await refreshKitchen(page);
   await expect(replace.getByRole("status")).toContainText("The dinner estimate below has been refreshed");
+  await expect(replace.locator(".estimate-outcome")).toHaveText("Needs 300 g more rice");
   await expect(await shopping(replace)).toContainText("rice: 300 g");
   await unchanged(page, request, before, activity);
   await replace.getByRole("button", { name: "Replace dinner", exact: true }).click();

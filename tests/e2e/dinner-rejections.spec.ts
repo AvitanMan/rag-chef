@@ -121,14 +121,16 @@ for (const activeCooking of [false, true]) {
       await card.getByRole("button", { name: "Mark cooked without cooking mode", exact: true }).click();
       review = page.getByRole("dialog", { name: "Complete dinner", exact: true }).getByRole("region", { name: "Complete dinner", exact: true });
     }
-    await expect(review).toContainText("rice: 500 g → 300 g");
+    const back = review.getByRole("button", { name: activeCooking ? "Back to directions" : "Back to Plan", exact: true });
+    const rice = review.getByRole("listitem").filter({ has: page.getByText("rice", { exact: true }) });
+    await expect(rice.getByRole("definition")).toHaveText(["500 g", "300 g"]);
     await review.getByRole("checkbox").check();
     await review.getByRole("button", { name: "Mark dinner cooked", exact: true }).click();
     await rejected(review, "completed");
     await expect(review.getByRole("checkbox")).toBeEnabled();
     await expect(review.getByRole("checkbox")).toBeChecked();
     await expect(review.getByRole("button", { name: "Mark dinner cooked", exact: true })).toBeEnabled();
-    await expect(review.getByRole("button", { name: "Back to directions", exact: true })).toBeEnabled();
+    await expect(back).toBeEnabled();
     await expect(review.getByRole("button", { name: "Retry save", exact: true })).toHaveCount(0);
     await expect(review.getByRole("status").filter({ hasText: "Keeping your completion safe" })).toHaveCount(0);
     await review.getByRole("checkbox").uncheck();
@@ -136,12 +138,15 @@ for (const activeCooking of [false, true]) {
     await rejected(review, "completed");
     await expect(review.getByRole("checkbox")).not.toBeChecked();
     await unchanged(page, request, before);
-    await review.getByRole("button", { name: "Back to directions", exact: true }).click();
+    await back.click();
     if (activeCooking) {
       const cooking = page.getByRole("dialog", { name: "Cooking Tomato Rice", exact: true });
       await expect(cooking).toBeVisible();
       await expect(cooking).toContainText("Step 2");
       await expect(cooking.getByRole("button", { name: "Finish cooking", exact: true })).toBeEnabled();
-    } else await expect(page.getByRole("dialog", { name: "Complete dinner", exact: true })).toHaveCount(0);
+    } else {
+      await expect(page.getByRole("dialog", { name: "Complete dinner", exact: true })).toHaveCount(0);
+      await expect(page.locator(`#dinner-${TODAY}`).getByRole("button", { name: "Mark cooked without cooking mode", exact: true })).toBeVisible();
+    }
   });
 }

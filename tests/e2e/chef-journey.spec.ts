@@ -32,7 +32,7 @@ test("Chef question guidance follows dinner search, refinement and direct recipe
   await page.goto("/");
   const dinner = page.getByRole("textbox", { name: "Dinner request", exact: true });
   await expect(dinner).toHaveAttribute("placeholder", "e.g. What can I cook with rice and tomatoes?");
-  await expect(dinner).toHaveAccessibleDescription(/Include what you want to use/);
+  await expect(dinner).toHaveAccessibleDescription(/Include any requirements, or leave this blank to use your pantry/);
   await submit(page, "Tomato Rice");
   await expect(page.getByText("Refine your dinner ideas", { exact: true })).toBeVisible();
   await expect(dinner).toHaveAttribute("placeholder", /Within 30 minutes/i);
@@ -546,7 +546,7 @@ test("unverified model details are withheld while original recipe evidence remai
     const result = await submit(page, "How long does the source say to simmer?", true);
     expect(result.answerStatus).toBe("unverified"); expect(result.generation).toBe("catalog_fallback");
     expect(result.verification.status).toBe("rejected");
-    await expect(page.locator(".chef-answer")).toContainText("AI answer withheld · Check original evidence");
+    await expect(page.locator(".chef-answer")).toContainText("AI answer withheld. Check original evidence.");
     await expect(page.locator(".chef-answer")).not.toContainText("99 minutes");
     await expect(page.getByRole("region", { name: "How Chef found this", exact: true })).not.toContainText("Answer evidence checked");
     await expect(page.getByRole("region", { name: "How Chef found this", exact: true })).toContainText("AI answer withheld · Original source available");
@@ -739,7 +739,7 @@ test("open-ended ingredient replacement questions display labeled advice without
     const before = await (await request.get("/api/kitchen")).json();
     const answer = await submit(page, "Can I replace the cheese?", true);
     expect(answer.generation).toBe("ai"); expect(answer.chefChanges).toHaveLength(1);
-    await expect(page.locator(".chef-answer")).toContainText("Suggested change — original recipe unchanged");
+    await expect(page.locator(".chef-answer")).toContainText("Suggested change. Original recipe unchanged.");
     await expect(page.locator(".chef-answer")).toContainText("plant-based cheese substitute");
     expect(answer.recipes[0]).toEqual(original.recipes[0]);
     expect(await (await request.get("/api/kitchen")).json()).toEqual(before);

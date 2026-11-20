@@ -121,6 +121,7 @@ export function parseKitchenCommand(value: unknown): KitchenCommand {
         shape(["recipeId"], ["amounts"]); id(command.recipeId);
         if (Object.hasOwn(command, "amounts")) validateKitchenState({ ...EMPTY_KITCHEN, personalRecipeAmounts: { [command.recipeId as string]: command.amounts } }); break;
       case "SetShoppingBought": shape(["key", "bought"]); text(command.key, 500); bool(command.bought); break;
+      case "UndoShoppingCheck": shape(["key", "cycleId"]); text(command.key, 500); id(command.cycleId); break;
       case "BeginPurchaseCycle": {
         shape(["previous", "bought"]); bool(command.bought);
         const previous = object(command.previous); fields(previous, ["purchaseId", "key", "pantryId"], ["cycleId"]);

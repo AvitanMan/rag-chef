@@ -81,8 +81,10 @@ for (const date of ["2026-10-21", "2026-10-23"]) {
     await cooking.getByRole("button", { name: /Next step/ }).click();
     await cooking.getByRole("button", { name: "Finish cooking", exact: true }).click();
     const complete = page.getByRole("region", { name: "Complete dinner", exact: true });
-    if (early) await expect(complete).toContainText("rice: 200 g → 0 g");
-    else await expect(complete).toContainText("past its entered use-by date");
+    if (early) {
+      const rice = complete.getByRole("listitem").filter({ has: page.getByText("rice", { exact: true }) });
+      await expect(rice.getByRole("definition")).toHaveText(["200 g", "0 g"]);
+    } else await expect(complete).toContainText("past its entered use-by date");
     await complete.getByRole("checkbox").check();
     await complete.getByRole("button", { name: "Mark dinner cooked", exact: true }).click();
     await expect.poll(async () => (await readKitchen(request)).state.pantry.find((stock: { id: string }) => stock.id === "rice").measure).toBe(early ? "0 g" : "200 g");

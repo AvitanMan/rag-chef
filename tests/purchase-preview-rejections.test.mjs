@@ -4,6 +4,7 @@ import { Children, isValidElement } from "react";
 import { createSourceLoader } from "../tools/testing/load-source.mjs";
 
 const sources = await createSourceLoader({ name: "purchase-preview-rejections", externals: { react: `
+export * from "react";
 let slots = [], cursor = 0;
 export const runtime = { reset() { slots = []; }, render(fn) { cursor = 0; return fn(); } };
 export function useState(initial) {

@@ -9,6 +9,7 @@ const { env } = await loader.import("cloudflare:workers"); env.DB = sql.binding;
 const household = await loader.import("app/lib/household.ts"); household.configureHouseholdRuntime(env);
 const store = await loader.import("app/lib/recipe-store.ts");
 const { DEMO_RECIPES, DEMO_SOURCE } = await loader.import("app/lib/demo-recipes.ts");
+const { LEGACY_EVERYDAY_DIRECTIONS } = await loader.import("app/lib/everyday-legacy-directions.ts");
 const { builtinOriginalMetadata } = await loader.import("app/lib/builtin-original-metadata.ts");
 const { buildRecipeSearchText, sha256Hex } = await loader.import("app/lib/recipe-embeddings.ts");
 const { evaluateRecipeConstraints, normalizeConstraints } = await loader.import("app/lib/recipe-constraints.ts");
@@ -74,4 +75,16 @@ test("stored reviews override original facts and edited original text loses fall
   assert.deepEqual((await store.listCatalogRecipes())[0].metadata, review);
   await save({ ...original, instructions: [...original.instructions, "Finish in a different appliance."] });
   assert.equal((await store.listCatalogRecipes())[0].metadata, undefined);
+});
+
+test("an installed earlier Everyday method keeps its appliance facts and original content identity", async () => {
+  const original = DEMO_RECIPES.find(recipe => recipe.id === "everyday-chicken-potato-tray-bake");
+  const instructions = LEGACY_EVERYDAY_DIRECTIONS[original.id];
+  await save({ ...original, instructions });
+  const [stored] = await store.listCatalogRecipes();
+  assert.deepEqual(stored.recipe.instructions, instructions);
+  assert.deepEqual(stored.metadata.equipment, ["oven"]);
+  assert.equal(stored.metadata.sourceContentHash, stored.contentHash);
+  assert.equal(stored.metadata.totalMinutes, null);
+  assert.equal(builtinOriginalMetadata({ ...stored.recipe, servings: 4 }, stored.contentHash), undefined);
 });

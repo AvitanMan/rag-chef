@@ -571,8 +571,8 @@ test("choosing from Plan has a correct return path and a single featured dinner"
   await expect(page.getByRole("button", { name: /Back to/ })).toHaveCount(0);
   await navigate(page, "Plan");
   await page.getByRole("button", { name: "Choose dinner Sun, Oct 25", exact: true }).click();
-  await expect(page.getByRole("button", { name: "← Back to plan", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "← Back to plan", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Back to plan", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Back to plan", exact: true }).click();
   await expect(page.getByRole("article", { name: "Sun, Oct 25", exact: true })).toBeFocused();
   await page.getByRole("button", { name: "Choose dinner Sun, Oct 25", exact: true }).click();
   await page.getByRole("button", { name: "Choose for tonight: Beef Stew", exact: true }).click();
@@ -593,9 +593,13 @@ test("bought ingredients reach pantry once through a reviewed preview, with safe
   expect((await read(request)).state.pantry).toEqual(before.pantry);
   await page.getByRole("button", { name: "Add bought items to pantry", exact: true }).click();
   const preview = page.getByRole("dialog", { name: "Add bought items to pantry", exact: true });
-  await expect(preview).toContainText("Cooked and uncooked amounts are kept separate");
+  await expect(preview.getByText(/Cooked and uncooked amounts are kept separate/)).toBeVisible();
   const amount = preview.getByRole("textbox", { name: "Amount bought rice", exact: true });
+  await amount.fill("");
+  await expect(preview.getByText(/Unknown or note-only amounts/)).toBeVisible();
+  await expect(preview.getByRole("button", { name: "Confirm pantry additions", exact: true })).toBeEnabled();
   await amount.fill("-1 g");
+  await expect(amount).toHaveAttribute("aria-invalid", "true");
   await expect(preview.getByRole("button", { name: "Confirm pantry additions", exact: true })).toBeDisabled();
   await amount.fill("100 g");
   await preview.getByRole("button", { name: "Confirm pantry additions", exact: true }).click();

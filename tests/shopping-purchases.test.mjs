@@ -201,23 +201,26 @@ test("invalid purchase dates and amounts expose field errors and block the whole
   }
 });
 
-test("purchase preview renders optional date fields and accessible inline amount errors", () => {
+test("purchase review exposes amount errors and keeps each optional date inside collapsed batch details", () => {
   const original = kitchen();
   original.pantry[0].useBy = "2026-10-30";
   const { checked } = preview(original);
   const items = shoppingForWeek(checked, week, today).map(item => ({ ...item, measure: "0 g" }));
   const html = renderToStaticMarkup(createElement(PurchasePreview, { items, state: checked, week, today, close() {}, confirm() {} }));
-  assert.match(html, /type="date"[^>]*aria-label="Use by rice"[^>]*value=""/);
+  const details = html.match(/<details\b([^>]*)>([\s\S]*?)<\/details>/);
+  assert.ok(details);
+  assert.doesNotMatch(details[1], /\bopen(?:\s|=|$)/);
+  assert.match(details[2], /<summary[^>]*aria-label="Batch details for rice, [^"]+"/);
+  assert.match(details[2], /type="date"[^>]*aria-label="Use by rice"[^>]*value=""/);
   assert.doesNotMatch(html, /value="2026-10-30"/);
   const errorId = html.match(/aria-label="Amount bought rice"[^>]*aria-invalid="true"[^>]*aria-describedby="([^"]+)"/)?.[1];
   assert.ok(errorId);
   assert.ok(html.includes(`id="${errorId}" role="alert">Enter a positive purchased amount`));
-  assert.match(html, /<form[^>]*class="panel kitchen-modal pantry-import-modal"/);
+  assert.match(html, /<form[^>]*class="[^"]*\bpurchase-review\b/);
   assert.doesNotMatch(html, /novalidate/i);
   assert.match(html, /<button type="button"[^>]*>Skip item/);
   assert.match(html, /<button type="button"[^>]*>Cancel/);
   assert.match(html, /<button type="submit"[^>]*disabled=""[^>]*>Confirm pantry additions/);
-  assert.match(html, /Each batch keeps its own entered date/);
 });
 
 test("purchase submission validates actual date controls even when React still has an empty draft", () => {
@@ -451,6 +454,19 @@ function elements(node) {
   return [node, ...elements(node.props?.children)];
 }
 
+test("single-item purchase confirmation reports the entered batch amount, including notes and unknown amounts", () => {
+  for (const [measure, message] of [
+    ["150 g", "Added 150 g of rice to Pantry."],
+    ["one bag", "Added rice to Pantry (one bag)."],
+    ["", "Added rice to Pantry (amount unknown)."],
+  ]) {
+    const { checked, drafts } = preview(kitchen());
+    const added = applyBoughtItems(checked, week, today, [{ ...drafts[0], measure }], "purchase", at);
+    const html = renderToStaticMarkup(createElement(DurableShoppingView, { ...shoppingProps(added), confirmedPurchase: added.shoppingPurchases[0] }));
+    assert.ok(html.includes(message));
+  }
+});
+
 test("shopping renders explicit repeat controls only for the selected applied cycle and keeps existing slots", () => {
   const { state, previous } = repeatablePurchase("first-cycle");
   const render = props => renderToStaticMarkup(createElement(DurableShoppingView, props));
@@ -470,13 +486,26 @@ test("shopping renders explicit repeat controls only for the selected applied cy
 });
 
 test("repeat buttons remain idempotent across repeated clicks, stale renders and later applied receipts", () => {
+  function renderShopping(props) {
+    let tree;
+    function CaptureShopping() {
+      tree = DurableShoppingView(props);
+      return null;
+    }
+    renderToStaticMarkup(createElement(CaptureShopping));
+    return tree;
+  }
   for (const cycleId of [undefined, "first-cycle"]) {
     for (const action of ["Need to buy again", "Record another purchase"]) {
       const initial = repeatablePurchase(cycleId);
       let current = initial.state;
       let sequence = 0;
-      const update = intent => { current = applyKitchenCommand(current, { ...intent, commandId: `button-${sequence++}`, expectedRevision: 0 }, { revision: 0 }); };
-      const staleTree = DurableShoppingView(shoppingProps(current, update));
+      const update = (intent, commandId = `button-${sequence++}`) => {
+        const previous = current;
+        current = applyKitchenCommand(current, { ...intent, commandId, expectedRevision: 0 }, { revision: 0 });
+        return current !== previous;
+      };
+      const staleTree = renderShopping(shoppingProps(current, update));
       const controls = elements(staleTree).filter(node => node.type === "button");
       const button = controls.find(node => node.props["aria-label"] === `${action} rice`);
       assert.ok(button);
@@ -490,10 +519,11 @@ test("repeat buttons remain idempotent across repeated clicks, stale renders and
       for (const other of controls.filter(node => /^(Need to buy again|Record another purchase) rice$/.test(node.props["aria-label"]))) other.props.onClick();
       assert.equal(current, pending);
       if (action === "Need to buy again") {
-        const checkbox = elements(DurableShoppingView(shoppingProps(current, update))).find(node => node.type === "input" && node.props["aria-label"].startsWith("Bought rice "));
-        checkbox.props.onChange({ target: { checked: true } });
+        const checkbox = elements(renderShopping(shoppingProps(current, update))).find(node => node.type === "input" && node.props["aria-label"].startsWith("Bought rice "));
+        const event = { currentTarget: { checked: true }, nativeEvent: { detail: 1 } };
+        checkbox.props.onChange(event);
         const checked = current;
-        checkbox.props.onChange({ target: { checked: true } });
+        checkbox.props.onChange(event);
         assert.equal(current, checked);
       }
       const draft = { ...initial.drafts[0], cycleId: current.shoppingCycles[initial.previous.key], pantryId: "next-batch" };
