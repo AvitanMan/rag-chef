@@ -139,17 +139,21 @@ export function parseKitchenCommand(value: unknown): KitchenCommand {
 }
 
 const previewFields = ["week", "seed", "preferReviewedMains", "expectedRevision"];
-function checkPlanOptions(entry: Entry) {
+export function checkPlanningScope(entry: Entry) {
   date(entry.week);
   if (new Date(entry.week + "T12:00:00Z").getUTCDay() !== 1 || entry.week > "9999-12-25") invalid("Choose a week starting on Monday.");
-  bool(entry.preferReviewedMains);
-  if (typeof entry.seed !== "number" || !Number.isInteger(entry.seed) || entry.seed < 0 || entry.seed > 0xffffffff) invalid("Invalid plan seed.");
   if (typeof entry.expectedRevision !== "number" || !Number.isSafeInteger(entry.expectedRevision) || entry.expectedRevision < 0 || entry.expectedRevision >= Number.MAX_SAFE_INTEGER) invalid("Invalid kitchen revision.");
   if (Object.hasOwn(entry, "timezone")) {
     text(entry.timezone, 100);
     try { new Intl.DateTimeFormat("en", { timeZone: entry.timezone }); }
     catch { invalid("Invalid planning timezone."); }
   }
+}
+
+function checkPlanOptions(entry: Entry) {
+  checkPlanningScope(entry);
+  bool(entry.preferReviewedMains);
+  if (typeof entry.seed !== "number" || !Number.isInteger(entry.seed) || entry.seed < 0 || entry.seed > 0xffffffff) invalid("Invalid plan seed.");
 }
 
 export function parseFillEmptyDaysPreview(value: unknown): FillEmptyDaysPreviewRequest {

@@ -1,3 +1,4 @@
+import { ChefServiceError } from "./chef-errors";
 import { KitchenConflictError, KitchenCommandReuseError } from "./kitchen-service";
 import { KitchenReviewStaleError } from "./kitchen-command-store";
 import { KitchenCommandValidationError, MAX_KITCHEN_COMMAND_BYTES } from "./kitchen-command-validation";
@@ -43,6 +44,7 @@ export async function handleKitchenCommandRequest(
   try {
     return json(await execute(input, context));
   } catch (error) {
+    if (error instanceof ChefServiceError) return errorResponse(error.status, error.code, error.message);
     if (error instanceof HouseholdAuthError) return householdError(error);
     if (error instanceof KitchenCommandValidationError || error instanceof KitchenValidationError) return errorResponse(400, "INVALID_COMMAND", error.message);
     if (error instanceof KitchenReviewStaleError) return errorResponse(409, "REVIEW_STALE", error.message);

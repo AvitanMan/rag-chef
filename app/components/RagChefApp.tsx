@@ -50,6 +50,7 @@ import { DEFAULT_COOKING_PROFILE, DINNER_AMOUNT_LIMITS, mealScale, type CookingP
 import { addDateDays, createPlannedMeal, dinnerSelectionStatus, LEGACY_STORAGE_KEY, PREFERENCES_STORAGE_KEY, weekStart } from "../lib/kitchen-state";
 import { FillEmptyDaysDialog, readPendingDinnerSave, PENDING_DINNER_SAVE_KEY, type DinnerReviewRequest, type PendingDinnerSave } from "./FillEmptyDaysDialog";
 import { mealAmountLabel, consumptionPreview, resolvedMealIngredients, undoMealProblem, allocateStockForMeals, mealReadiness, canonicalIngredient, normalizePlanningIngredient } from "../lib/quantities";
+import { PlanChat } from "./PlanChat";
 import { dateLabel, DinnerAmounts, DurablePlanView, DurableShoppingView } from "./WeeklyKitchenViews";
 import { browseRecipes, normalizeRecipeSearch, recipeCompleteness, recipePantryDetails as pantryDetails, RECIPE_PAGE_SIZE } from "../lib/recipe-browser";
 import { metricMeasure } from "../lib/recipe-presentation";
@@ -1520,34 +1521,46 @@ export default function RagChefApp() {
         {view === "plan" && reviewFill?.week === week && <FillEmptyDaysDialog {...reviewFill}
           apply={submitReviewedDinners} close={() => setReviewFill(null)} />}
         {view === "plan" && (
-          <DurablePlanView
-            focusDate={focusDate}
-            clearFocusDate={() => setFocusDate(null)}
-            catalogState={catalogState}
-            retryCatalog={() => void loadPlanningCatalog()}
-            planningNotice={planningNotice}
-            planningReasons={planningReasons}
-            week={week}
-            today={hydrated ? today : undefined}
-            setWeek={(value) => { setWeek(value); setPlanningNotice(""); setPlanningReasons({}); setReviewDate(null); }}
-            meals={kitchen.state.meals}
-            command={kitchen.command}
-            removeMeals={removeMeals}
-            chooseMeal={chooseMeal}
-            chooseDay={chooseDay}
-            cookMeal={cookMeal}
-            reviewDate={reviewDate}
-            setReviewDate={setReviewDate}
-            generatePlan={() => setReviewFill({ week, preview: signal => kitchen.previewEmptyDays(week, preferReviewedMains, signal) })}
-            fillReady={kitchen.saveState === "saved" && !pendingFill}
-            preferReviewedMains={preferReviewedMains}
-            setPreferReviewedMains={setPreferReviewedMains}
-            openMeal={(date) => { const meal = kitchen.state.meals[date]; if (meal?.recipe) { setCookingMealDate(date); setSelectedRecipe(meal.recipe); } }}
-            markCooked={date => beginCompletion(kitchen.state.meals[date])}
-            undoCooked={undoCooked}
-            goShopping={() => openShopping()}
-            shoppingCount={shoppingCount}
-          />
+          <div className="plan-workspace">
+            {hydrated && kitchen.ready && <PlanChat key={storageKey(week)} week={week} revision={kitchen.getRevision()}
+              ready={kitchen.saveState === "saved" && !pendingFill} provider={settings.provider}
+              model={settings.provider === "ollama" ? settings.ollamaModel : settings.openaiModel} refreshKitchen={kitchen.refreshSavedKitchen}
+              openView={destination => {
+                if (destination === "plan") setFocusDate(week);
+                else if (destination === "shopping") openShopping();
+                else navigate(destination);
+              }} />}
+            <div className="plan-week">
+              <DurablePlanView
+                focusDate={focusDate}
+                clearFocusDate={() => setFocusDate(null)}
+                catalogState={catalogState}
+                retryCatalog={() => void loadPlanningCatalog()}
+                planningNotice={planningNotice}
+                planningReasons={planningReasons}
+                week={week}
+                today={hydrated ? today : undefined}
+                setWeek={(value) => { setWeek(value); setPlanningNotice(""); setPlanningReasons({}); setReviewDate(null); }}
+                meals={kitchen.state.meals}
+                command={kitchen.command}
+                removeMeals={removeMeals}
+                chooseMeal={chooseMeal}
+                chooseDay={chooseDay}
+                cookMeal={cookMeal}
+                reviewDate={reviewDate}
+                setReviewDate={setReviewDate}
+                generatePlan={() => setReviewFill({ week, preview: signal => kitchen.previewEmptyDays(week, preferReviewedMains, signal) })}
+                fillReady={kitchen.saveState === "saved" && !pendingFill}
+                preferReviewedMains={preferReviewedMains}
+                setPreferReviewedMains={setPreferReviewedMains}
+                openMeal={(date) => { const meal = kitchen.state.meals[date]; if (meal?.recipe) { setCookingMealDate(date); setSelectedRecipe(meal.recipe); } }}
+                markCooked={date => beginCompletion(kitchen.state.meals[date])}
+                undoCooked={undoCooked}
+                goShopping={() => openShopping()}
+                shoppingCount={shoppingCount}
+              />
+            </div>
+          </div>
         )}
 
         {view === "shop" && (<>

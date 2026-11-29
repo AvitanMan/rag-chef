@@ -5,7 +5,7 @@ import { RuntimeAdmissionError } from "./runtime-admission-types";
 import { cancelProviderBody } from "./provider-response";
 import { householdError, HouseholdAuthError, localHousehold, type HouseholdContext } from "./household";
 
-export type ChefOperation = "answer" | "health";
+export type ChefOperation = "answer" | "health" | "plan-intent";
 export interface ChefHealthQuery { provider: string | null; model: string }
 export interface ChefEnvelope {
   version: 1;
@@ -21,7 +21,7 @@ const MAX_CHEF_ENVELOPE_BYTES = MAX_CHEF_REQUEST_BYTES + 100_000;
 export function chefOperationTimeoutMs(operation: ChefOperation): number {
   // Covers up to two configured five-minute generations, verification, and
   // sequential Catalog/step-evidence calls. Individual provider limits remain.
-  return operation === "answer" ? 20 * 60_000 : 15_000;
+  return operation === "health" ? 15_000 : 20 * 60_000;
 }
 export const chefJson = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 export function chefJsonError(status: number, code: string, message: string, details: Record<string, unknown> = {}): Response {

@@ -1,12 +1,12 @@
 import type { KitchenState, PlannedMeal } from "./kitchen-types";
 import type { Recipe, RecipeConstraints, RecipeMetadataMap } from "./recipe-types";
-import { addDateDays, weekStart } from "./kitchen-state";
+import { addDateDays, createPlannedMeal, weekStart } from "./kitchen-state";
 import { chefMealPreview } from "./chef-context";
 import { isEverydayRecipe } from "./everyday-collection";
 import { isBasicSeasoning } from "./pantry-recipe-fit";
 import { evaluateRecipeConstraints } from "./recipe-constraints";
 import {
-  allocateMealStock, allocateStockForMeals, applyPersonalRecipeAmounts, canonicalIngredient,
+  allocateMealStock, allocateStockForMeals, canonicalIngredient,
   createPantryIngredientSelector, formatMeasure, mealReadiness, normalizePlanningIngredient, pantryStockEligibility, parseMeasure,
   type MealReadiness, type MealStockAllocation,
 } from "./quantities";
@@ -37,6 +37,8 @@ export interface DinnerCandidateOptions {
   today: string;
   date: string;
   portions: number | null;
+  /** Use the reviewed or saved amounts when explaining this specific dinner. */
+  plannedMeal?: PlannedMeal;
   metadata: RecipeMetadataMap;
   constraints: RecipeConstraints;
   /** Omit for general browsing; an explicit selection requires a matching available food. */
@@ -74,7 +76,7 @@ function frozenAmounts(allocation: MealStockAllocation): string[] {
 }
 
 /** Compare independent dinner previews against one reserved inventory, without writes or model calls. */
-export function evaluateDinnerCandidates({ recipes, kitchen, today, date, portions, metadata, constraints,
+export function evaluateDinnerCandidates({ recipes, kitchen, today, date, portions, plannedMeal, metadata, constraints,
   selectedKeys, contentHashesByRecipeId = {} }: DinnerCandidateOptions): DinnerCandidate[] {
   const stockDate = date > today ? date : today;
   const selected = new Set(selectedKeys?.map(canonicalIngredient).filter(Boolean));
@@ -96,14 +98,10 @@ export function evaluateDinnerCandidates({ recipes, kitchen, today, date, portio
     const identities = new Set(recipe.ingredients.map(ingredient => canonicalIngredient(normalizePlanningIngredient(ingredient).name)));
     const selectedFoodOverlap = [...pickedFood].filter(key => identities.has(key)).length;
     if (selectedKeys !== undefined && !selectedFoodOverlap) return [];
-    const baseServings = recipe.servings && recipe.servings > 0 ? recipe.servings : null;
-    const original: PlannedMeal = {
-      id: `candidate:${date}:${recipe.id}`, date, recipeId: recipe.id, recipe: structuredClone(recipe), title: recipe.title,
-      baseServings, servings: baseServings, batches: 1, locked: false, status: "planned", ingredientOverrides: {},
-      planningIngredients: recipe.ingredients.map(normalizePlanningIngredient),
-    };
-    const personal = applyPersonalRecipeAmounts(original, kitchen.personalRecipeAmounts?.[recipe.id], contentHashesByRecipeId[recipe.id]);
-    const meal = chefMealPreview(personal, { purpose: "planning", targetDate: date, ...(validPortions ? { servings: portions } : {}) });
+    const meal = plannedMeal?.date === date && plannedMeal.recipeId === recipe.id ? plannedMeal
+      : chefMealPreview(createPlannedMeal(date, recipe, true, {
+        id: `candidate:${date}:${recipe.id}`, amounts: kitchen.personalRecipeAmounts?.[recipe.id], contentHash: contentHashesByRecipeId[recipe.id],
+      }), { purpose: "planning", targetDate: date, ...(validPortions ? { servings: portions } : {}) });
     // Unrelated ingredients cannot cover this meal or contribute preparation warnings.
     const mealStock = relevantPantry((meal.planningIngredients ?? recipe.ingredients).map(ingredient => ingredient.name));
     const discoveryStock = mealStock.filter(stock => stock.location !== "freezer" || availableSelected.has(canonicalIngredient(stock.name)));
