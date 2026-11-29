@@ -118,6 +118,55 @@ test("owner creation and invitations share one kitchen while protecting requirem
   } finally { await memberContext.close(); await otherContext.close(); }
 });
 
+test("Plan chat previews and applies for a member while conversation and review stay scoped after sign-out", async ({ page, context, browser }, info) => {
+  const owner = await browser.newContext({ baseURL });
+  const other = await browser.newContext({ baseURL });
+  const otherUser = `other-plan-chat-${info.project.name}`;
+  const message = "Add 175 g of quinoa to the pantry";
+  async function openChat() {
+    await page.goto("/");
+    await navigate(page, "Plan");
+    if (info.project.name === "mobile") await page.getByRole("button", { name: "Chat with Chef" }).click();
+    return page.getByRole("region", { name: "Plan chat", exact: true });
+  }
+  try {
+    const home = await createKitchen(owner, `owner-plan-chat-${info.project.name}`);
+    await joinKitchen(owner, context, `member-plan-chat-${info.project.name}`);
+    const otherIdentity = (await createKitchen(other, otherUser)).headers;
+    const before = await save(owner.request, home.headers, emptyState());
+    const otherBefore = await save(other.request, otherIdentity, emptyState());
+    expect(otherBefore.revision).toBe(before.revision);
+    const chat = await openChat();
+    await chat.getByRole("textbox", { name: "Message Chef" }).fill(message);
+    const turn = page.waitForResponse(response => response.url().endsWith("/api/kitchen/plan-chat/turn"));
+    await chat.getByRole("button", { name: "Send", exact: true }).click();
+    const response = await turn;
+    expect(response.status(), await response.text()).toBe(200);
+    const { proposal } = await response.json();
+    await expect(chat.getByRole("region", {name:"Proposed changes"})).toContainText("175 g");
+    expect(await document(owner.request)).toEqual(before);
+    const captured = { review: proposal.review, commandId: "borrowed-review" };
+    const path = "/api/kitchen/plan-chat/apply";
+    expect((await other.request.post(path, { headers: otherIdentity, data: captured })).status()).toBe(409);
+    await chat.getByRole("button", { name: "Apply changes" }).click();
+    await expect.poll(async () => (await document(owner.request)).state?.pantry.map(row => [row.name,row.measure])).toEqual([["quinoa","175 g"]]);
+    await expect(chat.getByRole("log")).toContainText("Applied to your kitchen.");
+    if (info.project.name === "mobile") await chat.getByRole("button", {name:"Close Plan chat"}).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("button", { name: "Sign out", exact:true }).click();
+    await expect(page.getByRole("button", {name:"Continue with Google"})).toBeVisible();
+    expect((await context.request.post(path, { headers, data: captured })).status()).toBe(401);
+
+    // Reuse the same device storage under a different household.
+    await login(context, otherUser);
+    const freshChat = await openChat();
+    await expect(freshChat.getByRole("textbox", { name: "Message Chef" })).toBeVisible();
+    await expect(freshChat.getByRole("log")).toBeEmpty();
+    await expect(freshChat.getByRole("region", {name:"Proposed changes"})).toHaveCount(0);
+    expect(await document(other.request)).toEqual(otherBefore);
+  } finally { await owner.close(); await other.close(); }
+});
+
 test("a member applies the reviewed dinners once in the household that opened the preview", async ({ context, browser }, info) => {
   const member = await browser.newContext({ baseURL });
   const other = await browser.newContext({ baseURL });

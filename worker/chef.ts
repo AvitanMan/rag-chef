@@ -1,5 +1,7 @@
 import { createChefService, type ChefService } from "../app/lib/chef-service";
 import { createChefModelTransport } from "../app/lib/chef-provider";
+import { interpretChefPlanIntent, parseChefPlanIntent } from "../app/lib/chef-plan-intent";
+import type { ChefOperation } from "../app/lib/chef-protocol";
 import { checkChefHealth } from "../app/lib/chef-health";
 import { parseChefRequest } from "../app/lib/chef-schema";
 import { getKitchenDocument } from "../app/lib/kitchen-store";
@@ -14,15 +16,17 @@ import { serviceReadiness } from "../app/lib/service-readiness";
 export interface ChefWorkerDependencies {
   chef?: ChefService;
   health?: typeof checkChefHealth;
+  planIntent?: typeof interpretChefPlanIntent;
   validateContext?: typeof validateHouseholdContext;
-  operationTimeoutMs?: (operation: "answer" | "health") => number;
+  operationTimeoutMs?: (operation: ChefOperation) => number;
   authorizeUsage?: typeof authorizeChefUsage;
 }
 
-/** Private service entry point. Neither operation exposes a kitchen write port. */
+/** The private Chef service has read-only access to the kitchen. */
 export function createChefWorker(dependencies: ChefWorkerDependencies = {}) {
+  const models = createChefModelTransport({ admission: createRuntimeModelAdmission() });
   const chef = dependencies.chef ?? createChefService({
-    kitchen: { read: getKitchenDocument }, catalog: catalogReadService, models: createChefModelTransport({ admission: createRuntimeModelAdmission() }),
+    kitchen: { read: getKitchenDocument }, catalog: catalogReadService, models,
   });
   const health = dependencies.health ?? checkChefHealth;
   const validateContext = dependencies.validateContext ?? validateHouseholdContext;
@@ -33,8 +37,8 @@ export function createChefWorker(dependencies: ChefWorkerDependencies = {}) {
       return withInternalTrace("chef", path === "/health" ? "chef.health" : path === "/ready" ? "services.ready" : "chef.answer", request, async () => {
         if (!requestedControlsSupported(request)) return Response.json({ error: { code: "service_version_mismatch", message: "Unsupported service controls." } }, { status: 503 });
         if (request.method === "GET" && path === "/ready") return serviceReadiness("chef", env);
-        if (request.method !== "POST" || path !== "/answer" && path !== "/health") return new Response("Not found", { status: 404 });
-        const operation = path === "/answer" ? "answer" : "health";
+        if (request.method !== "POST" || !["/answer", "/health", "/plan-intent"].includes(path)) return new Response("Not found", { status: 404 });
+        const operation = path === "/health" ? "health" : path === "/plan-intent" ? "plan-intent" : "answer";
         const signal = AbortSignal.any([request.signal, AbortSignal.timeout((dependencies.operationTimeoutMs ?? chefOperationTimeoutMs)(operation))]);
         try {
           signal.throwIfAborted();
@@ -43,11 +47,18 @@ export function createChefWorker(dependencies: ChefWorkerDependencies = {}) {
           let result: { status: number; body: unknown };
           try {
             signal.throwIfAborted();
-            const input = operation === "answer" ? parseChefRequest(envelope.input) : undefined;
-            if (operation === "answer") await (dependencies.authorizeUsage ?? authorizeChefUsage)(household);
-            result = operation === "answer"
-              ? { status: 200, body: await chef.answer(input!, { household, signal }) }
-              : await health(envelope.query!, { household, signal });
+            const authorize = dependencies.authorizeUsage ?? authorizeChefUsage;
+            if (operation === "health") {
+              result = await health(envelope.query!, { household, signal });
+            } else if (operation === "plan-intent") {
+              const input = parseChefPlanIntent(envelope.input);
+              await authorize(household);
+              result = { status: 200, body: await (dependencies.planIntent ?? interpretChefPlanIntent)(input, models, signal) };
+            } else {
+              const input = parseChefRequest(envelope.input);
+              await authorize(household);
+              result = { status: 200, body: await chef.answer(input, { household, signal }) };
+            }
           } finally {
             // A valid initial session cannot authorize output after revocation,
             // including deterministic answers with no ranked recipe candidates.

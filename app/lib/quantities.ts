@@ -696,9 +696,9 @@ export interface ShoppingDelta {
 
 /** Compare compatible shortages, including repeated unquantified requirements.
  * Purchase keys intentionally change with total required amounts and are unsuitable for matching rows. */
-export function shoppingListDelta(before: PlannedMeal[], after: PlannedMeal[], pantry: PantryStock[], today: string): ShoppingDelta[] {
+export function shoppingListDelta(before: PlannedMeal[], after: PlannedMeal[], pantry: PantryStock[], today: string, nextPantry = pantry): ShoppingDelta[] {
   const previous = new Map(shoppingGroups(before, pantry, today).map(group => [group.key, group]));
-  const next = new Map(shoppingGroups(after, pantry, today).map(group => [group.key, group]));
+  const next = new Map(shoppingGroups(after, nextPantry, today).map(group => [group.key, group]));
   const changes: ShoppingDelta[] = [];
   for (const key of new Set([...next.keys(), ...previous.keys()])) {
     const oldRow = previous.get(key), newRow = next.get(key);

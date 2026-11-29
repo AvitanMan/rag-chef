@@ -24,7 +24,8 @@ async function save(request: APIRequestContext, state: KitchenState) {
   expect((await request.put("/api/kitchen", { data: { revision: current.revision, state } })).ok()).toBeTruthy();
 }
 async function navigate(page: Page, name: string) {
-  await page.getByRole("button", { name: new RegExp(name) }).filter({ visible: true }).first().click();
+  const controls = name === "Settings" ? page : page.getByRole("navigation", { name: "Main navigation" });
+  await controls.getByRole("button", { name: new RegExp(`^${name}(?:,|$)`) }).click();
   if (name === "Pantry") await showPantryBatches(page);
 }
 async function recipe(request: APIRequestContext): Promise<Recipe> {
