@@ -38,28 +38,28 @@
     "test:hosted-dev": "node tools/testing/run-isolated.mjs hosted-dev"
   },
   "dependencies": {
-    "better-auth": "1.7.26",
+    "better-auth": "1.7.29",
     "drizzle-orm": "0.45.4",
-    "next": "16.4.6",
+    "next": "16.5.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.70.1",
-    "@playwright/test": "1.65.1",
+    "@cloudflare/vite-plugin": "1.72.0",
+    "@playwright/test": "1.65.2",
     "@types/node": "22.19.19",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.0",
-    "@vitejs/plugin-rsc": "0.5.39",
+    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-rsc": "0.5.41",
     "drizzle-kit": "0.31.11",
     "eslint": "9.39.4",
-    "eslint-config-next": "16.4.6",
+    "eslint-config-next": "16.5.0",
     "react-server-dom-webpack": "19.3.1",
     "typescript": "6.0.3",
-    "vinext": "1.4.6",
-    "vite": "8.3.8",
-    "wrangler": "4.165.0"
+    "vinext": "1.4.7",
+    "vite": "8.4.1",
+    "wrangler": "4.171.0"
   },
   "type": "module"
 }
