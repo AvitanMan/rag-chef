@@ -64,12 +64,21 @@ export function instructionSections(recipe: Pick<Recipe, "title" | "instructions
 
 export type SourceDirection = { evidenceId: string; number: number; text: string };
 
+function recipeMethods(recipe: Pick<Recipe, "instructions">): SourceDirection[][] {
+  return parseSections(recipe.instructions, "", (_text, raw, index, number) => ({
+    evidenceId: `S${index + 1}`, number, text: raw,
+  })).map(section => section.steps);
+}
+
+/** Older clients send the raw source ID without a visible method number. */
+export function sourceMethodStep(recipe: Pick<Recipe, "instructions">, evidenceId: string): SourceDirection | undefined {
+  return recipeMethods(recipe).flat().find(step => step.evidenceId === evidenceId);
+}
+
 /** Keep source IDs alongside visible step numbers. Discussion without a
  * selected method can use its directions only when there is a single method. */
 export function methodDirections(recipe: Pick<Recipe, "instructions">, focus?: SourceDirection | null): SourceDirection[] {
-  const methods = parseSections(recipe.instructions, "", (_text, raw, index, number) => ({
-    evidenceId: `S${index + 1}`, number, text: raw,
-  })).map(section => section.steps);
+  const methods = recipeMethods(recipe);
   if (!focus) return methods.length === 1 ? methods[0] : [];
   return methods.find(steps => {
     const candidate = steps[focus.number - 1];

@@ -27,6 +27,7 @@ const load = name => sources.import(name === "chef-route" ? "app/api/chef/route.
 const { chefMealPreview, chefMealHash, chefMealReadiness, chefPantryProjection, chefRecipeHash, recipeEvidence, selectQuestionEvidence, cookingSourceStep, cookingMethodStep, focusedCookingStep, cookingTechniqueGuides, isCookingMeaningQuestion, focusedCookingMeaningAnswer } = await load("chef-context");
 const { parseChefRequest, CHEF_RESPONSE_JSON_SCHEMA } = await load("chef-schema");
 const { mealReadiness } = await load("quantities");
+const { parseKitchenBackup } = await load("kitchen-backup");
 const { createPlannedMeal, localDate, addDateDays } = await load("kitchen-state");
 const { plannedDinnerFingerprint } = await load("cooking-session");
 const { fixture: kitchenFixture } = await load("kitchen-store");
@@ -408,6 +409,48 @@ function chefHarness(t, state, source = routeRecipe, onGeneration) {
 function kitchenState(pantry, meals = []) {
   return { schemaVersion: 2, pantry, meals: Object.fromEntries(meals.map(meal => [meal.date, meal])), shoppingChecked: {}, migratedLegacy: false };
 }
+
+test("a legacy cooking request resolves its source ID in the selected method", async t => {
+  const source = { ...routeRecipe, ingredients: [{ name: "carrots", measure: "2" }, { name: "milk", measure: "200 ml" }],
+    instructions: ["Oven:", "Slice the carrots into rounds.", "Stovetop:", "Dice the carrots into cubes.", "Add 50 ml milk.", "Add 150 ml milk."] };
+  const meal = createPlannedMeal(today, source);
+  const h = chefHarness(t, kitchenState([], [meal]), source);
+  const context = await savedContext(meal, { stepEvidenceId: "S4" });
+  const reply = await h.ask(context, [], "How should I cut the carrots?");
+  assert.equal(reply.status, 200);
+  assert.equal(reply.body.answerStatus, "answered");
+  assert.match(reply.body.answer, /Step 1.*Dice the carrots/);
+  assert.deepEqual(reply.body.sourceFacts.map(fact => fact.evidenceId), ["I1", "S4"]);
+  const earlier = await h.ask(context, [], "What do I do in step 2?");
+  assert.match(earlier.body.answer, /Slice the carrots into rounds/);
+  assert.deepEqual(earlier.body.sourceFacts.map(fact => fact.evidenceId), ["S2"]);
+  const milkContext = { ...context, stepEvidenceId: "S5" };
+  const amount = await h.ask(milkContext, [], "How much milk goes in now?");
+  const rest = await h.ask(milkContext, [], "What about the rest?", [
+    { role: "user", content: "How much milk goes in now?" }, { role: "assistant", content: amount.body.answer },
+  ]);
+  assert.match(rest.body.answer, /step 3: Add 150 ml milk/i);
+  assert.ok(rest.body.sourceFacts.some(fact => fact.evidenceId === "S6"));
+  assert.equal(h.prompts.length, 0);
+});
+
+test("a restored dinner can ask about unchanged ingredients regardless of JSON field order", async t => {
+  const source = { ...routeRecipe, ingredients: [{ name: "carrots", measure: "2" }], instructions: ["Slice the carrots into rounds."] };
+  const snapshot = { ...source, ingredients: source.ingredients.map(({ name, measure }) => ({ measure, name })) };
+  const saved = createPlannedMeal(today, snapshot);
+  const backup = { backupVersion: 1, exportedAt: "2026-10-25T00:00:00.000Z", state: kitchenState([], [saved]) };
+  const { state } = parseKitchenBackup(JSON.stringify(backup));
+  const h = chefHarness(t, state, source);
+  const context = await savedContext(state.meals[today], { stepEvidenceId: "S1", methodStep: { number: 1, evidenceId: "S1" } });
+  const result = await h.ask(context, [], "How should I cut the carrots?");
+  assert.equal(result.status, 200);
+  assert.equal(result.body.answerStatus, "answered");
+  assert.match(result.body.answer, /rounds/);
+  catalogFixture.records = [{ recipe: { ...source, ingredients: [{ name: "carrots", measure: "3" }] }, contentHash: "changed" }];
+  const changed = await h.ask(context, [], "How should I cut the carrots?");
+  assert.equal(changed.status, 409);
+  assert.equal(changed.body.error.code, "context_changed");
+});
 
 test("step help uses the displayed Everyday directions for legacy dinners across catalog versions", async t => {
   const original = EVERYDAY_RECIPES.find(recipe => recipe.id === "everyday-tomato-eggs-toast");

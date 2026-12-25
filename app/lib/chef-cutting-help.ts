@@ -137,6 +137,16 @@ export function cuttingHelp({ recipe, query, step, ingredient }: { recipe: Recip
   if (relevant.some(cut => cut.guarded) || /\b(?:grated|not|or|without|instead|if|optional)\b/i.test(food.preparation)) {
     return { answer, answerStatus: "answered", evidenceIds };
   }
+  const noteExceptions = (recipe.sourceNotes ?? []).flatMap((text, index) => {
+    const evidenceId = `N${index + 1}`;
+    const cutsInNote = directionCuts({ text, evidenceId, number: 0 }, foods);
+    return cutsInNote.some(cut => cut.food === food && cut.guarded) ? [{ text, evidenceId }] : [];
+  });
+  if (details.length && noteExceptions.length) {
+    const notes = noteExceptions.map(note => `Recipe note: “${note.text}”`).join(" ");
+    return { answer: `${answer} ${notes} Which preparation applies to your ${food.name}?`,
+      answerStatus: "needs_clarification", evidenceIds: [...evidenceIds, ...noteExceptions.map(note => note.evidenceId)] };
+  }
   if (details.length > 1 && differs(details)) {
     return { answer: `${answer} These give different cutting directions for ${food.name}. Which preparation are you following?`, answerStatus: "needs_clarification", evidenceIds };
   }

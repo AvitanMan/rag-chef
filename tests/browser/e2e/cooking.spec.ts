@@ -321,7 +321,7 @@ test("refilling cleared days draws a new plan while preserving locked dinners", 
   await page.addInitScript(() => {
     const original = crypto.getRandomValues.bind(crypto);
     let seed = 1;
-    Object.defineProperty(crypto, "getRandomValues", { configurable: true, value: (array: Uint32Array) => {
+    Object.defineProperty(crypto, "getRandomValues", { configurable: true, value: (array: Parameters<Crypto["getRandomValues"]>[0]) => {
       if (array instanceof Uint32Array && array.length === 1) { array[0] = seed++; return array; }
       return original(array);
     } });

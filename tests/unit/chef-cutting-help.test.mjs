@@ -105,3 +105,20 @@ test("an unassigned cut, a kitchen idiom and a compound question keep their own 
   assert.equal(ask(["carrots"], [], "How should I cut the heat?"), undefined);
   assert.equal(ask(["carrots"], [], "How should I cut the carrots and should I boil the water?"), undefined);
 });
+
+test("a source note can qualify a cut for the same ingredient", () => {
+  const direction = "Slice the carrots into rounds.";
+  const recipe = { ingredients: [{ name: "carrots", measure: "2" }, { name: "onion", measure: "1" }], instructions: [direction] };
+  const query = "How should I cut the carrots?";
+  const exception = "If using baby carrots, leave the carrots whole.";
+  const qualified = cuttingHelp({ recipe: { ...recipe, sourceNotes: [exception] }, query });
+  assert.equal(qualified.answerStatus, "needs_clarification");
+  assert.ok(qualified.answer.includes(exception));
+  assert.deepEqual(qualified.evidenceIds, ["I1", "S1", "N1"]);
+  assert.equal(qualified.cookingTip, undefined);
+
+  const separate = cuttingHelp({ recipe: { ...recipe, sourceNotes: ["Leave the onion whole."] }, query });
+  assert.equal(separate.answerStatus, "answered");
+  assert.deepEqual(separate.evidenceIds, ["I1", "S1"]);
+  assert.match(separate.cookingTip, /rounds/i);
+});
