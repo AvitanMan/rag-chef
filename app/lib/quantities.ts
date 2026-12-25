@@ -217,7 +217,10 @@ function displayQuantity(quantity: number): string {
 }
 
 export function formatMeasure(quantity: number, unit: string): string {
-  const amount = displayQuantity(Number.isFinite(quantity) ? quantity : 0);
+  return withUnit(displayQuantity(Number.isFinite(quantity) ? quantity : 0), unit);
+}
+
+function withUnit(amount: string, unit: string): string {
   if (unit === "count") return amount;
   if (unit === "g" || unit === "ml") return `${amount} ${unit}`;
   const plural = unit === "bunch" ? "bunches" : unit === "pinch" ? "pinches" : `${unit}s`;
@@ -696,9 +699,9 @@ export interface ShoppingDelta {
 
 /** Compare compatible shortages, including repeated unquantified requirements.
  * Purchase keys intentionally change with total required amounts and are unsuitable for matching rows. */
-export function shoppingListDelta(before: PlannedMeal[], after: PlannedMeal[], pantry: PantryStock[], today: string): ShoppingDelta[] {
+export function shoppingListDelta(before: PlannedMeal[], after: PlannedMeal[], pantry: PantryStock[], today: string, nextPantry = pantry): ShoppingDelta[] {
   const previous = new Map(shoppingGroups(before, pantry, today).map(group => [group.key, group]));
-  const next = new Map(shoppingGroups(after, pantry, today).map(group => [group.key, group]));
+  const next = new Map(shoppingGroups(after, nextPantry, today).map(group => [group.key, group]));
   const changes: ShoppingDelta[] = [];
   for (const key of new Set([...next.keys(), ...previous.keys()])) {
     const oldRow = previous.get(key), newRow = next.get(key);
@@ -757,7 +760,18 @@ function previewMealUndo(state: KitchenState, date: string): { state: KitchenSta
     const currentStock = index >= 0 ? pantry[index] : undefined;
     const current = currentStock ? parseMeasure(currentStock.measure) : null;
     if (currentStock && current && current.dimension === before.dimension && canonicalIngredient(currentStock.name) === canonicalIngredient(name)) {
-      pantry[index] = { ...currentStock, measure: formatMeasure(cleanNumber(current.quantity + quantity), current.unit) };
+      let measure: string;
+      if (current.quantity === after.quantity) {
+        // The balance is unchanged. Recomputing it can introduce a rounding error
+        // that makes the original purchase look edited.
+        const normalized = formatMeasure(before.quantity, before.unit);
+        measure = parseMeasure(normalized)?.quantity === before.quantity ? normalized : deduction.before;
+      } else {
+        // Keep the parser's full precision when undoing dinners out of order.
+        const restored = cleanNumber(current.quantity + quantity);
+        measure = withUnit(restored.toFixed(9).replace(/\.?0+$/, ""), current.unit);
+      }
+      pantry[index] = { ...currentStock, measure };
       continue;
     }
     // A deleted row restores only the consumed delta, not the stock the user

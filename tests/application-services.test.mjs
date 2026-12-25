@@ -10,6 +10,7 @@ after(() => sources.dispose());
 const { createKitchenService, KitchenConflictError } = await sources.import("app/lib/kitchen-service.ts");
 const { createCatalogService } = await sources.import("app/lib/catalog-service.ts");
 const { createChefService, ChefServiceError } = await sources.import("app/lib/chef-service.ts");
+const { verifyChefAnswer } = await sources.import("app/lib/chef-verification.ts");
 const { createChefModelTransport } = await sources.import("app/lib/chef-provider.ts");
 const { parseChefRequest } = await sources.import("app/lib/chef-schema.ts");
 const { EMPTY_KITCHEN, DEFAULT_COOKING_PROFILE } = await sources.import("app/lib/kitchen-types.ts");
@@ -107,6 +108,64 @@ test("Chef service uses the scoped saved profile without mutating input or invok
   assert.deepEqual(answer.recipes.map(recipe => recipe.id), ["plain"]);
   assert.notEqual(answer.generation, "ai"); assert.ok(reads > 0);
   assert.deepEqual(input, before);
+});
+
+test("each immediate instruction needs its own step evidence while a sequence can cite adjacent steps", async t => {
+  const { repository } = catalogPorts();
+  const instructions = [
+    "Mix the dressing in a cup.",
+    "Add one tablespoon of dressing and gently separate the noodles until a forkful lifts free.",
+    "Toss in the carrot and the remaining two tablespoons of dressing.",
+  ];
+  const source = { ...records[0].recipe, title: "Noodle Salad", instructions,
+    ingredients: [{ name: "noodles", measure: "250 g" }, { name: "dressing", measure: "3 tbsp" }, { name: "carrot", measure: "1" }] };
+  repository.list = async () => [{ ...records[0], recipe: source }];
+  const catalog = createCatalogService(repository, { semanticSearchEnabled: () => false });
+  for (const [sentence, support, accepted] of [
+    ["Add the remaining two tablespoons of dressing and work them into the noodles.", ["S3"], false],
+    ["Pour in the last 2 tbsp of dressing now.", ["S2", "S3"], false],
+    ["Pour in the last 2 tbsp of dressing now.", ["S2"], false],
+    ["Add 30 ml of dressing.", ["S2"], false],
+    ["Use the two tablespoons from step 3 now and toss in the carrot later.", ["S2", "S3"], false],
+    ["Add the remaining two tablespoons from step 3.", ["S3"], false],
+    ["Mix the dressing again.", ["S1"], false],
+    ["In the next step, add the remaining two tablespoons of dressing with the carrot.", ["S3"], true],
+    ["Add the remaining two tablespoons when you toss in the carrot.", ["S3"], true],
+    ["Use one tablespoon now and add the other two tablespoons later.", ["S2", "S3"], true],
+    ["Do not add the final 2 tbsp now.", ["S2", "S3"], true],
+    ["In the next step, add the carrot and toss in the remaining 2 tbsp.", ["S3"], true],
+    ["The remaining two tablespoons go in later with the carrot.", ["S3"], true],
+    ["You mixed the dressing in a cup earlier.", ["S1"], true],
+    ["Gently separate the noodles until a forkful lifts free.", ["S2"], true],
+  ]) await t.test(sentence + " [" + support.join(", ") + "]", async () => {
+    // A supported first sentence must not lend its current-step citation to the next one.
+    const draft = "Do not toss yet. " + sentence;
+    let generations = 0, checks = 0;
+    const chef = createChefService({ kitchen: { read: async () => makeDocument() }, catalog, models: {
+      async generate() {
+        generations++;
+        return { answerStatus: "answered", answer: draft, sourceFacts: [{ recipeId: "R1", evidenceId: "S2" }],
+          warnings: [], recommendations: [], chefChanges: [] };
+      },
+      verify: (answer, evidence, options) => verifyChefAnswer(answer, evidence, { ...options, baseUrl: "http://localhost",
+        fetchImpl: async (_url, request) => {
+          checks++;
+          const task = JSON.parse(JSON.parse(request.body).messages[1].content);
+          const sentences = task.sentences.map(({ id }) => ({ id, verdict: "supported",
+            supportRefs: (id === "A1" ? ["S2"] : support).map(step => task.evidence.find(row => row.evidenceId === step).ref) }));
+          return Response.json({ message: { content: JSON.stringify({ sentences: sentences.reverse() }) } });
+        },
+      }),
+    } });
+    const result = await chef.answer(parseChefRequest({ query: "I used 1 tablespoon and there is a knot left. Should I start tossing?", provider: "ollama",
+      context: { purpose: "cooking", recipeId: source.id, stepEvidenceId: "S2" } }), { household: { mode: "local" } });
+    assert.equal(result.answerStatus, accepted ? "answered" : "unverified", sentence);
+    assert.equal(result.verification.status, accepted ? "checked" : "rejected", sentence);
+    assert.equal(generations, accepted ? 1 : 2, sentence);
+    assert.equal(checks, generations, sentence);
+    assert.equal(result.answer.includes(sentence), accepted, sentence);
+    assert.deepEqual(result.sourceFacts.map(row => row.evidenceId).sort(), accepted ? [...new Set(["S2", ...support])].sort() : ["S2"], sentence);
+  });
 });
 
 test("Chef service rejects an outdated kitchen before searching or touching provider ports", async () => {

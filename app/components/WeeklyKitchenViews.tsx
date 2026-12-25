@@ -2,7 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element -- Source recipe images are dynamic. */
 
-import { useEffect, useState, type Dispatch, type SetStateAction, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction, type ReactNode, type RefObject } from "react";
 import { ValidatedInput } from "./ValidatedInput";
 import { measureInputProblem } from "../lib/kitchen-validation";
 import { Modal } from "./Modal";
@@ -11,7 +11,7 @@ import { DINNER_AMOUNT_LIMITS, mealScale } from "../lib/kitchen-types";
 import type { Recipe } from "../lib/recipe-types";
 import { addDateDays, weekStart } from "../lib/kitchen-state";
 import { mealAmountLabel, formatMeasure, plannedIngredientMeasure, type ShoppingItem } from "../lib/quantities";
-import type { DinnerAmountsPatch, KitchenCommandSender } from "../lib/kitchen-commands";
+import { canUndoShoppingCheck, type DinnerAmountsPatch, type KitchenCommandSender } from "../lib/kitchen-commands";
 import { ShoppingExport } from "./ShoppingExport";
 import type { ShoppingDinner } from "../lib/shopping-export";
 
@@ -70,7 +70,7 @@ export function DurablePlanView({ week, today, setWeek, meals, command, removeMe
     if (meals[date]) setPending({ date, recipe, template, expectedId: meals[date].id });
     else chooseMeal(date, recipe, template, null);
   };
-  const patchMeal = (date: string, expectedMealId: string, patch: DinnerAmountsPatch) => command({ type: "ChangeDinnerAmounts", date, expectedMealId, patch });
+  const patchMeal = (date: string, expectedMealId: string, patch: DinnerAmountsPatch) => command({ type: "ChangeDinnerAmounts", date, expectedMealId, patch, today });
   const count = dates.filter((date) => meals[date]).length;
   const needsReview = dates.filter((date) => {
     const meal = meals[date];
@@ -154,17 +154,57 @@ interface DinnerShoppingContext extends ShoppingDinner {
   backToDinner: () => void;
 }
 
-export function DurableShoppingView({ items, checked, cycles, purchases, command, hasPlan, goPlan, reviewMeal, week, purchaseAction, purchaseHistory, dinnerContext, dinnerHeadingRef }: {
+interface ShoppingProps {
   items: ShoppingItem[]; checked: Record<string, boolean>; cycles?: KitchenState["shoppingCycles"]; purchases?: KitchenState["shoppingPurchases"];
   command: KitchenCommandSender; hasPlan: boolean; goPlan: () => void; reviewMeal: (date: string) => void; week: string; purchaseAction?: ReactNode; purchaseHistory?: ReactNode;
   dinnerContext?: DinnerShoppingContext;
   dinnerHeadingRef: RefObject<HTMLHeadingElement | null>;
+}
+
+type LastCheck = { key: string; cycleId: string; index: number; scope: string };
+
+/** Undo is local to this visit. The kitchen owns the check and verifies its purchase cycle again on replay. */
+export function ShoppingWorkspace(props: ShoppingProps) {
+  const { checked, cycles, purchases, items, dinnerContext, week } = props;
+  const scope = [week, dinnerContext?.date, dinnerContext?.scope].join("/");
+  const [lastCheck, setLastCheck] = useState<LastCheck | null>(null);
+  const state = { shoppingChecked: checked, shoppingCycles: cycles, shoppingPurchases: purchases };
+  if (lastCheck && (scope !== lastCheck.scope || !items.some(item => item.key === lastCheck.key)
+    || !canUndoShoppingCheck(state, lastCheck.key, lastCheck.cycleId))) setLastCheck(null);
+  const panel = useRef<HTMLElement>(null);
+  const pointerLabel = useRef<HTMLLabelElement | null>(null);
+  const focus = useRef<{ key: string; bought: boolean; index?: number } | null>(null);
+  useLayoutEffect(() => {
+    const pending = focus.current;
+    focus.current = null;
+    if (!pending || !panel.current || document.activeElement !== document.body || Boolean(checked[pending.key]) !== pending.bought) return;
+    // Checking a box moves it to a different list. Continue in the original group if another item remains.
+    const boxes = Array.from(panel.current.querySelectorAll<HTMLInputElement>("input[data-shopping-key]"));
+    const remaining = boxes.filter(box => box.checked !== pending.bought);
+    const neighbor = pending.index === undefined ? undefined : remaining[Math.min(pending.index, remaining.length - 1)];
+    const target = neighbor ?? (pending.bought ? panel.current.querySelector<HTMLElement>(".bought-items > summary")
+      : boxes.find(box => box.dataset.shoppingKey === pending.key));
+    target?.focus();
+  });
+  return <DurableShoppingView {...props} checklist={{ panel, pointerLabel, lastCheck, changed(key, cycleId, bought, keyboard, index) {
+    setLastCheck(bought && index !== undefined ? { key, cycleId, index, scope } : null);
+    if (keyboard) focus.current = { key, bought, index };
+  } }} />;
+}
+
+export function DurableShoppingView({ items, checked, cycles, purchases, command, hasPlan, goPlan, reviewMeal, week, purchaseAction, purchaseHistory, dinnerContext, dinnerHeadingRef, checklist }: ShoppingProps & {
+  checklist?: {
+    panel: RefObject<HTMLElement | null>;
+    pointerLabel: RefObject<HTMLLabelElement | null>;
+    lastCheck: LastCheck | null;
+    changed: (key: string, cycleId: string, bought: boolean, keyboard: boolean, index?: number) => void;
+  };
 }) {
   const focusedDinner = dinnerContext?.scope === "dinner" ? dinnerContext : undefined;
   const toBuy = items.filter((item) => !checked[item.key]).sort((a, b) => Number(b.needsReview) - Number(a.needsReview));
   const bought = items.filter((item) => checked[item.key]);
   const reviewCount = items.filter((item) => item.needsReview).length;
-  const renderItem = (item: ShoppingItem) => {
+  const renderItem = (item: ShoppingItem, index: number) => {
     const purchase = purchases?.find((purchase) => purchase.items.some((entry) => entry.key === item.key && entry.cycleId === cycles?.[item.key]));
     const batch = purchase?.items.find((entry) => entry.key === item.key && entry.cycleId === cycles?.[item.key]);
     const beginPurchase = (bought: boolean) => {
@@ -173,7 +213,21 @@ export function DurableShoppingView({ items, checked, cycles, purchases, command
       command({ type: "BeginPurchaseCycle", previous, bought });
     };
     return <div className={`shopping-item ${checked[item.key] ? "checked" : ""}`} key={item.key}>
-        <label><input type="checkbox" aria-label={`Bought ${item.name} ${item.measure}`} checked={Boolean(checked[item.key])} onChange={(event) => { command({ type: "SetShoppingBought", key: item.key, bought: event.target.checked }); }} /><span><strong>{item.name}</strong><small>{item.measure}</small></span></label>
+        <label onClickCapture={event => {
+          const label = event.currentTarget;
+          if (!checklist || event.target === label.control || event.detail === 0) return;
+          // WebKit forwards label taps as checkbox clicks with the same detail as a keyboard click.
+          const { pointerLabel } = checklist;
+          pointerLabel.current = label;
+          window.setTimeout(() => { if (pointerLabel.current === label) pointerLabel.current = null; }, 0);
+        }}><input type="checkbox" data-shopping-key={item.key} aria-label={`Bought ${item.name} ${item.measure}`} checked={Boolean(checked[item.key])}
+          onChange={event => {
+            const next = event.target.checked;
+            const cycleId = crypto.randomUUID();
+            if (!command({ type: "SetShoppingBought", key: item.key, bought: next }, cycleId)) return;
+            checklist?.changed(item.key, cycleId, next, "detail" in event.nativeEvent && event.nativeEvent.detail === 0
+              && checklist.pointerLabel.current?.control !== event.currentTarget, index);
+          }} /><span><strong>{item.name}</strong><small>{item.measure}</small></span></label>
         <div className="shopping-detail">
           {focusedDinner && item.mealDates.length > 1 && <small>Shared weekly total for {item.mealDates.map(date => dateLabel(date)).join(" · ")}.</small>}
           {item.preparationNote && <small>{item.preparationNote}</small>}
@@ -190,8 +244,18 @@ export function DurableShoppingView({ items, checked, cycles, purchases, command
         </div>
       </div>;
   };
+  const lastCheck = checklist?.lastCheck;
+  const recent = lastCheck && bought.find(item => item.key === lastCheck.key);
+  const rows = toBuy.map(renderItem);
+  if (recent && lastCheck) rows.splice(lastCheck.index, 0, <div className="shopping-check-result" key="last-check">
+    <span role="status">Checked {recent.name} · {recent.measure}</span>
+    <button className="text-button" aria-label={`Undo checking ${recent.name}`} onClick={event => {
+      if (command({ type: "UndoShoppingCheck", key: recent.key, cycleId: lastCheck.cycleId }))
+        checklist.changed(recent.key, lastCheck.cycleId, false, event.detail === 0);
+    }}>Undo</button>
+  </div>);
   return <div className="shopping-layout focused-shopping">
-    <section className="panel shopping-panel">
+    <section className="panel shopping-panel" ref={checklist?.panel}>
       {dinnerContext && <section className="shopping-dinner-context" aria-label="Dinner shopping context">
         <div><h2 ref={dinnerHeadingRef} tabIndex={-1}>{dinnerContext.title}</h2><p>{dateLabel(dinnerContext.date)}</p></div>
         <button className="text-button" onClick={dinnerContext.backToDinner}>Back to dinner</button>
@@ -207,7 +271,10 @@ export function DurableShoppingView({ items, checked, cycles, purchases, command
       {!focusedDinner && purchaseHistory}
       {reviewCount > 0 && <p className="quantity-note" role="status">{reviewCount} {reviewCount === 1 ? "item needs" : "items need"} review. You can still use this list.</p>}
       {items.length ? <>
-        {toBuy.length ? <section className="shopping-list" aria-label="To buy">{toBuy.map(renderItem)}</section> : <p role="status">{focusedDinner ? "Everything for this dinner is checked." : "Everything on this list is checked."}</p>}
+        {toBuy.length ? <section className="shopping-list" aria-label="To buy">{rows}</section> : <>
+          {rows}
+          <p role="status">{focusedDinner ? "Everything for this dinner is checked." : "Everything on this list is checked."}</p>
+        </>}
         {bought.length > 0 && <details className="bought-items"><summary>Bought ({bought.length})</summary><section className="shopping-list" aria-label="Bought items">{bought.map(renderItem)}</section>{!focusedDinner && <button className="text-button" onClick={() => command({ type: "UncheckShoppingWeek", week })}>Uncheck all</button>}</details>}
         <details className="shopping-help"><summary>How totals work</summary><p>Unfinished dinners in this week are added together, then compatible pantry amounts are subtracted. Cooked and uncooked ingredients stay separate. Unclear amounts and preparation differences need review. Changed quantities become unchecked. Checking an item does not change your pantry. For an item already added to pantry, choose “Need to buy again” to return it to the list, or “Record another purchase” to review another separate batch.</p></details>
       </> : focusedDinner ? <p className="empty-state" role="status">No weekly shopping items for this dinner.</p> : <div className="empty-state"><strong>{hasPlan ? "No remaining shopping for these dinners." : "Plan a few dinners first."}</strong><p>{hasPlan ? "Known quantities are covered or the meals have been cooked." : "Choose dinners to build your shopping totals."}</p><button className="primary-button" onClick={goPlan}>Go to weekly plan</button></div>}

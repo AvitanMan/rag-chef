@@ -17,6 +17,10 @@ test("server-renders the RAG Chef application shell", async () => {
   assert.match(html, /Ask Chef/);
   assert.match(html, /Dinner context/);
   assert.match(html, /Find my dinner/);
+  // Before hydration a tap on either Plan button would be silently lost.
+  const planButtons = html.match(/<button\b[^>]*aria-label="Plan"[^>]*>/g) ?? [];
+  assert.equal(planButtons.length, 2);
+  for (const button of planButtons) assert.match(button, /\sdisabled(?:=|\s|>)/);
   assert.doesNotMatch(html, /What sounds good tonight\?/);
   assert.doesNotMatch(html, /Make the week easier|Your kitchen, organized/);
   assert.match(html, /Dinner day and portions/);

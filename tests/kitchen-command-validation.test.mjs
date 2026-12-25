@@ -31,6 +31,7 @@ const variants = [
   { type: "SetShoppingBought", key: `${week}:rice`, bought: true },
   { type: "BeginPurchaseCycle", previous: { purchaseId: "purchase", key: `${week}:rice`, pantryId: "bought" }, bought: true },
   { type: "UncheckShoppingWeek", week },
+  { type: "UndoShoppingCheck", key: `${week}:rice`, cycleId: "first-check" },
 ];
 const command = input => ({ commandId: "intent", expectedRevision: 0, ...input });
 
@@ -51,8 +52,10 @@ test("nested unknown fields, duplicate identities and impossible dates are rejec
   const examples = [
     { ...variants[0], patch: { servings: 4, status: "cooked" } },
     { ...variants[0], patch: { servings: -1 } },
+    { ...variants[0], today: "2026-02-30" },
     { ...variants[1], locked: "true" },
     { ...variants[2], meal: { ...meal, admin: true } },
+    { ...variants[2], today: "2026-02-30" },
     { ...variants[3], occurredAt: "2026-02-30T12:00:00.000Z" },
     { ...variants[3], occurredAt: "2026-11-12T12:00:00Z" },
     { ...variants[3], today: "2026-02-30" },
@@ -69,6 +72,11 @@ test("nested unknown fields, duplicate identities and impossible dates are rejec
     { ...variants[14], profile: { ...DEFAULT_COOKING_PROFILE, admin: true } },
     { ...variants[16], bought: 1 },
     { ...variants[17], previous: { ...variants[17].previous, extra: true } },
+    { ...variants[19], key: " " },
+    { ...variants[19], key: "k".repeat(501) },
+    { ...variants[19], cycleId: "" },
+    { ...variants[19], cycleId: "constructor" },
+    { ...variants[19], cycleId: "x".repeat(201) },
   ];
   for (const example of examples) assert.throws(() => parseKitchenCommand(command(example)), KitchenCommandValidationError, JSON.stringify(example));
   for (const id of ["__proto__", "constructor", "prototype"]) assert.throws(() => parseKitchenCommand({ ...command(variants[9]), commandId: id }), KitchenCommandValidationError);
@@ -76,7 +84,11 @@ test("nested unknown fields, duplicate identities and impossible dates are rejec
   assert.throws(() => parseKitchenCommand(Object.assign(Object.create({ inherited: true }), command(variants[0]))), KitchenCommandValidationError);
 });
 
-test("normal blank purchase dates are allowed and the serialized command remains byte bounded", () => {
+test("dinner edit dates and blank purchase dates are accepted and the serialized command remains byte bounded", () => {
+  const placement = command({ ...variants[2], today: date });
+  const resize = command({ ...variants[0], today: date });
+  assert.deepEqual(parseKitchenCommand(resize), resize);
+  assert.deepEqual(parseKitchenCommand(placement), placement);
   const purchase = command({ ...variants[5], drafts: [{ ...variants[5].drafts[0], useBy: "" }] });
   assert.deepEqual(parseKitchenCommand(purchase), purchase);
   assert.throws(() => parseKitchenCommand(command({ ...variants[3], expectedFingerprint: "é".repeat(1_000_000) })), KitchenCommandValidationError);

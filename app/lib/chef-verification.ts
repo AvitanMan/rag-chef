@@ -1,7 +1,8 @@
 import type { ChefStructuredAnswer, ChefProfile } from "./chef-schema";
 import type { RecipeEligibility } from "./recipe-constraints";
 import type { RecipeMetadataMap } from "./recipe-types";
-import type { MealReadiness } from "./quantities";
+import { parseMeasure, type MealReadiness } from "./quantities";
+import { normalizeCookingNumbers } from "./chef-grounding";
 import { cancelProviderBody, readProviderText } from "./provider-response";
 export type AnswerVerification = { status: "checked" | "rejected" | "unavailable" | "not_required"; checkedSentenceCount: number; reason?: string };
 export type VerificationEvidence = { recipeId: string; evidenceId: string; text: string };
@@ -15,7 +16,52 @@ export function verificationClaims(answer: ChefStructuredAnswer): Claim[] {
     ...answer.recommendations.flatMap((item, index) => sentences(item.reason).map((text, sentence) => ({ id: `R${index + 1}.${sentence + 1}`, text, recipeId: item.recipeId }))),
     ...answer.warnings.flatMap((warning, index) => sentences(warning).map((text, sentence) => ({ id: `W${index + 1}.${sentence + 1}`, text })))];
 }
-export function validateVerification(value: unknown, claims: Claim[], supports: Support[]): { status: AnswerVerification["status"]; usedRefs: string[] } {
+
+type StepFocus = { recipeId: string; stepEvidenceId?: string };
+
+/** Compare explicit amounts across wording and units, e.g. two tablespoons and 30 ml. */
+function cookingMeasurements(text: string): Set<string> {
+  const amounts = new Set<string>();
+  for (const match of normalizeCookingNumbers(text).matchAll(/(?<![\w.])(?:\d+(?:\.\d+)?|\.\d+)\s*(?:fl oz|fluid ounces?|[a-z]+)\b/g)) {
+    const amount = parseMeasure(match[0]);
+    if (amount && (amount.dimension === "volume" || amount.dimension === "mass")) {
+      amounts.add(amount.dimension + ":" + amount.quantity);
+    }
+  }
+  return amounts;
+}
+
+// A command is for the selected step unless it explicitly describes a later action.
+// Keep “use one now and add two later” distinct from the reverse.
+function misplacedInstruction(text: string, cited: Support[], supports: Support[], focus: StepFocus): boolean {
+  if (!focus.stepEvidenceId) return false;
+  const immediate = /\b(?:now|here|right away|at this point|this step)\b/i;
+  // A leading time qualifier can cover several actions joined by "and".
+  if (/^(?:in the next step|later|once|after|when|then|next)\b/i.test(text) && !immediate.test(text)) return false;
+  const deferred = /^(?:then|next|once|after|when|step \d+)\b|\b(?:later|afterwards?|next step|at the end|(?:in|during|at) step \d+|when you|once you|after you)\b/i;
+  const command = /(?:^|[,;:—]\s*|\byou (?:can|should|must|need to) )(?:(?:please|just|first|gently|slowly|carefully) )*(?:add|use|pour|stir|mix|blend|fold|whisk|toss|combine|sprinkle|drizzle|scatter|spread|brush|place|put|transfer|cook|heat|boil|simmer|bake|roast|serve)\b/i;
+  const instructions = text.split(/;|\b(?:and|but)\b|,\s*(?=then\b)/i).map(part => part.trim())
+    .filter(part => !/^(?:do not|don['’]t|never|you should not)\b/i.test(part))
+    .filter(part => immediate.test(part) || (command.test(part) && !deferred.test(part)));
+  if (!instructions.length) return false;
+
+  if (!cited.some(row => row.recipeId === focus.recipeId && row.evidenceId === focus.stepEvidenceId)) return true;
+
+  // A cited earlier step can establish a reserved quantity. Check later
+  // steps even when the verifier omitted them from this sentence's citations.
+  const current = Number(focus.stepEvidenceId.slice(1));
+  const stepIndex = (row: Support) => row.recipeId === focus.recipeId && row.evidenceId?.startsWith("S")
+    ? Number(row.evidenceId.slice(1)) : NaN;
+  const later = supports.filter(row => stepIndex(row) > current);
+  if (!later.length) return false;
+  const available = cookingMeasurements(cited.filter(row => stepIndex(row) <= current).map(row => row.text).join("\n"));
+  const requested = instructions.flatMap(part => [...cookingMeasurements(part)]).filter(amount => !available.has(amount));
+  if (!requested.length) return false;
+  const future = cookingMeasurements(later.map(row => row.text).join("\n"));
+  return requested.some(amount => future.has(amount));
+}
+
+export function validateVerification(value: unknown, claims: Claim[], supports: Support[], focus?: StepFocus): { status: AnswerVerification["status"]; usedRefs: string[] } {
   const invalid = () => { throw new Error("Invalid verification coverage or reference."); };
   if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
   const row = value as Record<string, unknown>;
@@ -30,11 +76,16 @@ export function validateVerification(value: unknown, claims: Claim[], supports: 
     seen.add(claim.id);
     if (sentence.verdict === "supported" && !sentence.supportRefs.length) return invalid();
     if (sentence.verdict === "unsupported") rejected = true;
+    const cited: Support[] = [];
     for (const ref of sentence.supportRefs) {
       const support = allowed.get(String(ref));
       if (!support || claim.recipeId && support.recipeId !== claim.recipeId) return invalid();
-      if (sentence.verdict === "supported") used.add(support.ref);
+      if (sentence.verdict === "supported") {
+        cited.push(support);
+        used.add(support.ref);
+      }
     }
+    if (focus && claim.id.startsWith("A") && misplacedInstruction(claim.text, cited, supports, focus)) rejected = true;
   }
   return { status: rejected ? "rejected" : "checked", usedRefs: [...used] };
 }
@@ -159,7 +210,7 @@ export async function verifyChefAnswer(answer: ChefStructuredAnswer, evidence: V
     if (!response.ok) { cancelProviderBody(response); throw new Error("Verifier unavailable."); }
     const payload = JSON.parse(await readProviderText(response, signal)) as { done_reason?: string; message?: { content?: string } };
     if (payload.done_reason === "length") throw new Error("Incomplete verification.");
-    const verdict = validateVerification(JSON.parse(payload.message?.content ?? ""), claims, supports);
+    const verdict = validateVerification(JSON.parse(payload.message?.content ?? ""), claims, supports, options.sourceFocus);
     if (verdict.status === "checked" && !verdict.usedRefs.length && options.requireSupport !== false) return result({ status: "rejected", checkedSentenceCount: claims.length, reason: "no_supported_claim" });
     const sourceFacts = supports.filter((support) => verdict.usedRefs.includes(support.ref) && support.evidenceId).map((support) => ({ recipeId: support.recipeId, evidenceId: support.evidenceId, fact: support.text }));
     return result({ status: verdict.status, checkedSentenceCount: claims.length, ...(verdict.status === "rejected" ? { reason: "unsupported_claim" } : {}) }, sourceFacts);

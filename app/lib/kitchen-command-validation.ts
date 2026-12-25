@@ -66,7 +66,8 @@ export function parseKitchenCommand(value: unknown): KitchenCommand {
     const shape = (required: string[], optional: string[] = []) => fields(command, ["commandId", "expectedRevision", "type", ...required], optional);
     switch (command.type) {
       case "ChangeDinnerAmounts": {
-        shape(["date", "expectedMealId", "patch"]); date(command.date); id(command.expectedMealId);
+        shape(["date", "expectedMealId", "patch"], ["today"]); date(command.date); id(command.expectedMealId);
+        if (Object.hasOwn(command, "today")) date(command.today);
         const patch = object(command.patch);
         fields(patch, [], ["baseServings", "servings", "batches", "ingredientOverrides"]);
         if (!Object.keys(patch).length) invalid("An amount change is required.");
@@ -80,7 +81,10 @@ export function parseKitchenCommand(value: unknown): KitchenCommand {
         break;
       }
       case "SetDinnerLocked": shape(["date", "expectedMealId", "locked"]); date(command.date); id(command.expectedMealId); bool(command.locked); break;
-      case "PlaceDinner": shape(["meal", "expectedMealId"]); nullableId(command.expectedMealId); meals([command.meal]); break;
+      case "PlaceDinner":
+        shape(["meal", "expectedMealId"], ["today"]); nullableId(command.expectedMealId); meals([command.meal]);
+        if (Object.hasOwn(command, "today")) date(command.today);
+        break;
       case "CompleteDinner":
         shape(["date", "expectedMealId", "expectedFingerprint", "deductStock", "occurredAt", "today"]);
         date(command.date); id(command.expectedMealId); text(command.expectedFingerprint, MAX_KITCHEN_COMMAND_BYTES); bool(command.deductStock); timestamp(command.occurredAt); date(command.today); break;
@@ -122,6 +126,7 @@ export function parseKitchenCommand(value: unknown): KitchenCommand {
         shape(["recipeId"], ["amounts"]); id(command.recipeId);
         if (Object.hasOwn(command, "amounts")) validateKitchenState({ ...EMPTY_KITCHEN, personalRecipeAmounts: { [command.recipeId as string]: command.amounts } }); break;
       case "SetShoppingBought": shape(["key", "bought"]); text(command.key, 500); bool(command.bought); break;
+      case "UndoShoppingCheck": shape(["key", "cycleId"]); text(command.key, 500); id(command.cycleId); break;
       case "BeginPurchaseCycle": {
         shape(["previous", "bought"]); bool(command.bought);
         const previous = object(command.previous); fields(previous, ["purchaseId", "key", "pantryId"], ["cycleId"]);
@@ -139,17 +144,21 @@ export function parseKitchenCommand(value: unknown): KitchenCommand {
 }
 
 const previewFields = ["week", "seed", "preferReviewedMains", "expectedRevision"];
-function checkPlanOptions(entry: Entry) {
+export function checkPlanningScope(entry: Entry) {
   date(entry.week);
   if (new Date(entry.week + "T12:00:00Z").getUTCDay() !== 1 || entry.week > "9999-12-25") invalid("Choose a week starting on Monday.");
-  bool(entry.preferReviewedMains);
-  if (typeof entry.seed !== "number" || !Number.isInteger(entry.seed) || entry.seed < 0 || entry.seed > 0xffffffff) invalid("Invalid plan seed.");
   if (typeof entry.expectedRevision !== "number" || !Number.isSafeInteger(entry.expectedRevision) || entry.expectedRevision < 0 || entry.expectedRevision >= Number.MAX_SAFE_INTEGER) invalid("Invalid kitchen revision.");
   if (Object.hasOwn(entry, "timezone")) {
     text(entry.timezone, 100);
     try { new Intl.DateTimeFormat("en", { timeZone: entry.timezone }); }
     catch { invalid("Invalid planning timezone."); }
   }
+}
+
+function checkPlanOptions(entry: Entry) {
+  checkPlanningScope(entry);
+  bool(entry.preferReviewedMains);
+  if (typeof entry.seed !== "number" || !Number.isInteger(entry.seed) || entry.seed < 0 || entry.seed > 0xffffffff) invalid("Invalid plan seed.");
 }
 
 export function parseFillEmptyDaysPreview(value: unknown): FillEmptyDaysPreviewRequest {

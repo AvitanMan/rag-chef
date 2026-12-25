@@ -446,8 +446,8 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
     }
   }, [cache, canEditProfile, ready]);
 
-  const command = useCallback((input: KitchenCommandInput): boolean => {
-    return dispatch({ ...input, commandId: crypto.randomUUID(), expectedRevision: revision.current });
+  const command = useCallback((input: KitchenCommandInput, commandId: string = crypto.randomUUID()): boolean => {
+    return dispatch({ ...input, commandId, expectedRevision: revision.current });
   }, [dispatch]);
 
   const refreshSavedKitchen = useCallback(async (signal?: AbortSignal): Promise<KitchenDocument | null> => {

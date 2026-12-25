@@ -80,6 +80,50 @@ test("Cook again deduplicates recent dinners and creates a new meal without chan
   expect(after.state.meals[TODAY].completion).toBeUndefined();
 });
 
+test("timer setup follows other tabs but preserves an unfinished duration across steps", async ({ page, context, request }) => {
+  const rice = (await recipes(request)).find(recipe => recipe.id === "fixture-tomato-rice")!;
+  await save(request, { ...empty(), meals: { [TODAY]: meal(rice, TODAY) } });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Cook dinner", exact: true }).click();
+  const cooking = page.getByRole("dialog", { name: "Cooking Tomato Rice", exact: true });
+  const remaining = cooking.getByRole("timer", { name: "Time remaining", exact: true });
+  await expect(remaining).toHaveText("05:00");
+  await page.clock.pauseAt(new Date(`${TODAY}T12:10:00+03:00`));
+  const other = await context.newPage();
+  await other.goto("/");
+  const changeTimer = (seconds: number) => other.evaluate(durationMs => {
+    const session = JSON.parse(localStorage.getItem("rag-chef-cooking-v1")!);
+    session.timer = { durationMs, remainingMs: durationMs, endAt: null, status: "idle" };
+    localStorage.setItem("rag-chef-cooking-v1", JSON.stringify(session));
+  }, seconds * 1000);
+  await changeTimer(600);
+  await expect(remaining).toHaveText("10:00");
+  const setup = cooking.getByRole("button", { name: "Set timer", exact: true });
+  await setup.click();
+  const minutes = cooking.getByRole("spinbutton", { name: "Minutes", exact: true });
+  const seconds = cooking.getByRole("spinbutton", { name: "Seconds", exact: true });
+  await expect(minutes).toHaveValue("10");
+  await changeTimer(1230);
+  await expect(minutes).toHaveValue("20");
+  await expect(seconds).toHaveValue("30");
+  await minutes.fill("7");
+  await seconds.fill("15");
+  await cooking.getByRole("button", { name: "Next step →", exact: true }).click();
+  await expect(cooking).toContainText("Step 2 of 2");
+  await changeTimer(720);
+  await expect(remaining).toHaveText("12:00");
+  await expect(minutes).toHaveValue("7");
+  await expect(seconds).toHaveValue("15");
+  await cooking.getByRole("button", { name: "Start custom timer", exact: true }).click();
+  await expect(remaining).toHaveText("07:15");
+  await changeTimer(585);
+  await expect(remaining).toHaveText("09:45");
+  await setup.click();
+  await expect(minutes).toHaveValue("9");
+  await expect(seconds).toHaveValue("45");
+  await other.close();
+});
+
 test("main and additional timers share clear validation and accept long durations", async ({ page, request }) => {
   const rice = (await recipes(request)).find(recipe => recipe.id === "fixture-tomato-rice")!;
   await save(request, { ...empty(), meals: { [TODAY]: meal(rice, TODAY) } });

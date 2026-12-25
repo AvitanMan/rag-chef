@@ -83,8 +83,17 @@ export function CookingWorkspace({ session, visible, onChange, close, finish, co
   const [lastHelpRequest, setLastHelpRequest] = useState<{ question: string; step: number } | null>(null);
   // Discard a request as soon as its displayed step changes, even if the cook later returns to it.
   if (lastHelpRequest && lastHelpRequest.step !== session.step) setLastHelpRequest(null);
-  const [minutesInput, setMinutesInput] = useState(String(Math.floor(session.timer.durationMs / 60_000)));
-  const [secondsInput, setSecondsInput] = useState(String(Math.floor(session.timer.durationMs / 1000) % 60));
+  // Follow the shared timer until the cook starts editing a duration in this tab.
+  const savedDuration = {
+    minutes: String(Math.floor(session.timer.durationMs / 60_000)),
+    seconds: String(Math.floor(session.timer.durationMs / 1000) % 60),
+  };
+  const [timerDraft, setTimerDraft] = useState<typeof savedDuration | null>(null);
+  const duration = timerDraft ?? savedDuration;
+  function editDuration(field: keyof typeof savedDuration, value: string) {
+    const next = { ...duration, [field]: value };
+    setTimerDraft(next.minutes === savedDuration.minutes && next.seconds === savedDuration.seconds ? null : next);
+  }
   const [timerError, setTimerError] = useState("");
   const [timerSetupOpen, setTimerSetupOpen] = useState(false);
   const [pendingTimerSeconds, setPendingTimerSeconds] = useState<number | null>(null);
@@ -164,7 +173,7 @@ export function CookingWorkspace({ session, visible, onChange, close, finish, co
     try {
       const time = Date.now();
       const timer = timerAction({ ...session.timer, status: "idle" }, "start", time, seconds * 1000);
-      setNow(time); setMinutesInput(String(Math.floor(seconds / 60))); setSecondsInput(String(seconds % 60)); setTimerError(""); setTimerSetupOpen(false); setPendingTimerSeconds(null); onChange({ ...session, timer });
+      setNow(time); setTimerDraft(null); setTimerError(""); setTimerSetupOpen(false); setPendingTimerSeconds(null); onChange({ ...session, timer });
     } catch (error) { setTimerError(error instanceof Error ? error.message : "Choose a valid duration."); }
   };
   return <Modal className="cooking-mode" label={`Cooking ${session.recipe.title}`} close={close}>
@@ -189,7 +198,7 @@ export function CookingWorkspace({ session, visible, onChange, close, finish, co
     </section>
     <main ref={content}>
       {completionReview ?? <>
-      <div className="cook-step-number">Step {session.step + 1}</div><p>{session.instructions[session.step]}</p>
+      <div className="cook-step-number">Step {session.step + 1} of {session.instructions.length}</div><p>{session.instructions[session.step]}</p>
       <ExtraCookingTimers session={session} now={now} onChange={onChange} sourceSeconds={sourceSeconds} />
       <details className="cook-ingredients"><summary>Ingredients for this dinner</summary><section role="region" aria-label="Ingredients for this dinner">
         <p className="quantity-note">{session.plannedMeal ? session.plannedMeal.servings ? `${session.plannedMeal.servings} servings` : `${mealScale(session.plannedMeal)} recipe batches` : "Original recipe quantities"}. Source directions retain their original wording.</p>
@@ -212,11 +221,14 @@ export function CookingWorkspace({ session, visible, onChange, close, finish, co
       {timerSetupOpen && <section ref={timerSetup} className="cook-timer timer-setup" aria-label="Timer setup">
         <h3>Set a timer</h3>
         <label>Timer name<ValidatedInput aria-label="Main timer name" value={session.timerLabel ?? "Main timer"} maxLength={80} validate={labelProblem} onCommit={timerLabel => onChange({ ...session, timerLabel })} /></label>
-        <div className="timer-duration"><label>Minutes<input type="number" min="0" max="1440" step="1" value={minutesInput} onChange={(event) => setMinutesInput(event.target.value)} /></label><label>Seconds<input type="number" min="0" max="59" step="1" value={secondsInput} onChange={(event) => setSecondsInput(event.target.value)} /></label></div>
+        <div className="timer-duration">
+          <label>Minutes<input type="number" min="0" max="1440" step="1" value={duration.minutes} onChange={event => editDuration("minutes", event.target.value)} /></label>
+          <label>Seconds<input type="number" min="0" max="59" step="1" value={duration.seconds} onChange={event => editDuration("seconds", event.target.value)} /></label>
+        </div>
         <div className="timer-presets" aria-label="Quick timers">{[1, 5, 10, 15].map((minutes) => <button key={minutes} onClick={() => start(minutes * 60)}>Start {minutes} min timer</button>)}</div>
         {timerError && <p role="alert">{timerError}</p>}
         <button onClick={() => {
-          try { start(parseTimerDuration(minutesInput, secondsInput)); }
+          try { start(parseTimerDuration(duration.minutes, duration.seconds)); }
           catch (error) { setTimerError(error instanceof Error ? error.message : "Choose a valid duration."); }
         }}>Start custom timer</button>
         <label className="timer-sound"><input type="checkbox" checked={session.soundEnabled} onChange={(event) => {

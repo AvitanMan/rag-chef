@@ -1,17 +1,17 @@
 import type { CookingProfile, KitchenState, PantryStock, PersonalRecipeAmounts, PlannedMeal } from "./kitchen-types";
-import { dinnerSelectionStatus } from "./kitchen-state";
+import { dinnerSelectionStatus, weekStart } from "./kitchen-state";
 import { plannedDinnerFingerprint } from "./cooking-session";
 import { completeMeal, undoMeal } from "./quantities";
-import { applyBoughtItems, beginShoppingPurchaseCycle, setShoppingItemBought, undoPurchase, type PurchaseDraft, type ShoppingPurchaseSelection } from "./shopping-purchases";
+import { applyBoughtItems, beginShoppingPurchaseCycle, placeDinnersInWeek, setShoppingItemBought, undoPurchase, type PurchaseDraft, type ShoppingPurchaseSelection } from "./shopping-purchases";
 import { replacePantryBatch, samePantryBatch, undoPantryBatch, type PantryBatchChange } from "./pantry-browser";
 import { pantryInputProblem } from "./pantry-input";
 import { validateKitchenState } from "./kitchen-validation";
 
 export type DinnerAmountsPatch = Partial<Pick<PlannedMeal, "baseServings" | "servings" | "batches" | "ingredientOverrides">>;
 export type KitchenCommandInput =
-  | { type: "ChangeDinnerAmounts"; date: string; expectedMealId: string; patch: DinnerAmountsPatch }
+  | { type: "ChangeDinnerAmounts"; date: string; expectedMealId: string; patch: DinnerAmountsPatch; today?: string }
   | { type: "SetDinnerLocked"; date: string; expectedMealId: string; locked: boolean }
-  | { type: "PlaceDinner"; meal: PlannedMeal; expectedMealId: string | null }
+  | { type: "PlaceDinner"; meal: PlannedMeal; expectedMealId: string | null; today?: string }
   | { type: "CompleteDinner"; date: string; expectedMealId: string; expectedFingerprint: string; deductStock: boolean; occurredAt: string; today: string }
   | { type: "UndoDinner"; date: string; expectedMealId: string; expectedCompletionId: string | null }
   | { type: "RecordPurchase"; week: string; today: string; drafts: PurchaseDraft[]; occurredAt: string }
@@ -26,15 +26,17 @@ export type KitchenCommandInput =
   | { type: "SetCookingProfile"; profile: CookingProfile }
   | { type: "SetPersonalRecipeAmounts"; recipeId: string; amounts?: PersonalRecipeAmounts }
   | { type: "SetShoppingBought"; key: string; bought: boolean }
+  | { type: "UndoShoppingCheck"; key: string; cycleId: string }
   | { type: "BeginPurchaseCycle"; previous: ShoppingPurchaseSelection; bought: boolean }
   | { type: "UncheckShoppingWeek"; week: string };
 
 export type KitchenCommand = KitchenCommandInput & { commandId: string; expectedRevision: number };
 /** True only when the command advances the local kitchen and enters its save queue. */
-export type KitchenCommandSender = (command: KitchenCommandInput) => boolean;
+export type KitchenCommandSender = (command: KitchenCommandInput, commandId?: string) => boolean;
 
 const amountKeys = new Set(["baseServings", "servings", "batches", "ingredientOverrides"]);
 const validId = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim()) && value.length <= 200;
+const validShoppingKey = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim()) && value.length <= 500;
 function validTimestamp(value: unknown): value is string {
   return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 }
@@ -42,6 +44,12 @@ function validDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000")) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+/** A later check or a confirmed purchase supersedes the pending check. */
+export function canUndoShoppingCheck(state: Pick<KitchenState, "shoppingChecked" | "shoppingCycles" | "shoppingPurchases">, key: string, cycleId: string): boolean {
+  return validShoppingKey(key) && validId(cycleId) && state.shoppingChecked[key] === true && state.shoppingCycles?.[key] === cycleId
+    && !state.shoppingPurchases?.some(receipt => receipt.items.some(item => item.key === key && item.cycleId === cycleId));
 }
 
 /**
@@ -71,8 +79,10 @@ function reduceKitchenCommand(state: KitchenState, command: KitchenCommand, cont
     case "ChangeDinnerAmounts": {
       const meal = state.meals[command.date];
       if (!meal || meal.id !== command.expectedMealId || meal.locked || meal.status === "cooked"
+        || (command.today !== undefined && !validDate(command.today))
         || !command.patch || Array.isArray(command.patch) || Object.keys(command.patch).some(key => !amountKeys.has(key))) return state;
-      return { ...state, meals: { ...state.meals, [command.date]: { ...meal, ...structuredClone(command.patch) } } };
+      const resized = { ...meal, ...structuredClone(command.patch) };
+      return placeDinnersInWeek(state, [resized], weekStart(meal.date), command.today);
     }
     case "SetDinnerLocked": {
       const meal = state.meals[command.date];
@@ -82,9 +92,10 @@ function reduceKitchenCommand(state: KitchenState, command: KitchenCommand, cont
     case "PlaceDinner": {
       const meal = structuredClone(command.meal);
       if (!validId(meal.id) || !validDate(meal.date) || meal.id === command.expectedMealId
+        || (command.today !== undefined && !validDate(command.today))
         || dinnerSelectionStatus(state.meals, meal.date, command.expectedMealId) !== "available") return state;
       meal.status = "planned"; meal.locked = false; delete meal.completion;
-      return { ...state, meals: { ...state.meals, [meal.date]: meal } };
+      return placeDinnersInWeek(state, [meal], weekStart(meal.date), command.today);
     }
     case "CompleteDinner": {
       const meal = state.meals[command.date];
@@ -139,8 +150,11 @@ function reduceKitchenCommand(state: KitchenState, command: KitchenCommand, cont
       return { ...state, personalRecipeAmounts };
     }
     case "SetShoppingBought":
-      if (typeof command.key !== "string" || !command.key.trim() || command.key.length > 500 || typeof command.bought !== "boolean") return state;
+      if (!validShoppingKey(command.key) || typeof command.bought !== "boolean") return state;
       return setShoppingItemBought(state, command.key, command.bought, command.commandId);
+    case "UndoShoppingCheck":
+      if (!canUndoShoppingCheck(state, command.key, command.cycleId)) return state;
+      return setShoppingItemBought(state, command.key, false, command.cycleId);
     case "BeginPurchaseCycle":
       if (typeof command.bought !== "boolean") return state;
       return beginShoppingPurchaseCycle(state, command.previous, command.commandId, command.bought);

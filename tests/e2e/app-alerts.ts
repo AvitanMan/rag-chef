@@ -9,3 +9,7 @@ export function kitchenBackup(page: Page) {
 export function chefRetryAlert(page: Page, action: "Retry recipes" | "Retry Chef") {
   return page.getByRole("main").getByRole("alert").filter({ has: page.getByRole("button", { name: action, exact: true }) });
 }
+
+export function planChatAlert(page: Page) {
+  return page.getByRole("region", { name: "Plan chat", exact: true }).getByRole("alert");
+}

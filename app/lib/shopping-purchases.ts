@@ -1,5 +1,5 @@
-import type { KitchenState, PantryLocation, PantryStock, ShoppingPurchase } from "./kitchen-types";
-import { buildShoppingList, parseMeasure, type ShoppingItem } from "./quantities";
+import type { KitchenState, PantryLocation, PantryStock, PlannedMeal, ShoppingPurchase } from "./kitchen-types";
+import { allocateStockForMeals, buildShoppingList, pantryStockEligibility, parseMeasure, type ShoppingItem } from "./quantities";
 import { addDateDays } from "./kitchen-state";
 import { measureInputProblem, pantryLocationInputProblem } from "./kitchen-validation";
 
@@ -15,6 +15,47 @@ export function mealsForShoppingWeek(meals: KitchenState["meals"], week: string)
 export function shoppingForWeek(state: KitchenState, week: string, today: string): ShoppingItem[] {
   return buildShoppingList(mealsForShoppingWeek(state.meals, week), state.pantry, today)
     .map((item) => ({ ...item, key: `${week}:${item.key}` }));
+}
+
+/** Placing or resizing dinner can bring back a shortage already purchased and used earlier this week. */
+export function placeDinnersInWeek(state: KitchenState, dinners: PlannedMeal[], week: string, today?: string): KitchenState {
+  const meals = { ...state.meals, ...Object.fromEntries(dinners.map(meal => [meal.date, meal])) };
+  const next = { ...state, meals };
+  // Older queued commands have no captured shopping date. Replay their original behavior.
+  return today ? reopenShoppingShortages(state, next, week, today) : next;
+}
+
+/** Reopen previously purchased shortages that return after a change to this week's dinners. */
+export function reopenShoppingShortages(state: KitchenState, next: KitchenState, week: string, today: string): KitchenState {
+  if (!next.shoppingPurchases?.length) return next;
+  const purchases = new Map<string, PantryStock>();
+  for (const receipt of next.shoppingPurchases) {
+    if (receipt.week !== week) continue;
+    for (const item of receipt.items) {
+      if (next.shoppingChecked[item.key] && item.cycleId === next.shoppingCycles?.[item.key]) purchases.set(item.key, item.pantry);
+    }
+  }
+  if (!purchases.size) return next;
+  for (const item of shoppingForWeek(state, week, today)) purchases.delete(item.key);
+  if (!purchases.size) return next;
+
+  let remaining: PantryStock[] | undefined;
+  let checked = next.shoppingChecked;
+  for (const item of shoppingForWeek(next, week, today)) {
+    const batch = purchases.get(item.key);
+    if (!batch) continue;
+    // Keep a cup bought for a gram requirement under review only if the
+    // whole purchased batch remains available after this week's reservations.
+    const required = parseMeasure(item.requiredMeasure);
+    if (item.needsReview && (!required || parseMeasure(batch.measure)?.dimension !== required.dimension)) {
+      remaining ??= allocateStockForMeals(mealsForShoppingWeek(next.meals, week), next.pantry, today).pantry;
+      if (sameStock(remaining.find(stock => stock.id === batch.id), batch)
+        && item.mealDates.every(date => pantryStockEligibility(batch, date > today ? date : today).eligible)) continue;
+    }
+    if (checked === next.shoppingChecked) checked = { ...checked };
+    delete checked[item.key];
+  }
+  return checked === next.shoppingChecked ? next : { ...next, shoppingChecked: checked };
 }
 
 export function unappliedBoughtItems(state: KitchenState, items: ShoppingItem[]): ShoppingItem[] {

@@ -4,7 +4,7 @@ import { createSourceLoader } from "../tools/testing/load-source.mjs";
 
 const sources = await createSourceLoader({ name: "kitchen-commands" });
 after(() => sources.dispose());
-const { applyKitchenCommand } = await sources.import("app/lib/kitchen-commands.ts");
+const { applyKitchenCommand, canUndoShoppingCheck } = await sources.import("app/lib/kitchen-commands.ts");
 const { plannedDinnerFingerprint } = await sources.import("app/lib/cooking-session.ts");
 const { createPlannedMeal } = await sources.import("app/lib/kitchen-state.ts");
 const { shoppingForWeek } = await sources.import("app/lib/shopping-purchases.ts");
@@ -104,6 +104,45 @@ test("an old Undo command cannot undo a newer cooking of the same dinner before 
   assert.strictEqual(applyKitchenCommand(second, undo, { revision: 7 }), second);
   assert.equal(second.meals[today].status, "cooked");
   assert.deepEqual(second.pantry.map(row => row.measure), ["800 g", "800 g"]);
+});
+
+test("Undo clears only the selected pending check and never a later check of the same item", () => {
+  const state = { ...kitchen(), pantry: [] };
+  const [item, other] = shoppingForWeek(state, week, today);
+  const first = apply(state, { type: "SetShoppingBought", key: item.key, bought: true, commandId: "first" });
+  const checked = apply(first, { type: "SetShoppingBought", key: other.key, bought: true, commandId: "other" });
+  const before = structuredClone(checked);
+  const undo = { type: "UndoShoppingCheck", key: item.key, cycleId: "first" };
+  assert.equal(canUndoShoppingCheck(checked, item.key, "first"), true);
+  const undone = apply(checked, undo);
+  assert.deepEqual(undone, { ...before, shoppingChecked: { [item.key]: false, [other.key]: true } });
+  assert.deepEqual(checked, before);
+  assert.equal(canUndoShoppingCheck(undone, item.key, "first"), false);
+  assert.strictEqual(apply(undone, undo), undone);
+
+  const rechecked = apply(undone, { type: "SetShoppingBought", key: item.key, bought: true, commandId: "second" });
+  assert.equal(canUndoShoppingCheck(rechecked, item.key, "first"), false);
+  assert.equal(canUndoShoppingCheck(rechecked, item.key, "second"), true);
+  assert.strictEqual(apply(rechecked, undo), rechecked);
+});
+
+test("a confirmed purchase blocks check Undo for that cycle only", () => {
+  const state = { ...kitchen(), pantry: [] };
+  const [{ key, name }] = shoppingForWeek(state, week, today);
+  const checked = apply(state, { type: "SetShoppingBought", key, bought: true, commandId: "first" });
+  const purchased = apply(checked, { type: "RecordPurchase", week, today, occurredAt, commandId: "receipt",
+    drafts: [{ key, cycleId: "first", name, measure: "1 cup", pantryId: "bought" }] });
+  assert.equal(purchased.shoppingPurchases.length, 1);
+  assert.equal(canUndoShoppingCheck(purchased, key, "first"), false);
+  assert.strictEqual(apply(purchased, { type: "UndoShoppingCheck", key, cycleId: "first" }), purchased);
+
+  const pending = apply(purchased, { type: "BeginPurchaseCycle", bought: true, commandId: "second",
+    previous: { key, cycleId: "first", purchaseId: "receipt", pantryId: "bought" } });
+  assert.equal(canUndoShoppingCheck(pending, key, "second"), true);
+  const undone = apply(pending, { type: "UndoShoppingCheck", key, cycleId: "second" });
+  assert.equal(undone.shoppingChecked[key], false);
+  assert.deepEqual(undone.pantry, purchased.pantry);
+  assert.deepEqual(undone.shoppingPurchases, purchased.shoppingPurchases);
 });
 
 test("reviewed purchases add all batches once and reject a partially invalid draft", () => {

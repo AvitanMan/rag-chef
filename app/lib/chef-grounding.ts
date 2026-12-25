@@ -15,7 +15,7 @@ const ONES = "one|two|three|four|five|six|seven|eight|nine";
 const UNDER_HUNDRED = `(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:${ONES}))?|${Object.keys(WORD_NUMBERS).join("|")})`;
 const NUTRIENT = "(?:protein|carbohydrates?|carbs?|fat|fibre|fiber|sodium|sugar)";
 
-function normalized(text: string): string {
+export function normalizeCookingNumbers(text: string): string {
   return text.replace(/[½¼¾]/g, (fraction) => ` ${{ "½": "1/2", "¼": "1/4", "¾": "3/4" }[fraction]}`).normalize("NFKC").replaceAll("⁄", "/").toLowerCase()
     .replace(/\b(?:(\d+)\s+)?(\d+)\s*\/\s*([1-9]\d*)\b/g, (_, whole, numerator, denominator) => String(Number(whole ?? 0) + Number(numerator) / Number(denominator)))
     .replace(/\bhalf (?:an? )?hour\b/g, "0.5 hours").replace(/\b(?:a )?quarter (?:of an? )?hour\b/g, "0.25 hours")
@@ -25,7 +25,7 @@ function normalized(text: string): string {
 
 /** These narrow checks compare explicit details, not general semantic entailment. */
 function details(text: string, options: { ingredientAmounts?: boolean; ingredientLabels?: Detail[] } = {}): Detail[] {
-  const input = normalized(text);
+  const input = normalizeCookingNumbers(text);
   const result: Detail[] = [];
   const add = (kind: string, low: string, high: string | undefined, convert = (value: number) => value) => {
     const minimum = convert(Number(low)), maximum = convert(Number(high ?? low));
@@ -74,7 +74,7 @@ function ingredientLabelDetails(source: SourceEvidence): Detail[] {
   if (!source.evidenceId?.startsWith("I")) return [];
   // Match a whole ingredient name, including ordinary sugar varieties. The
   // weight of sugar snap peas or fat-free yogurt is not sugar/fat weight.
-  const text = normalized(source.text).trim().replace(/\b(?:granulated|white|brown|caster|powdered|icing|confectioners'?|light brown|dark brown) sugar\b/g, "sugar");
+  const text = normalizeCookingNumbers(source.text).trim().replace(/\b(?:granulated|white|brown|caster|powdered|icing|confectioners'?|light brown|dark brown) sugar\b/g, "sugar");
   const unit = "(?:mg|g|grams?|milligrams?)";
   const amount = new RegExp(`^(?:${RANGE}\\s*${unit}\\s+(?:sugar|fat)|(?:sugar|fat)\\s*[:=]\\s*${RANGE}\\s*${unit})[.]?$`);
   return amount.test(text) ? details(text, { ingredientAmounts: true }) : [];
@@ -92,13 +92,13 @@ function supported(detail: Detail, sources: Detail[]): boolean {
 }
 
 function claimsTotalTime(text: string, cookingStep: boolean): boolean {
-  const value = normalized(text);
+  const value = normalizeCookingNumbers(text);
   return /\b(?:total|overall|altogether|start[ -]to[ -]finish|ready in)\b/.test(value)
     || !cookingStep && /\b(?:(?:this |the )?(?:recipe|dish|dinner)|it)\s+takes?\b/.test(value);
 }
 
 export function sourceClaimsTotalTime(text: string, sourceNote = false): boolean {
-  const value = normalized(text);
+  const value = normalizeCookingNumbers(text);
   // Source steps often use "it" or "ready" for a component. Only an explicit
   // recipe-level statement establishes their total. An original recipe note
   // can also carry the source's plain Time label outside the directions.
@@ -158,7 +158,7 @@ export function chefGroundingIssue(answer: ChefStructuredAnswer, sources: Source
     if (entry?.totalMinutes == null) return [];
     const summary = `Total time: ${entry.totalMinutes} minutes.`;
     const provenance = entry.provenance.totalMinutes;
-    const sameText = (text: string) => normalized(text).replace(/[–—]/g, "-").replace(/\s+/g, " ").trim();
+    const sameText = (text: string) => normalizeCookingNumbers(text).replace(/[–—]/g, "-").replace(/\s+/g, " ").trim();
     const note = provenance?.basis === "source" && provenance.evidence
       ? contexts.get(id)?.evidence.find(item => /^N[1-9]\d{0,2}$/.test(item.evidenceId) && sameText(item.text) === sameText(provenance.evidence)) : undefined;
     // Preserve a reviewed source range instead of shrinking it to the stored

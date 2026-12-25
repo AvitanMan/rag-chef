@@ -7,23 +7,9 @@ import { kitchenCommandHash } from "./kitchen-command-validation";
 import { KitchenConflictError, kitchenService } from "./kitchen-service";
 import { validateKitchenWrite } from "./kitchen-validation";
 import { EMPTY_KITCHEN } from "./kitchen-types";
+import { placeDinnersInWeek } from "./shopping-purchases";
 import { householdDate } from "./private-storage";
-
-function planningTimezone(input: FillEmptyDaysPreviewRequest, context: HouseholdContext): string {
-  return context.mode === "hosted" ? context.timezone : input.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-}
-
-/** Find the actual change of civil day, including short or long days at a DST transition. */
-function dayExpiresAt(today: string, timezone: string): number {
-  let lower = Math.floor(Date.now() / 1_000);
-  let upper = lower + 48 * 3600;
-  while (lower < upper) {
-    const middle = Math.floor((lower + upper) / 2);
-    if (householdDate(timezone, new Date(middle * 1_000)) === today) lower = middle + 1;
-    else upper = middle;
-  }
-  return upper;
-}
+import { planningTimezone, dayExpiresAt } from "./planning-day";
 
 async function prepare(input: FillEmptyDaysPreviewRequest, context: HouseholdContext, reviewedCatalogRevision?: number) {
   const current = await kitchenService.read(context);
@@ -47,8 +33,7 @@ async function prepare(input: FillEmptyDaysPreviewRequest, context: HouseholdCon
     .map(item => ({ id: item.recipe.id, sourceId: item.sourceId, version: item.version, hash: item.contentHash, metadata: item.metadata ?? null }))
     .sort((left, right) => left.id.localeCompare(right.id));
   const applied = preview.additions.length > 0;
-  const additions = Object.fromEntries(preview.additions.map(meal => [meal.date, meal]));
-  const next = applied ? { ...state, meals: { ...state.meals, ...additions } } : state;
+  const next = applied ? placeDinnersInWeek(state, preview.additions, week, today) : state;
   // The review must fit the same recipe, meal and document limits as the final write.
   validateKitchenWrite({ revision: current.revision, state: next });
   const digest = await kitchenCommandHash({ options, preview, sources, householdId: context.householdId, actorId: context.userId });

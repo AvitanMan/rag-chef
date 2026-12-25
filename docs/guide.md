@@ -294,6 +294,34 @@ saving a dinner opens its Chef panel. Recipe selection defaults to today;
 choose a historical or future date in the shared dinner context when needed.
 Occupied dates require replacement confirmation.
 
+**Plan with Chef** sits beside the week on desktop. On a phone, open **Chat with
+Chef** from Plan. Ask “Why do I need more rice?”, then try “I bought 100 g of
+rice” and “Make it 75 g instead.” The preview shows the pantry change and the
+weekly shopping difference. **Apply changes** saves the reviewed proposal.
+**Discard** clears it. Before sending a change, Plan chat saves its recovery
+details in this browser. If browser storage is full or unavailable, the proposal
+stays open so you can restore storage and retry. If a submitted save is
+interrupted, **Check save** checks the original request. Each week’s
+conversation resumes in the same browser.
+
+If Chef needs a detail or a reply is interrupted, the previous proposal stays
+visible and Apply pauses. Answer Chef, resend the interrupted message, or choose
+**Keep previous proposal** to review the earlier version. To compare shopping
+before deciding, ask “If I apply this purchase and make Friday’s dinner for
+three, how much rice will I need?” The answer leaves the proposal in place.
+If the proposal includes both a purchase and a dinner change, ask “What if I
+skip this purchase?” to keep the dinner change in the comparison. “What if I
+skip the proposal?” shows the saved week instead.
+
+With the kitchen server running and the model offline, Chef can explain measured
+shortages, suggest dinners, move or swap them, change portions, adjust pantry
+stock, check off groceries, and review purchases or cooking completion. A
+checkmark records that a shopping item was bought. Recording a purchase adds the
+actual amount as a new pantry batch. If another household member records a
+purchase for the same item while you are reviewing it, Chef asks you to check
+the updated shopping list before proposing a further purchase. Pantry deductions
+when completing a dinner are optional.
+
 In **Settings**, cooking preferences come first. Enter allergies and dislikes as editable chips: Enter,
 comma, or leaving the field saves an ingredient. Select a chip to edit it, or
 use its × button to remove it.
@@ -645,7 +673,10 @@ their own identities. No cooked-to-dry weight or volume ratio is assumed.
 Shopping flags a preparation mismatch for review instead of subtracting the
 wrong stock. Enter leftovers as `cooked rice: 300 g`, for example.
 
-Checked items move into **Bought** without changing pantry stock. Use **Add bought
+Checked items move into **Bought** without changing pantry stock. **Undo** beside
+the latest check returns that item to **To buy**. This shortcut disappears when
+you switch lists, confirm the purchase or another cook replaces the check.
+Use **Add bought
 items to pantry** to review actual purchased amounts, editable suggested locations,
 and optional per-batch **Use by** dates, then **Confirm pantry additions**. Location
 changes remain drafts until confirmation; Cancel and Skip item do not add stock.
@@ -664,6 +695,12 @@ In **For this dinner**, Copy and Print include the unchecked rows in that view.
 for addition. Enter what you actually purchased, including a smaller amount if
 needed. Switch to **Whole week** to review purchases across all dinners, uncheck
 all items, or undo a pantry addition from its receipt.
+
+If you buy rice, confirm it in Pantry, and cook it all, saving another dinner
+that needs rice puts the new shortage in **To buy**. Shopping also checks for
+returning shortages when you resize dinner, apply a change in Plan chat or
+choose **Apply dinners** in Fill empty days. Copy and Print include the rice
+on your next shopping list.
 
 For a bought item still on the shopping list whose current cycle was already
 added to Pantry, **Need to buy again** returns it to To buy, while **Record another
@@ -702,6 +739,8 @@ a dialog is open.
 The compact timer bar remains visible while the main cooking panel scrolls.
 **Set timer** opens minutes, seconds, presets (1, 5, 10, 15 minutes) and sound
 settings. Running timers show Pause; paused timers show Resume and Reset.
+If you change the main timer in another tab, the duration fields follow it
+unless you have started editing them in this tab.
 **Change timer** opens setup, and choosing another duration requires confirming
 **Replace timer** before an active timer is replaced. Custom timers accept 1 second to 24 hours and use a saved deadline, so time does
 not depend on background interval ticks. Single explicit source-step durations

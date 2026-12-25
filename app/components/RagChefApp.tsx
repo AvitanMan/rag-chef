@@ -50,7 +50,8 @@ import { DEFAULT_COOKING_PROFILE, DINNER_AMOUNT_LIMITS, mealScale, type CookingP
 import { addDateDays, createPlannedMeal, dinnerSelectionStatus, LEGACY_STORAGE_KEY, PREFERENCES_STORAGE_KEY, weekStart } from "../lib/kitchen-state";
 import { FillEmptyDaysDialog, readPendingDinnerSave, PENDING_DINNER_SAVE_KEY, type DinnerReviewRequest, type PendingDinnerSave } from "./FillEmptyDaysDialog";
 import { mealAmountLabel, consumptionPreview, resolvedMealIngredients, undoMealProblem, allocateStockForMeals, mealReadiness, canonicalIngredient, normalizePlanningIngredient } from "../lib/quantities";
-import { dateLabel, DinnerAmounts, DurablePlanView, DurableShoppingView } from "./WeeklyKitchenViews";
+import { PlanChat } from "./PlanChat";
+import { dateLabel, DinnerAmounts, DurablePlanView, ShoppingWorkspace } from "./WeeklyKitchenViews";
 import { browseRecipes, normalizeRecipeSearch, recipeCompleteness, recipePantryDetails as pantryDetails, RECIPE_PAGE_SIZE } from "../lib/recipe-browser";
 import { metricMeasure } from "../lib/recipe-presentation";
 import { cookingStepText, isCookingMethodHeading } from "../lib/recipe-instructions";
@@ -992,7 +993,7 @@ export default function RagChefApp() {
   }
 
   function patchDinner(date: string, expectedId: string, patch: DinnerAmountsPatch) {
-    kitchen.command({ type: "ChangeDinnerAmounts", date, expectedMealId: expectedId, patch });
+    kitchen.command({ type: "ChangeDinnerAmounts", date, expectedMealId: expectedId, patch, today });
   }
 
   function beginCompletion(meal: PlannedMeal) {
@@ -1077,7 +1078,7 @@ export default function RagChefApp() {
     const fresh = createPlannedMeal(date, recipe, true, { amounts: kitchen.state.personalRecipeAmounts?.[recipe.id], contentHash });
     const chosenTemplate = template ?? (current || validPortions ? chefMealPreview(current ?? fresh, { purpose: "planning", targetDate: date, ...(validPortions ? { servings: portions } : {}) }) : undefined);
     const meal = chosenTemplate ? { ...structuredClone(chosenTemplate), id: fresh.id, date } : fresh;
-    if (!kitchen.command({ type: "PlaceDinner", meal, expectedMealId: expectedId })) {
+    if (!kitchen.command({ type: "PlaceDinner", meal, expectedMealId: expectedId, today })) {
       setSelectionNotice("Dinner was not saved. Your choices are kept. Resolve pending kitchen changes and try again.");
       return false;
     }
@@ -1294,6 +1295,15 @@ export default function RagChefApp() {
       meal={completionMeal ?? cookingSession!.plannedMeal!} preview={pendingCompletion?.preview ?? consumptionPreview(completionMeal ?? cookingSession!.plannedMeal!, kitchen.state.pantry, today)} valid={completionValid}
       deduct={deductStock} setDeduct={setDeductStock} confirm={confirmCompletion} cancel={() => setCompletionDate(null)} pending={Boolean(pendingCompletion)} retry={kitchen.retrySave} error={completionError} /> : null;
 
+  // The server-rendered buttons are visible before their click handlers are ready.
+  const navigationButtons = <>
+    <NavButton disabled={!hydrated} active={view === "plan"} icon="▦" label="Plan" onClick={() => navigate("plan")} />
+    <NavButton disabled={!hydrated} active={view === "chef"} icon="✦" label="Chef" onClick={() => navigate("chef")} />
+    <NavButton disabled={!hydrated} active={view === "recipes"} icon="▤" label="Recipes" onClick={() => navigate("recipes")} />
+    <NavButton disabled={!hydrated} active={view === "shop"} icon="✓" label="Shopping" onClick={() => openShopping()} count={shoppingBadge} />
+    <NavButton disabled={!hydrated} active={view === "pantry"} icon="◌" label="Pantry" onClick={() => navigate("pantry")} count={pantryBadge} />
+  </>;
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -1306,11 +1316,7 @@ export default function RagChefApp() {
         </button>
 
         <nav className="side-nav" aria-label="Main navigation">
-          <NavButton active={view === "plan"} icon="▦" label="Plan" onClick={() => navigate("plan")} />
-          <NavButton active={view === "chef"} icon="✦" label="Chef" onClick={() => navigate("chef")} />
-          <NavButton active={view === "recipes"} icon="▤" label="Recipes" onClick={() => navigate("recipes")} />
-          <NavButton active={view === "shop"} icon="✓" label="Shopping" onClick={() => openShopping()} count={shoppingBadge} />
-          <NavButton active={view === "pantry"} icon="◌" label="Pantry" onClick={() => navigate("pantry")} count={pantryBadge} />
+          {navigationButtons}
         </nav>
 
         <div className="source-mini" id="source-note">
@@ -1520,39 +1526,51 @@ export default function RagChefApp() {
         {view === "plan" && reviewFill?.week === week && <FillEmptyDaysDialog {...reviewFill}
           apply={submitReviewedDinners} close={() => setReviewFill(null)} />}
         {view === "plan" && (
-          <DurablePlanView
-            focusDate={focusDate}
-            clearFocusDate={() => setFocusDate(null)}
-            catalogState={catalogState}
-            retryCatalog={() => void loadPlanningCatalog()}
-            planningNotice={planningNotice}
-            planningReasons={planningReasons}
-            week={week}
-            today={hydrated ? today : undefined}
-            setWeek={(value) => { setWeek(value); setPlanningNotice(""); setPlanningReasons({}); setReviewDate(null); }}
-            meals={kitchen.state.meals}
-            command={kitchen.command}
-            removeMeals={removeMeals}
-            chooseMeal={chooseMeal}
-            chooseDay={chooseDay}
-            cookMeal={cookMeal}
-            reviewDate={reviewDate}
-            setReviewDate={setReviewDate}
-            generatePlan={() => setReviewFill({ week, preview: signal => kitchen.previewEmptyDays(week, preferReviewedMains, signal) })}
-            fillReady={kitchen.saveState === "saved" && !pendingFill}
-            preferReviewedMains={preferReviewedMains}
-            setPreferReviewedMains={setPreferReviewedMains}
-            openMeal={(date) => { const meal = kitchen.state.meals[date]; if (meal?.recipe) { setCookingMealDate(date); setSelectedRecipe(meal.recipe); } }}
-            markCooked={date => beginCompletion(kitchen.state.meals[date])}
-            undoCooked={undoCooked}
-            goShopping={() => openShopping()}
-            shoppingCount={shoppingCount}
-          />
+          <div className="plan-workspace">
+            {hydrated && kitchen.ready && <PlanChat key={storageKey(week)} week={week} revision={kitchen.getRevision()}
+              ready={kitchen.saveState === "saved" && !pendingFill} provider={settings.provider}
+              model={settings.provider === "ollama" ? settings.ollamaModel : settings.openaiModel} refreshKitchen={kitchen.refreshSavedKitchen}
+              openView={destination => {
+                if (destination === "plan") setFocusDate(week);
+                else if (destination === "shopping") openShopping();
+                else navigate(destination);
+              }} />}
+            <div className="plan-week">
+              <DurablePlanView
+                focusDate={focusDate}
+                clearFocusDate={() => setFocusDate(null)}
+                catalogState={catalogState}
+                retryCatalog={() => void loadPlanningCatalog()}
+                planningNotice={planningNotice}
+                planningReasons={planningReasons}
+                week={week}
+                today={hydrated ? today : undefined}
+                setWeek={(value) => { setWeek(value); setPlanningNotice(""); setPlanningReasons({}); setReviewDate(null); }}
+                meals={kitchen.state.meals}
+                command={kitchen.command}
+                removeMeals={removeMeals}
+                chooseMeal={chooseMeal}
+                chooseDay={chooseDay}
+                cookMeal={cookMeal}
+                reviewDate={reviewDate}
+                setReviewDate={setReviewDate}
+                generatePlan={() => setReviewFill({ week, preview: signal => kitchen.previewEmptyDays(week, preferReviewedMains, signal) })}
+                fillReady={kitchen.saveState === "saved" && !pendingFill}
+                preferReviewedMains={preferReviewedMains}
+                setPreferReviewedMains={setPreferReviewedMains}
+                openMeal={(date) => { const meal = kitchen.state.meals[date]; if (meal?.recipe) { setCookingMealDate(date); setSelectedRecipe(meal.recipe); } }}
+                markCooked={date => beginCompletion(kitchen.state.meals[date])}
+                undoCooked={undoCooked}
+                goShopping={() => openShopping()}
+                shoppingCount={shoppingCount}
+              />
+            </div>
+          </div>
         )}
 
         {view === "shop" && (<>
           {purchaseNotice && <p role="status">{purchaseNotice}</p>}
-          <DurableShoppingView
+          <ShoppingWorkspace
             items={visibleShoppingItems}
             dinnerHeadingRef={shoppingDinnerHeading}
             dinnerContext={shoppingMeal && shoppingDinner ? {
@@ -1605,11 +1623,7 @@ export default function RagChefApp() {
       </main>
 
       <nav ref={mobileNavRef} className="mobile-nav" aria-label="Main navigation">
-        <NavButton active={view === "plan"} icon="▦" label="Plan" onClick={() => navigate("plan")} />
-        <NavButton active={view === "chef"} icon="✦" label="Chef" onClick={() => navigate("chef")} />
-        <NavButton active={view === "recipes"} icon="▤" label="Recipes" onClick={() => navigate("recipes")} />
-        <NavButton active={view === "shop"} icon="✓" label="Shopping" onClick={() => openShopping()} count={shoppingBadge} />
-        <NavButton active={view === "pantry"} icon="◌" label="Pantry" onClick={() => navigate("pantry")} count={pantryBadge} />
+        {navigationButtons}
       </nav>
 
       {pantryPreview && <PantryImportPreview rows={pantryPreview} pantry={kitchen.state.pantry} change={rows => { setPantryPreview(rows); setPantryError(""); }} submitError={pantryError} close={() => setPantryPreview(null)} disabled={!kitchen.ready || Boolean(kitchen.conflict)} editExisting={(id) => { setPantryPreview(null); reviewPantry("all", id); }} confirm={() => {
@@ -1718,12 +1732,14 @@ export default function RagChefApp() {
 }
 
 function NavButton({
+  disabled,
   active,
   icon,
   label,
   onClick,
   count,
 }: {
+  disabled: boolean;
   active: boolean;
   icon: string;
   label: string;
@@ -1731,7 +1747,7 @@ function NavButton({
   count?: { value: number; text: string };
 }) {
   return (
-    <button className={`nav-button ${active ? "active" : ""}`} aria-current={active ? "page" : undefined}
+    <button disabled={disabled} className={`nav-button ${active ? "active" : ""}`} aria-current={active ? "page" : undefined}
       aria-label={count?.value ? `${label}, ${count.text}` : label} onClick={onClick}>
       <span className="nav-icon" aria-hidden="true">{icon}</span>
       <span>{label}</span>

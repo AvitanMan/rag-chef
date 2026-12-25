@@ -105,7 +105,7 @@ test("purchase history is optional in old backups and validates duplicate identi
   assert.throws(() => validateKitchenState({ ...added, shoppingPurchases: [added.shoppingPurchases[0], added.shoppingPurchases[0]] }));
 });
 
-test("a fresh shopping cycle allows the same shortage again after the earlier dinner is cooked", () => {
+test("saving a dinner returns a previously purchased shortage to To buy and export, ready for a fresh purchase cycle", () => {
   const monday = week, tuesday = today;
   let state = { ...kitchen(), pantry: [], meals: { [monday]: createPlannedMeal(monday, recipe) } };
   const first = shoppingForWeek(state, week, monday)[0];
@@ -113,12 +113,30 @@ test("a fresh shopping cycle allows the same shortage again after the earlier di
   const firstDraft = { key: first.key, cycleId: "cycle-one", name: first.name, measure: first.measure, pantryId: "first-purchase" };
   state = applyBoughtItems(state, week, monday, [firstDraft], "receipt-one", "2026-10-26T12:00:00.000Z");
   state = completeMeal(state, monday, true, "2026-10-26T12:30:00.000Z");
-  state = { ...state, meals: { ...state.meals, [tuesday]: createPlannedMeal(tuesday, recipe) } };
+  const previous = state;
+  const place = { type: "PlaceDinner", meal: createPlannedMeal(tuesday, { ...recipe, id: "test:another-rice" }),
+    today: tuesday, expectedMealId: null, commandId: "place-tuesday", expectedRevision: 1 };
+  state = applyKitchenCommand(previous, place, { revision: 1 });
   const second = shoppingForWeek(state, week, tuesday)[0];
   assert.equal(second.key, first.key);
   assert.equal(state.pantry[0].measure, "0 g");
   assert.equal(applyBoughtItems(state, week, tuesday, [firstDraft], "replayed-receipt", at), state);
-  state = setShoppingItemBought(state, second.key, false, "ignored");
+  assert.equal(Boolean(state.shoppingChecked[second.key]), false);
+  const tree = elements(DurableShoppingView(shoppingProps(state)));
+  const toBuy = tree.find(node => node.props?.["aria-label"] === "To buy");
+  assert.ok(elements(toBuy).some(node => node.props?.["aria-label"] === "Bought rice 200 g"));
+  const exportControl = tree.find(node => node.type?.name === "ShoppingExport");
+  assert.deepEqual(exportControl.props.items.map(item => [item.name, item.measure]), [["rice", "200 g"]]);
+  assert.deepEqual(state.shoppingPurchases, previous.shoppingPurchases);
+  assert.equal(applyKitchenCommand(state, place, { revision: 2 }), state);
+  // Replacing a dinner that already has this shortage must keep its checkbox and repeat actions.
+  const existing = { ...previous, meals: { ...previous.meals, [tuesday]: createPlannedMeal(tuesday, recipe) } };
+  const replaced = applyKitchenCommand(existing, { ...place, expectedMealId: existing.meals[tuesday].id }, { revision: 1 });
+  assert.equal(replaced.meals[tuesday].id, place.meal.id);
+  assert.equal(replaced.shoppingChecked[first.key], true);
+  // A new pending purchase has no matching receipt for its cycle, even if the same key appeared before.
+  const pending = setShoppingItemBought(setShoppingItemBought(previous, first.key, false, "unchecked"), first.key, true, "pending");
+  assert.equal(applyKitchenCommand(pending, place, { revision: 1 }).shoppingChecked[first.key], true);
   state = setShoppingItemBought(state, second.key, true, "cycle-two");
   assert.equal(setShoppingItemBought(state, second.key, true, "duplicate-event"), state);
   assert.equal(unappliedBoughtItems(state, [second]).length, 1);
@@ -134,6 +152,97 @@ test("a fresh shopping cycle allows the same shortage again after the earlier di
   const undone = undoPurchase(restored, "receipt-two");
   assert.deepEqual(undone.pantry.map(p => p.measure), ["0 g"]);
   assert.equal(undone.shoppingPurchases[0].id, "receipt-one");
+});
+
+function placeDinner(state, date, source, revision) {
+  return applyKitchenCommand(state, { type: "PlaceDinner", meal: createPlannedMeal(date, source), today,
+    expectedMealId: state.meals[date]?.id ?? null, commandId: `place-${revision}`, expectedRevision: revision }, { revision });
+}
+
+const salad = { ...recipe, id: "test:salad", title: "Salad", ingredients: [{ name: "tomato", measure: "2" }] };
+
+test("replacing a second dinner keeps the first dinner's purchased rice under review and off the export", () => {
+  const { checked, drafts } = preview({ ...kitchen(), pantry: [] });
+  const bought = applyBoughtItems(checked, week, today, [{ ...drafts[0], measure: "1 cup" }], "receipt", at);
+  const tomorrow = "2026-10-28";
+  const shared = placeDinner(bought, tomorrow, recipe, 1);
+  assert.equal(shoppingForWeek(shared, week, today)[0].measure, "400 g");
+  const replaced = placeDinner(shared, tomorrow, salad, 2);
+  const rice = shoppingForWeek(replaced, week, today).find(item => item.name === "rice");
+  assert.equal(rice.measure, "200 g");
+  assert.equal(rice.needsReview, true);
+  assert.equal(replaced.shoppingChecked[rice.key], true);
+  assert.deepEqual(replaced.pantry, bought.pantry);
+  assert.deepEqual(replaced.shoppingPurchases, bought.shoppingPurchases);
+  const tree = elements(DurableShoppingView(shoppingProps(replaced)));
+  assert.deepEqual(tree.find(node => node.type?.name === "ShoppingExport").props.items.map(item => item.name), ["tomato"]);
+});
+
+test("a returning rice review stays Bought only if the purchased cup is still unreserved", () => {
+  const { checked, drafts } = preview({ ...kitchen(), pantry: [] });
+  const bought = applyBoughtItems(checked, week, today, [{ ...drafts[0], measure: "1 cup" }], "receipt", at);
+  const byCup = { ...recipe, ingredients: [{ name: "rice", measure: "1 cup" }] };
+  for (const [tuesday, reserved] of [[salad, false], [byCup, true]]) {
+    const replaced = placeDinner(bought, today, tuesday, 1);
+    assert.ok(!shoppingForWeek(replaced, week, today).some(item => item.name === "rice"));
+    const planned = placeDinner(replaced, "2026-10-28", recipe, 2);
+    const rice = shoppingForWeek(planned, week, today).find(item => item.name === "rice");
+    assert.equal(rice.key, drafts[0].key);
+    assert.equal(rice.needsReview, true);
+    assert.equal(Boolean(planned.shoppingChecked[rice.key]), !reserved);
+    const tree = elements(DurableShoppingView(shoppingProps(planned)));
+    const exported = tree.find(node => node.type?.name === "ShoppingExport").props.items;
+    assert.deepEqual(exported.filter(item => item.name === "rice").map(item => item.measure), reserved ? ["200 g"] : []);
+    assert.deepEqual(planned.pantry, bought.pantry);
+    assert.deepEqual(planned.shoppingPurchases, bought.shoppingPurchases);
+  }
+});
+
+test("reducing a shortage to an earlier purchase key cannot reuse a consumed batch", () => {
+  const { checked, drafts } = preview({ ...kitchen(), pantry: [] });
+  const purchased = applyBoughtItems(checked, week, today, drafts, "receipt", at);
+  const cooked = completeMeal(purchased, today, true, at);
+  const tomorrow = "2026-10-28";
+  const more = placeDinner(cooked, tomorrow, { ...recipe, ingredients: [{ name: "rice", measure: "400 g" }] }, 1);
+  assert.equal(shoppingForWeek(more, week, today)[0].measure, "400 g");
+  const resize = { type: "ChangeDinnerAmounts", date: tomorrow, expectedMealId: more.meals[tomorrow].id,
+    patch: { batches: 0.5 }, commandId: "resize", expectedRevision: 2 };
+  const resized = applyKitchenCommand(more, { ...resize, today }, { revision: 2 });
+  const [shortage] = shoppingForWeek(resized, week, today);
+  assert.equal(shortage.key, drafts[0].key);
+  assert.equal(shortage.measure, "200 g");
+  assert.equal(Boolean(resized.shoppingChecked[shortage.key]), false);
+  assert.deepEqual(resized.pantry, more.pantry);
+  assert.deepEqual(resized.shoppingPurchases, more.shoppingPurchases);
+  assert.strictEqual(applyKitchenCommand(more, { ...resize, today: "2026-02-30" }, { revision: 2 }), more);
+  // A queued command from an older client has no captured date.
+  assert.equal(applyKitchenCommand(more, resize, { revision: 2 }).shoppingChecked[shortage.key], true);
+  const less = placeDinner(more, tomorrow, recipe, 2);
+  assert.equal(shoppingForWeek(less, week, today)[0].key, drafts[0].key);
+  assert.equal(Boolean(less.shoppingChecked[drafts[0].key]), false);
+});
+
+test("a cooked rice warning cannot hide a renewed shortage of uncooked rice", () => {
+  const { checked, drafts } = preview(kitchen());
+  const bought = applyBoughtItems(checked, week, today, drafts, "receipt", at);
+  const away = placeDinner(bought, today, salad, 1);
+  const remaining = away.pantry.filter(batch => batch.id !== "raw");
+  const restored = placeDinner({ ...away, pantry: remaining }, today, recipe, 2);
+  const [rice] = shoppingForWeek(restored, week, today);
+  assert.equal(rice.key, drafts[0].key);
+  assert.equal(rice.needsReview, true);
+  assert.equal(rice.measure, "100 g");
+  assert.equal(Boolean(restored.shoppingChecked[rice.key]), false);
+});
+
+test("a returning unmeasured requirement keeps its check only while the purchase is eligible", () => {
+  const source = { ...recipe, ingredients: [{ name: "rice", measure: "as needed" }] };
+  const { checked, drafts } = preview({ ...kitchen(source.ingredients), pantry: [] });
+  const bought = applyBoughtItems(checked, week, today, [{ ...drafts[0], measure: "1 cup", useBy: today }], "receipt", at);
+  const away = placeDinner(bought, today, salad, 1);
+  assert.equal(placeDinner(away, today, source, 2).shoppingChecked[drafts[0].key], true);
+  assert.equal(Boolean(placeDinner({ ...away, pantry: [] }, today, source, 2).shoppingChecked[drafts[0].key]), false);
+  assert.equal(Boolean(placeDinner(away, "2026-10-28", source, 2).shoppingChecked[drafts[0].key]), false);
 });
 
 test("an unchecked and rechecked item invalidates an open purchase preview", () => {
@@ -320,15 +429,19 @@ test("unknown purchase notes must match exactly, not just share an unparseable a
   }
 });
 
-test("purchase, cook, undo cook, undo purchase compose without losing entered dates or unrelated stock", () => {
-  const { checked, drafts } = preview(kitchen());
-  const added = applyBoughtItems(checked, week, today, [{ ...drafts[0], measure: "1 kg", useBy: "2026-10-30" }], "purchase", at);
+for (const [purchased, afterCooking, afterUndo, required = "200 g"] of [
+  ["1 kg", "800 g", "1000 g"],
+  ["1/3 kg", "133.333333 g", "1/3 kg"],
+  ["2300000.0001 g", "2299666.666767 g", "2300000.0001 g", "1/3 kg"],
+]) test(`purchase, cook, undo cook, undo purchase preserve ${purchased}, its date and unrelated stock`, () => {
+  const { checked, drafts } = preview(kitchen([{ name: "rice", measure: required }]));
+  const added = applyBoughtItems(checked, week, today, [{ ...drafts[0], measure: purchased, useBy: "2026-10-30" }], "purchase", at);
   const cooked = completeMeal(added, today, true, at);
-  assert.equal(cooked.pantry[2].measure, "800 g");
+  assert.equal(cooked.pantry[2].measure, afterCooking);
   assert.equal(cooked.meals[today].completion.deductions[0].useBy, "2026-10-30");
   assert.equal(undoPurchase(cooked, "purchase"), cooked);
   const uncooked = undoMeal(cooked, today);
-  assert.equal(uncooked.pantry[2].measure, "1000 g");
+  assert.equal(uncooked.pantry[2].measure, afterUndo);
   assert.equal(uncooked.pantry[2].useBy, "2026-10-30");
   assert.deepEqual(uncooked.shoppingPurchases, added.shoppingPurchases);
   const restored = parseKitchenBackup(serializeKitchenBackup(uncooked, at)).state;
@@ -339,6 +452,25 @@ test("purchase, cook, undo cook, undo purchase compose without losing entered da
   assert.notEqual(purchaseUndoProblem(undone, added.shoppingPurchases[0]), "");
   assert.equal(undoPurchase(undone, "purchase"), undone);
   validateKitchenState(undone);
+});
+
+test("undoing two dinners in either order restores a fractional purchase without rounding away a later edit", () => {
+  const tomorrow = "2026-10-28";
+  const { checked, drafts } = preview({ ...kitchen(), pantry: [], meals: {
+    [today]: createPlannedMeal(today, recipe), [tomorrow]: createPlannedMeal(tomorrow, recipe),
+  } });
+  const added = applyBoughtItems(checked, week, today, [{ ...drafts[0], measure: "1/3 kg" }], "purchase", at);
+  const cooked = completeMeal(completeMeal(added, today, true, at), tomorrow, true, at);
+  assert.equal(cooked.pantry[0].measure, "0 g");
+  for (const [first, second] of [[today, tomorrow], [tomorrow, today]]) {
+    const partial = undoMeal(cooked, first);
+    assert.equal(undoPurchase(partial, "purchase"), partial);
+    const restored = undoMeal(parseKitchenBackup(serializeKitchenBackup(partial, at)).state, second);
+    assert.deepEqual(undoPurchase(restored, "purchase").pantry, []);
+    const edited = { ...cooked, pantry: [{ ...cooked.pantry[0], measure: "0.0000001 g" }] };
+    const changed = undoMeal(undoMeal(edited, first), second);
+    assert.equal(undoPurchase(changed, "purchase"), changed);
+  }
 });
 
 test("undo cooking does not make later edited or removed purchase batches safe to undo", () => {
