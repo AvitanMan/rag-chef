@@ -58,6 +58,31 @@ class CollectorTests(unittest.TestCase):
         self.assertTrue(c.ingredient("1 (400 g) can beans")[1])
         self.assertTrue(c.ingredient("2–3 cups rice")[1])
 
+    def test_source_units_are_kept_with_the_amount(self):
+        for measure, name in [
+            ("2 lbs", "collard greens"), ("12 fl oz", "oat milk"), ("2 fluid ounces", "cream"),
+            ("1 tbsp.", "sunflower oil"), ("2 oz", "frozen broccoli"), ("1 packet", "taco seasoning"),
+            ("2 jars", "tomato puree"), ("½ bunch", "mint leaves, chopped"), ("2 bunches", "kale"),
+            ("2 bottles", "cider"), ("1 can", "tomatoes"), ("1 head", "romaine lettuce"),
+            ("2", "eggs, beaten"), ("2", "red onions"), ("3", "Roma tomatoes"), ("1", "bell pepper"),
+            ("1", "bottle gourd"), ("2", "bottle gourds, peeled"), ("1", "can opener"),
+            ("1", "head cheese"), ("2", "egg whites"),
+        ]:
+            with self.subTest(measure=measure, name=name):
+                self.assertEqual(c.ingredient(f"{measure} {name}"), ({"name": name, "measure": measure}, False))
+
+    def test_uncertain_source_lines_stay_verbatim_in_the_review(self):
+        for line in [
+            "2 fl oz (60 ml) beer", "1 cup (150 g) flour", "2 jars (400 g each) tomatoes",
+            "1 jar of tomato puree", "1 packet of taco seasoning", "1–2 lbs meat", "1 to 2 packets yeast",
+            "1 quart milk", "2 fl. oz. milk", "1 jar salsa or tomato puree", "1 cup plus 2 tbsp flour",
+            "2 tins of peeled tomatoes", "1 tin tomato paste", "1 stick butter",
+        ]:
+            with self.subTest(line=line):
+                result = c.extract_recipe(HTML.replace("1 ½ cups rice", line), URL)
+                self.assertEqual(result["draft"]["ingredients"][0], {"name": line, "measure": ""})
+                self.assertIn(f"Review ingredient amount: {line}", result["warnings"])
+
     def test_missing_directions_or_content_blocks_extraction(self):
         for body in ("<html>not a recipe</html>", HTML.replace("Procedure", "Notes"), HTML.replace("Ingredients", "Notes"), HTML.replace("<nav>", '<div class="ambox">Rights notice</div><nav>')):
             with self.assertRaises(ValueError):

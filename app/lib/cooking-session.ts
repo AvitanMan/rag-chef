@@ -79,7 +79,8 @@ export function finishElapsedTimers(session: CookingSession, now = Date.now()): 
 }
 
 export function plannedDinnerFingerprint(meal: PlannedMeal): string {
-  return JSON.stringify([meal.recipeId, meal.recipe, meal.planningIngredients ?? null, meal.personalAmountIndices ?? null, meal.baseServings, meal.servings, meal.batches, meal.ingredientOverrides]);
+  return JSON.stringify([meal.recipeId, meal.recipe, meal.planningIngredients ?? null, meal.personalAmountIndices ?? null, meal.baseServings, meal.servings, meal.batches, meal.ingredientOverrides,
+    ...(meal.citrusChoices?.length ? [meal.citrusChoices] : []), ...(meal.chickpeaChoices?.length ? [meal.chickpeaChoices] : [])]);
 }
 
 export function canCompleteCookingSession(session: CookingSession, current: PlannedMeal | undefined): boolean {

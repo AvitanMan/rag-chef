@@ -497,6 +497,29 @@
   border-top: 1px solid var(--line-dark);
 }
 
+.shopping-ingredient-review {
+  max-width: 32rem;
+  max-height: calc(100dvh - 2 * var(--space-lg));
+  overflow-wrap: anywhere;
+}
+.shopping-ingredient-review h2 { margin: 0; font: 600 var(--text-2xl)/1.2 var(--serif); }
+.shopping-ingredient-review .review-dinner-context { margin: var(--space-xs) 0 var(--space-md); color: var(--ink-soft); }
+.shopping-ingredient-review .review-source { color: var(--ink-soft); font-size: var(--text-sm); }
+.shopping-ingredient-review .dinner-amount-editor input { box-sizing: border-box; font-size: var(--text-md); font-variant-numeric: tabular-nums; }
+.shopping-ingredient-review .review-live-hint { margin-block: var(--space-xs) var(--space-md); color: var(--ink-soft); }
+.shopping-ingredient-review .review-all-amounts { border-block: 1px solid var(--line); margin-bottom: var(--space-md); }
+.shopping-ingredient-review summary { display: list-item; align-content: center; min-height: 44px; cursor: pointer; }
+.shopping-ingredient-review .review-warning {
+  border-inline-start: 3px solid var(--saffron);
+  padding: var(--space-sm) var(--space-md);
+  background: var(--warning);
+  color: var(--warning-text);
+}
+@media (max-width: 600px) {
+  .accessible-modal.shopping-review-backdrop { padding: var(--space-sm); }
+  .shopping-ingredient-review { max-height: calc(100dvh - 2 * var(--space-sm)); padding: var(--space-md); }
+}
+
 .shopping-detail {
   margin-inline-start: 34px;
   font-size: .875rem;
@@ -591,6 +614,68 @@
   padding-block-end: 0;
 }
 
+.kitchen-modal:has(> .planned-completion) {
+  display: flex;
+  flex-direction: column;
+}
+
+.planned-completion {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.completion-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-sm);
+  margin-inline: calc(-1 * var(--space-sm));
+}
+
+.completion-body h2 {
+  margin: 0;
+  line-height: 1.2;
+}
+
+.completion-body > p {
+  margin: var(--space-sm) 0;
+}
+
+.completion-body .deduct-checkbox {
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.completion-body .deduct-checkbox input {
+  margin: 0;
+  accent-color: var(--action);
+}
+
+.completion-controls {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-md);
+  padding-block: 12px;
+  border-top: 1px solid var(--line-dark);
+}
+
+.completion-controls .completion-outcome {
+  margin: 0;
+  font: 600 var(--text-sm)/1.5 var(--sans);
+}
+
+.completion-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
 .completion-review .completion-deductions {
   padding: 0;
   margin: var(--space-sm) 0;
@@ -647,6 +732,8 @@
 @media (max-width: 600px) {
   .completion-review .completion-deduction { grid-template-columns: minmax(0, 1fr); }
   .completion-amounts { text-align: start; }
+  .completion-buttons { width: 100%; }
+  .completion-buttons button { flex: 1 1 7rem; padding-inline: var(--space-sm); }
   .today-summary.panel { padding: var(--space-md); }
   .today-summary .today-dinner h2 { font-size: 1.625rem; }
   .durable-week .day-card { padding: var(--space-sm); row-gap: var(--space-xs); }
@@ -740,3 +827,20 @@
 @media (max-width: 600px) {
   .inline-confirm.session-resume { grid-template-columns: minmax(0, 1fr); }
 }
+
+.citrus-requirements { padding-inline-start: var(--space-lg); }
+.citrus-requirements small { display: block; color: var(--ink-soft); }
+.citrus-count-form { display: grid; gap: var(--space-sm); margin: var(--space-md) 0; }
+.citrus-count-form .primary-button { justify-self: start; }
+.citrus-choice { margin-top: var(--space-sm); }
+.chickpea-choice { margin-top: var(--space-sm); }
+.chickpea-review-form { display: grid; gap: var(--space-md); margin-block: var(--space-md); }
+.chickpea-review-form fieldset { margin: 0; padding: 0; border: 0; }
+.chickpea-review-form legend { font-weight: 600; }
+.chickpea-review-form label { display: flex; align-items: center; gap: var(--space-sm); min-height: 44px; }
+.chickpea-review-form input { flex: 0 0 auto; width: 1.1rem; height: 1.1rem; }
+.chickpea-review-form p, .chickpea-batches p { margin: 0; }
+.chickpea-review-form .primary-button { justify-self: start; }
+.chickpea-batches { display: grid; justify-items: start; gap: var(--space-xs); margin-block-start: var(--space-sm); }
+.citrus-pending-amount { margin: 0; padding-block: var(--space-xs); }
+.citrus-pending-amount + .shopping-detail { margin-inline-start: 0; }

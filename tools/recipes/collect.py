@@ -62,18 +62,34 @@ def element_text(node) -> str:
 
 
 QUANTITY = r"(?:\d+\s+(?:\d+/\d+|[¼½¾⅓⅔⅛⅜⅝⅞])|\d+/\d+|\d+(?:\.\d+)?[¼½¾⅓⅔⅛⅜⅝⅞]?|[¼½¾⅓⅔⅛⅜⅝⅞])"
-UNIT = r"(?:cups?|tablespoons?|tbsp|teaspoons?|tsp|grams?|g|kilograms?|kg|millilit(?:er|re)s?|ml|lit(?:er|re)s?|l|ounces?|oz|pounds?|lb|cloves?|cans?|sticks?|pinch(?:es)?|slices?)"
+UNIT = (
+    r"(?:cups?|tablespoons?|teaspoons?|gram(?:me)?s?|kilograms?|milligrams?|"
+    r"millilit(?:er|re)s?|lit(?:er|re)s?|fluid ounces?|ounces?|pounds?|"
+    r"(?:tbsp|tsp|gr|mg|kg|g|ml|l|fl oz|oz|lbs?)\.?|"
+    r"cloves?|cans?(?!\s+openers?\b)|pinch(?:es)?|slices?|jars?|packets?|bunch(?:es)?|"
+    r"bottles?(?!\s+gourds?\b)|heads?(?!\s+cheese\b)|stalks?|sprigs?)"
+)
+# Keep unsupported measures in the source line instead of turning their number into a food count.
+UNCLEAR_UNIT = re.compile(
+    r"^(?:fl|fluid|qts?|pts?|pints?|quarts?|gallons?|dl|cl|teacups?|"
+    r"dash(?:es)?|handfuls?|scoops?|spoonfuls?|packages?|bags?|blocks?|parts?|tins?|sticks?)\b|^\S+\.\s", re.I
+)
 
 
 def ingredient(line: str) -> tuple[dict, bool]:
     """Split only a clear leading amount. Keep ambiguous source lines verbatim."""
-    match = re.fullmatch(rf"({QUANTITY}(?:\s*[–-]\s*{QUANTITY})?)(?:\s+({UNIT}))?\s+(.+)", line, re.I)
-    if not match or line.startswith("("):
+    match = re.fullmatch(rf"({QUANTITY})(?:\s+({UNIT}))?\s+(.+)", line, re.I)
+    if not match:
         return {"name": line, "measure": ""}, True
     number, unit, name = match.groups()
-    if name.startswith("(") or re.match(r"^(?:to|or|of)\b", name, re.I):
+    # Package sizes, equivalent measures and alternatives need the original wording.
+    if (re.search(r"[(/+×]\s*[\d¼½¾⅓⅔⅛⅜⅝⅞]|\b(?:or|plus|to taste|as needed)\b", name, re.I)
+            or re.search(r"\band\b", name.partition(",")[0], re.I)
+            or re.match(r"^(?:to\b|of\b|[\d(/+×–—-]|x\s+\d)", name, re.I)):
         return {"name": line, "measure": ""}, True
-    return {"name": name, "measure": " ".join(part for part in (number, unit) if part)}, "–" in number or "-" in number
+    if not unit and UNCLEAR_UNIT.match(name):
+        return {"name": line, "measure": ""}, True
+    return {"name": name, "measure": " ".join(part for part in (number, unit) if part)}, False
 
 
 def extract_recipe(body: str | bytes, source_url: str) -> dict:

@@ -1,15 +1,15 @@
 # Service rollout and rollback
 
-Treat the application gateway, private Catalog Worker and private Chef Worker as
+Treat the application gateway and private Catalog, Kitchen and Chef Workers as
 one release. They have separate runtime responsibilities but share D1. This
 runbook describes operator actions; the repository changes do not provision,
 publish or migrate a production installation.
 
 ## Record and verify a candidate
 
-Record the source commit, all three Worker artifact/version identifiers, intended
+Record the source commit, all four Worker artifact/version identifiers, intended
 D1 database and migration state, queue name, and previous known-good release.
-Set the same immutable `SERVICE_RELEASE` label on all three Workers. Keep secrets
+Set the same immutable `SERVICE_RELEASE` label on all four Workers. Keep secrets
 in the deployment secret store; the release record should reference their
 configuration rather than copy secret values.
 
@@ -17,7 +17,7 @@ Hosted readiness requires an explicit release label. Standalone development
 defaults to `development` when the label is omitted.
 
 The checked-in `service-contracts.json` requires protocol 1, controls 1 and schema
-9 (`0009_catalog_job_recipe_receipts`). The source and build checks validate the three
+10 (`0010_reviewed_plan_catalog_revision`). The source and build checks validate the four
 configurations, shared database/queue bindings, private service routes and
 cancellation flags. They never deploy code or inspect production data.
 
@@ -39,15 +39,15 @@ correctness of production configuration.
 
 Check the intended deployment settings before opening traffic:
 
-- `DB` points to the same intended database on all three Workers. A hosted
+- `DB` points to the same intended database on all four Workers. A hosted
   installation uses a separate database from personal standalone use.
-- Gateway `CATALOG` and `CHEF` bindings point to the matching private releases;
-  Chef has its own matching `CATALOG` binding. Catalog and the gateway publish
+- The gateway binds `CATALOG`, `KITCHEN` and `CHEF` to their matching private releases.
+  Kitchen and Chef bind Catalog. Chef’s `KITCHEN` binding selects the read-only `KitchenReader` entrypoint. Catalog and the gateway publish
   to the same `CATALOG_TASKS` queue; only Catalog consumes it and runs recovery.
-- Catalog and Chef expose no public routes, Workers.dev URLs or preview URLs.
-  All three retain `nodejs_compat` and `enable_request_signal` exactly once.
+- Catalog, Kitchen and Chef expose no public routes, Workers.dev URLs or preview URLs.
+  All four retain `nodejs_compat` and `enable_request_signal` exactly once.
 - Hosted mode, approved source IDs, platform administrators, admission policy
-  and `SERVICE_RELEASE` agree. Keep `OLLAMA_EMBED_MODEL` identical on all three.
+  and `SERVICE_RELEASE` agree. Keep `OLLAMA_EMBED_MODEL` identical on all four.
   Generation/verifier credentials belong on Chef; Catalog needs embedding
   settings only. Hosted requests still cannot use operator model credentials.
 - Provider limits are positive integers from 1 to 100. Defaults are two Ollama
@@ -65,22 +65,22 @@ Check the intended deployment settings before opening traffic:
    has stopped. Preserve queued D1 jobs and their identities.
 2. Back up the intended D1 database, including kitchens, command receipts, catalog
    jobs, recipe-write receipts, source permissions and admission tables. Apply the additive migrations
-   once through `0009_catalog_job_recipe_receipts.sql` to that database. Do not copy local
+   once through `0010_reviewed_plan_catalog_revision.sql` to that database. Do not copy local
    personal state into hosted storage or reset the migration journal.
    Migration 0009 marks previously attempted, unfinished recipe-writing jobs as
    `CATALOG_REVIEW_REQUIRED`: older attempts cannot prove which recipe writes
    already committed. Their payloads and progress remain available for review
    and explicit resubmission with a new request ID. Never-started jobs and jobs
-   that only build embeddings can continue normally.
-3. Deploy the matching private Catalog Worker, then the matching private Chef
-   Worker, then the gateway. Use the candidate's generated configurations and
+   that only build embeddings can continue normally. Migration 0010 starts tracking
+   catalog changes so a weekly plan can detect a change between preview and Apply.
+3. Deploy Catalog first, followed by Kitchen, Chef and the gateway. Use the candidate's generated configurations and
    deployment secret settings. Keep external traffic closed during this switch.
 4. As a catalog operator, call `GET /api/admin/services` through the gateway.
    Standalone access uses the existing loopback/admin-token policy; hosted access
    requires a signed-in platform administrator. Require HTTP 200 and `ok: true`
-   with all three services on the intended release. Never put an admin token in
+   with all four services on the intended release. Never put an admin token in
    a URL or paste it into release logs.
-5. Run a controlled smoke check: kitchen command save/replay and snapshot
+5. Run a controlled smoke check for kitchen command save/replay, Plan preview and Apply, snapshot
    conflict behavior, catalog reads and an approved background job, Chef context
    staleness, and hosted deterministic answers with no provider calls. Verify
    real OAuth callbacks on the intended HTTPS origin when enabling hosted mode.
@@ -89,7 +89,7 @@ Check the intended deployment settings before opening traffic:
    work progresses without repeated paid requests or duplicate kitchen edits.
 
 Readiness makes no model calls. It checks required schema columns and bindings
-and compares the three Workers' protocol, controls, release label, hosted/source
+and compares the four Workers' protocol, controls, release label, hosted/source
 scope and admission limits. It has a short bounded deadline. A 503 is a failed
 deployment gate, even when the landing page renders. It does not verify model
 reachability, queue delivery, real OAuth or that an operator labeled artifacts
@@ -107,7 +107,7 @@ is not a supported rollback strategy.
    Record the failing release and request/job IDs without copying kitchen or
    prompt contents. Wait for in-flight operations to stop or reach their bounded
    deadlines before switching implementations.
-2. Restore the previous known-good **matched set** of Catalog, Chef and gateway
+2. Restore the previous known-good **matched set** of Catalog, Kitchen, Chef and gateway
    artifacts and their matching settings. Restore private services first and
    gateway last while traffic remains paused. Do not combine a newer gateway
    with older private controls.

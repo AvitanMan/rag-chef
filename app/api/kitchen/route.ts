@@ -4,7 +4,8 @@ import {
   MAX_KITCHEN_BODY_BYTES,
   validateKitchenWrite,
 } from "@/app/lib/kitchen-validation";
-import { kitchenService, KitchenConflictError } from "@/app/lib/kitchen-service";
+import { callKitchen, readPrivateKitchen } from "@/app/lib/kitchen-client";
+import { KitchenConflictError } from "@/app/lib/kitchen-errors";
 import { requireHousehold, requireSameOrigin, HouseholdAuthError, householdError, type HouseholdContext } from "@/app/lib/household";
 
 export const dynamic = "force-dynamic";
@@ -26,7 +27,7 @@ function unavailable(): Response {
 
 async function handleGET(request: Request): Promise<Response> {
   try {
-    return json(await kitchenService.read(await requireHousehold(request)));
+    return json(await readPrivateKitchen(await requireHousehold(request), request?.signal));
   } catch (error) {
     if (error instanceof HouseholdAuthError) return householdError(error);
     return unavailable();
@@ -78,7 +79,7 @@ async function handlePUT(request: Request): Promise<Response> {
 
   try {
     const { revision, state } = validateKitchenWrite(input);
-    return json(await kitchenService.save(revision, state, context));
+    return json(await callKitchen("/save", { revision, state }, context, request.signal));
   } catch (error) {
     if (error instanceof HouseholdAuthError) return householdError(error);
     if (error instanceof KitchenValidationError) {

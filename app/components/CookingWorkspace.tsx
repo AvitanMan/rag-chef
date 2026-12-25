@@ -1,16 +1,15 @@
 "use client";
 
-import { CookingTechniqueReferences } from "./CookingTechniqueReferences";
+import { ChefAnswerContent } from "./CookingTechniqueReferences";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { PlanningFacts } from "./PlanningFacts";
 import { CookingResume } from "./CookingResume";
 import { Modal } from "./Modal";
 import { ThemeToggle } from "./ThemeToggle";
 import { ValidatedInput } from "./ValidatedInput";
 import { mealScale } from "../lib/kitchen-types";
-import { mealAmountLabel, normalizePlanningIngredient, resolvedMealIngredients } from "../lib/quantities";
+import { ingredientMeasureText, mealAmountLabel, resolvedMealIngredients, sourceCookingIngredient } from "../lib/quantities";
 import type { ChefApiResponse } from "../lib/chef-schema";
 import { cookingSourceStep } from "../lib/chef-context";
 import { everydayDirections } from "../lib/everyday-collection";
@@ -70,7 +69,7 @@ export function CookingWorkspace({ session, visible, resume, discard, onChange, 
   chefBusy?: boolean;
   chefUnavailable?: string;
   chefError?: string;
-  chefReply?: (Pick<ChefApiResponse, "answer" | "sourceFacts" | "chefChanges" | "citations" | "generation" | "resolvedContext" | "answerStatus" | "answerKind" | "planningFacts" | "cookingTechniques"> & { requestQuery?: string }) | null;
+  chefReply?: (Pick<ChefApiResponse, "answer" | "sourceFacts" | "chefChanges" | "citations" | "generation" | "resolvedContext" | "answerStatus" | "answerKind" | "planningFacts" | "cookingTechniques" | "cookingInstruction" | "cookingTip"> & { requestQuery?: string }) | null;
   askChefStep?: (question: string) => void;
   onChange: (session: CookingSession) => void;
   close: () => void;
@@ -83,6 +82,8 @@ export function CookingWorkspace({ session, visible, resume, discard, onChange, 
     [visible, session.recipe, session.instructions, session.step]);
   const [helpQuestion, setHelpQuestion] = useState("");
   const [lastHelpRequest, setLastHelpRequest] = useState<{ question: string; step: number } | null>(null);
+  // Discard a request as soon as its displayed step changes, even if the cook later returns to it.
+  if (lastHelpRequest && lastHelpRequest.step !== session.step) setLastHelpRequest(null);
   const [minutesInput, setMinutesInput] = useState(String(Math.floor(session.timer.durationMs / 60_000)));
   const [secondsInput, setSecondsInput] = useState(String(Math.floor(session.timer.durationMs / 1000) % 60));
   const [timerError, setTimerError] = useState("");
@@ -90,6 +91,8 @@ export function CookingWorkspace({ session, visible, resume, discard, onChange, 
   const [pendingTimerSeconds, setPendingTimerSeconds] = useState<number | null>(null);
   const openedFromResume = useRef(false);
   const resumeButton = useRef<HTMLButtonElement>(null);
+  const stepAction = useRef<HTMLButtonElement>(null);
+  const reviewedSessionId = useRef<string | null>(null);
   const content = useRef<HTMLElement>(null);
   const timerSetup = useRef<HTMLElement>(null);
   const timerDecision = useRef<HTMLDivElement>(null);
@@ -149,6 +152,10 @@ export function CookingWorkspace({ session, visible, resume, discard, onChange, 
   useEffect(() => () => { void audio.current?.close(); }, []);
   useEffect(() => {
     if (visible) content.current?.scrollTo({ top: 0, behavior: "instant" });
+    if (visible && !reviewingCompletion && reviewedSessionId.current === session.id) {
+      stepAction.current?.focus({ preventScroll: true });
+    }
+    reviewedSessionId.current = visible && reviewingCompletion ? session.id : null;
   }, [visible, session.id, session.step, reviewingCompletion]);
 
   useEffect(() => {
@@ -170,7 +177,7 @@ export function CookingWorkspace({ session, visible, resume, discard, onChange, 
   const display = timerDisplay(remainingTimerMs(session.timer, now));
   const stepText = (authoredSteps ?? session.instructions)[session.step];
   const sourceSeconds = stepTimerSeconds(stepText);
-  const ingredients = session.plannedMeal ? resolvedMealIngredients(session.plannedMeal) : session.recipe.ingredients.map((ingredient) => ({ ...normalizePlanningIngredient(ingredient), needsReview: !ingredient.measure }));
+  const ingredients = session.plannedMeal ? resolvedMealIngredients(session.plannedMeal) : session.recipe.ingredients.map(sourceCookingIngredient);
   const start = (seconds: number, replace = false) => {
     if (!replace && (session.timer.status === "running" || session.timer.status === "paused")) { setPendingTimerSeconds(seconds); return; }
     try {
@@ -205,19 +212,23 @@ export function CookingWorkspace({ session, visible, resume, discard, onChange, 
       <ExtraCookingTimers session={session} now={now} onChange={onChange} sourceSeconds={sourceSeconds} />
       <details className="cook-ingredients"><summary>Ingredients for this dinner</summary><section role="region" aria-label="Ingredients for this dinner">
         <p className="quantity-note">{session.plannedMeal ? session.plannedMeal.servings ? `${session.plannedMeal.servings} servings` : `${mealScale(session.plannedMeal)} recipe batches` : "Original recipe quantities"}.{!authoredSteps && " Source directions retain their original wording."}</p>
-        <ul className="ingredient-list">{ingredients.map((ingredient, index) => <li key={index}><strong>{ingredient.name}</strong><small>{ingredient.measure || "Amount needs review"}{ingredient.needsReview && ingredient.measure ? ", review amount" : ""}{session.plannedMeal && <span className="amount-basis">{mealAmountLabel(session.plannedMeal, index)}</span>}</small></li>)}</ul>
+        <ul className="ingredient-list">{ingredients.map((ingredient, index) => <li key={index}>
+          <strong>{ingredient.name}</strong><small>{ingredientMeasureText(ingredient) || "Amount needs review"}
+            {ingredient.needsChickpeaChoice ? (session.plannedMeal ? " · Form still open. Chickpeas will stay in Pantry." : " · Choose either form.")
+              : ingredient.needsReview && ingredient.measure ? ", review amount" : ""}
+            {ingredient.preparationNote && <span className="amount-basis">{ingredient.preparationNote}</span>}
+            {session.plannedMeal && <span className="amount-basis">{mealAmountLabel(session.plannedMeal, index)}</span>}
+          </small></li>)}</ul>
       </section></details>
       {askChefStep && <details className="cook-help"><summary>Ask about this step</summary><section aria-label="Cooking step help">
-        <p className="quantity-note" id="cooking-question-help">{sourceStepId ? "Ask about this instruction, its ingredients, or timing stated in the recipe. Timers keep running while Chef answers." : "Chef will use the recipe as a whole because this saved step cannot be matched to one source direction."}</p>
+        <p className="quantity-note" id="cooking-question-help">{sourceStepId ? "Ask about this instruction, its ingredients, or timing stated in the recipe. Timers keep running while Chef answers." : "This saved step cannot be matched to one source direction. You can still ask about the original recipe."}</p>
         <form onSubmit={(event) => { event.preventDefault(); if (!chefUnavailable && !chefBusy && helpQuestion.trim()) { const question = helpQuestion.trim(); setLastHelpRequest({ question, step: session.step }); askChefStep(question); setHelpQuestion(""); } }}><label>Question about this step<textarea aria-label="Question about this step" aria-describedby="cooking-question-help" placeholder="e.g. What does this instruction mean?" maxLength={1000} rows={2} value={helpQuestion} onChange={(event) => setHelpQuestion(event.target.value)} /></label><button className="secondary-button" disabled={Boolean(chefUnavailable) || chefBusy || !helpQuestion.trim()}>{chefBusy ? "Checking recipe…" : "Ask Chef about step"}</button></form>
         {chefUnavailable && <p className="quantity-note" role="status">Chef is waiting for the kitchen: {chefUnavailable}</p>}
-        {chefError && <p role="alert">{chefError}</p>}
-        {chefReply && lastHelpRequest?.step === session.step && chefReply.requestQuery === lastHelpRequest.question && chefReply.resolvedContext?.stepEvidenceId === sourceStepId && <div className="step-chef-reply" aria-live="polite">
+        {chefError && lastHelpRequest?.step === session.step && <p role="alert">{chefError}</p>}
+        {!chefBusy && chefReply && lastHelpRequest?.step === session.step && chefReply.requestQuery === lastHelpRequest.question && chefReply.resolvedContext?.stepEvidenceId === sourceStepId && <div className="step-chef-reply" aria-live="polite">
           <strong>{chefReply.answerKind === "planning_quantities" ? "Saved dinner calculation" : chefReply.generation === "ai" ? "Chef explanation" : "Recipe reference"}</strong>
-          {chefReply.answerKind === "planning_quantities" && <PlanningFacts result={chefReply} />}
-          {chefReply.answerKind !== "cooking_technique" && (chefReply.answerKind !== "planning_quantities" || chefReply.answerStatus !== "answered") && <p className="step-explanation">{chefReply.answer}</p>}
+          <ChefAnswerContent result={chefReply} />
           {chefReply.answerStatus === "unverified" && <button className="secondary-button" disabled={Boolean(chefUnavailable) || chefBusy} onClick={() => askChefStep(lastHelpRequest.question)}>Retry step answer</button>}
-          <CookingTechniqueReferences guides={chefReply.cookingTechniques} />
           {chefReply.sourceFacts.length > 0 && <details className="step-source-evidence"><summary>Source for this answer</summary>{chefReply.sourceFacts.map((fact, index) => <blockquote key={index}>{fact.fact}</blockquote>)}</details>}
           {chefReply.chefChanges.map((change, index) => <div key={index}><b>Suggested change (original recipe unchanged)</b><p>{change.change} {change.reason}</p></div>)}
           {chefReply.citations.map(citation => <a key={citation.recipeId} href={citation.sourceUrl} target="_blank" rel="noreferrer">{citation.sourceName} (original source)</a>)}
@@ -241,6 +252,6 @@ export function CookingWorkspace({ session, visible, resume, discard, onChange, 
       </section>}
       </>}
     </main>
-    {!completionReview && <footer><button className="secondary-button" onClick={() => onChange({ ...session, step: Math.max(0, session.step - 1) })} disabled={session.step === 0}>Previous</button><span>Screen stays awake where supported</span><button className="primary-button" onClick={() => session.step === session.instructions.length - 1 ? finish() : onChange({ ...session, step: session.step + 1 })}>{session.step === session.instructions.length - 1 ? "Finish cooking" : "Next step →"}</button></footer>}
+    {!completionReview && <footer><button className="secondary-button" onClick={() => onChange({ ...session, step: Math.max(0, session.step - 1) })} disabled={session.step === 0}>Previous</button><span>Screen stays awake where supported</span><button ref={stepAction} className="primary-button" onClick={() => session.step === session.instructions.length - 1 ? finish() : onChange({ ...session, step: session.step + 1 })}>{session.step === session.instructions.length - 1 ? "Finish cooking" : "Next step →"}</button></footer>}
   </Modal>, document.body);
 }

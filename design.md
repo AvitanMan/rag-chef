@@ -4,7 +4,9 @@ RAG Chef helps a household choose dinner from its pantry, shop for what is missi
 
 ## Paper and typography
 
-The shared light and dark values live in `app/tokens.css`. Use cream for the workspace, paper for an editable surface, and fine rules between records. Forest green identifies the current destination or selection. Paprika identifies the primary action. Warnings have their own background and readable text in both themes.
+The shared light and dark values live in `app/tokens.css`. In light mode, use a cream workspace, warm paper fields, and charcoal ink. In dark mode, use a charcoal workspace, lighter graphite fields, and warm cream ink. Separate records with fine neutral rules.
+
+Fill primary actions with deep copper in light mode and soft copper in dark mode. Mark the current destination with a copper rule on a neutral selected surface. Keep checkmarks visible for selected ingredients and bought items. Pair amber with explicit text for warnings, measured shortages, and amounts to review.
 
 Use the existing serif for dish names, dates, and headings, and the sans serif for actions, fields, and explanations. Set working text at 16px and secondary text at 14px. Use tabular numerals for quantities. Recipe photos come from the recipe record. When one is absent, the dish opens with its name.
 
@@ -18,6 +20,6 @@ Use the existing serif for dish names, dates, and headings, and the sans serif f
 
 ## Controls and navigation
 
-Keep the desktop rail and labeled bottom navigation. Give keyboard focus an immediate outline and allow 44px for touch actions. Place related details under the control or entry they explain. Use the compact control radius on buttons and fields. Reserve elevation for overlays and sticky controls above scrolling content.
+Keep the desktop rail and labeled bottom navigation. Place the current destination’s rule on the leading edge in the rail and the top edge in the bottom bar. Give keyboard focus an immediate outline around the whole control, using a light outline on the Cooking header. Allow 44px for touch actions. Place related details under the control or entry they explain. Use the compact control radius on buttons and fields. Reserve elevation for overlays and sticky controls above scrolling content.
 
 Keep motion brief and respect reduced motion. The layout and reading order communicate changes without animation.

@@ -12,19 +12,25 @@ them. The default chat model is `qwen3.5:9b`; reports record its installed diges
 
 | Check | Scope | Passing result means |
 | --- | --- | --- |
-| `pnpm test` | Source, SQL, hooks, and a disposable built app | Deterministic contracts and rendering pass |
+| `pnpm test` | Source, SQL, hooks, rendering, and HTTP requests against the built workers | Includes Chef warning verification, health, and provider capacity |
+| `pnpm test:pr` | 19 selected browser executions across desktop and mobile Chromium, WebKit, hosted preview and development, and fresh setup | Covers pantry to dinner, shopping and purchases, cooking, Chef evidence, offline recovery, and household isolation |
 | `pnpm test:e2e` | Desktop/mobile Chromium with synthetic recipes and a model stub | Browser journeys and failure/recovery behavior pass |
 | `pnpm test:setup` | Empty disposable databases on desktop/mobile | Starter setup, retry, and dinner selection need no AI |
 | `pnpm test:smoke` | Chromium and WebKit with actual service workers | Offline reload/timer recovery and shopping copy/print behavior |
+| `pnpm test:hosted` and `pnpm test:hosted-dev` | Hosted preview and development with disposable household identities | Household access, sharing, and private browser state follow the active account |
+| `pnpm test:dev` | Development server with connected and disconnected hot reload | Theme switches persist and development errors remain recoverable |
 | `pnpm recipes:test` | Python recipe collector | Parsing and import contracts pass |
-| `pnpm recipes:grounding-eval` | Eight fixed real-model/source checks | All expected answer, uncertainty, and guard contracts pass; useful answers and withholding are reported separately |
+| `pnpm recipes:grounding-eval` | Eight original grounding checks and six focused cooking checks | All expected answer, uncertainty, and guard contracts pass; useful answers and withholding are reported separately |
 | `pnpm recipes:rag-eval` | Forty synthetic retrieval/claim cases | Complete development and held-out splits independently meet retrieval and verification thresholds |
 | `pnpm recipes:journey-eval` | Nine fixed API journeys, 24 Chef turns | Full journey expectations, latency budget, and unchanged-data checks pass |
 | `pnpm recipes:relevance-eval` | Frozen 166-recipe corpus; 40 calibration and 40 held-out queries, plus 20 retrieval regressions | Deployed ranking and abstention behavior meet the fixed labels in both semantic and forced-lexical modes |
 
-GitHub Actions runs the first three categories, type checking, and lint. It uses
-no downloaded model or personal database. Run the real-model checks against the
-release candidate separately and attach their reports to release evidence.
+`pnpm test:pr` is available for focused local verification. GitHub Actions runs
+the full desktop/mobile, hosted, setup, development, and smoke suites on pushes,
+pull requests, and manual runs. It also runs type checking, lint, service
+contract checks, source and HTTP tests, and the Python collector tests. CI uses
+a local model stub. Run the real-model checks against the release candidate
+separately and attach their reports to release evidence.
 
 ## Source answering and safe withholding
 
@@ -35,7 +41,7 @@ pnpm recipes:grounding-eval --model qwen3.5:9b
 ```
 
 The runner builds a disposable app, migrates an isolated database, and seeds
-original synthetic recipes. Its eight checks comprise:
+original synthetic recipes. The eight original checks comprise:
 
 - Four answerable questions: step duration, oven temperature, doneness, and an
   attributed explanation of a cooking term.
@@ -45,12 +51,20 @@ original synthetic recipes. Its eight checks comprise:
   withholding the draft also passes this guard when the canonical step remains
   visible and the verifier rejected the draft.
 
-Reports distinguish `checks`, `usefulAnswers`, `correctRefusals`, `guardChecks`,
+The `originalChecks` section distinguishes `checks`, `usefulAnswers`, `correctRefusals`, `guardChecks`,
 `withheldAnswers`, and `executionFailures`. The useful-answer denominator is five:
 the four answerable questions plus the guard question, which could receive a
 useful correction. If that guard withholds, a run can pass all eight contracts
 while providing only four of five useful answers. Report both numbers. Do not
 describe that result as eight correct generated answers.
+
+The `focusedCooking` section scores six selected-step questions separately.
+Two ask for an explicit time or doneness cue and require the exact direction
+with zero generation and verification time. A folding question requires a
+separate, actionable cooking tip. The other cases check a prohibited action,
+a duration belonging to a different action, and a vague doneness instruction.
+These six cases contribute four useful-answer opportunities and two source gaps.
+The combined `summary` covers all fourteen cases.
 
 Expected uncertainty responses are counted as correct refusals even when the API
 labels a factual statement of uncertainty `answered`. Unexpected withholding,
@@ -58,7 +72,7 @@ timeouts, missing results, malformed evidence, and other failed contracts fail
 the suite. A guard's permitted withholding never raises the useful-answer count.
 
 The result is saved under
-`output/playwright/chef-*/grounding-results.json`. Report version 2 includes model
+`output/playwright/chef-*/grounding-results.json`. Report version 3 includes model
 and corpus digests, exact evidence, per-call timings, complete case coverage, and
 source/evaluator fingerprints. The source manifest covers app, database, worker,
 build and migration files plus package/runtime configuration. Each manifest hashes

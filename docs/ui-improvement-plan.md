@@ -6,13 +6,13 @@ A cook can now compare measured shortages before choosing dinner, open a shoppin
 
 | Workflow | Before | After |
 | --- | --- | --- |
-| Keyboard access | The dinner request field had no visible focus ring. Its label was 9 px. White action text on the light paprika fill measured 3.81 to 1. | The field has a visible boundary, a 14 px sentence-case label and a keyboard focus ring. White on the new light fill measures 5.39 to 1. The dark action measures 8.13 to 1. The visible navigation announces the current page and counts such as “Shopping, 2 items to buy.” [Keyboard and contrast checks](../tests/e2e/navigation-accessibility.spec.ts) |
+| Keyboard access | The dinner request field had no visible focus ring. Its label was 9 px. White action text on the light paprika fill measured 3.81 to 1. | The field has a visible boundary, a 14 px sentence-case label and a keyboard focus ring. White on the new light fill measures 5.39 to 1. The dark action measures 8.13 to 1. The visible navigation announces the current page and counts such as “Shopping, 2 items to buy.” [Keyboard and contrast checks](../tests/browser/e2e/navigation-accessibility.spec.ts) |
 | Pantry → dinner | At 390 × 844, the first choose button started at y=1,139. Eggplant Stew’s 60 g shortage appeared only after expanding its details. | The first choose button spans y=549–593, above the navigation at y=775. At 1440 × 900 it spans y=454–498, previously starting at y=1,102. Eggplant Stew shows “Needs 60 g more eggplant” before the choice. [Mobile comparison](../output/playwright/hallmark-after-2026-11-18/390x844-light-pantry-results.png) |
-| Saved dinner → Shopping | A click could settle 414 px down the page at 320 px width. | “Shop for this dinner” focuses the meal title and opens at the top. The dinner and whole-week controls fit above the navigation for click, tap and keyboard entry on both tested phone sizes. Cooked meals retain “Weekly shopping.” [Shopping checks](../tests/e2e/dinner-shopping.spec.ts) |
+| Saved dinner → Shopping | A click could settle 414 px down the page at 320 px width. | “Shop for this dinner” focuses the meal title and opens at the top. The dinner and whole-week controls fit above the navigation for click, tap and keyboard entry on both tested phone sizes. Cooked meals retain “Weekly shopping.” [Shopping checks](../tests/browser/e2e/dinner-shopping.spec.ts) |
 
-Pantry groups location, add and search beside the inventory. Both Pantry dinner results and the Everyday collection show measured coverage, uncertainty and relevant preparation notes before selection. Other collection cards describe ingredient-name matches. The recipe collection and search lead the Recipes screen, and each filter explains what it includes. [Dinner comparison checks](../tests/e2e/dinner-candidates.spec.ts) · [Recipe collection checks](../tests/e2e/everyday-collection.spec.ts)
+Pantry groups location, add and search beside the inventory. Both Pantry dinner results and the Everyday collection show measured coverage, uncertainty and relevant preparation notes before selection. Other collection cards describe ingredient-name matches. The recipe collection and search lead the Recipes screen, and each filter explains what it includes. [Dinner comparison checks](../tests/browser/e2e/dinner-candidates.spec.ts) · [Recipe collection checks](../tests/browser/e2e/everyday-collection.spec.ts)
 
-Plan puts today’s dinner first and groups the week range, navigation and dinner count above weekly actions. Cooking opens with the recipe and selected method above its current instruction, timers and persistent step controls. Settings leads with cooking preferences, groups the source inventory in a disclosure and discards connection results when the user changes provider or model. [Plan, theme and provider checks](../tests/e2e/usability.spec.ts) · [Hosted household checks](../tests/e2e/hosted.spec.ts)
+Plan puts today’s dinner first and groups the week range, navigation and dinner count above weekly actions. Cooking opens with the recipe and selected method above its current instruction, timers and persistent step controls. Settings leads with cooking preferences, groups the source inventory in a disclosure and discards connection results when the user changes provider or model. [Plan, theme and provider checks](../tests/browser/e2e/usability.spec.ts) · [Hosted household checks](../tests/browser/e2e/hosted.spec.ts)
 
 ### Verification
 
@@ -46,7 +46,7 @@ Keep the cream and green surfaces, serif recipe titles, labeled destinations, an
 
 **Change.** Treat opening Shopping from a dinner as a fresh arrival. Establish the destination scroll position before recording new scroll events and move focus to the meal heading. On the dinner panel, place the shopping action beside the shortage summary and label it **Shop for this dinner** for an uncooked meal. Keep the weekly label on cooked dinners. Keep **For this dinner**, **Whole week**, and the weekly-quantity explanation together above the checklist. [View scroll restoration](../app/components/RagChefApp.tsx#L305) · [Dinner actions](../app/components/ChosenDinner.tsx#L30) · [Shopping scope controls](../app/components/WeeklyKitchenViews.tsx#L184)
 
-**Done when** a click, tap, or keyboard activation from a scrolled dinner lands with the meal title and selected scope visible at 320 and 390 px after layout settles. Verify before any test helper scrolls the page. Switching scope must preserve the shared checkbox. Browser Back and Forward must restore the correct dinner and week, including when that meal was replaced or cooked. [Existing dinner-shopping scenarios](../tests/e2e/dinner-shopping.spec.ts)
+**Done when** a click, tap, or keyboard activation from a scrolled dinner lands with the meal title and selected scope visible at 320 and 390 px after layout settles. Verify before any test helper scrolls the page. Switching scope must preserve the shared checkbox. Browser Back and Forward must restore the correct dinner and week, including when that meal was replaced or cooked. [Existing dinner-shopping scenarios](../tests/browser/e2e/dinner-shopping.spec.ts)
 
 ### 3. Put measured shortages where people compare dinners
 
@@ -170,7 +170,7 @@ Separately, clearing the planned dinner’s servings field immediately restored 
 
 **Acceptance:** The initial preferences screen exposes allergy entry without passing the backup section. Primary touch controls meet the chosen design target at 320 and 390 px without clipping. Keyboard order matches the visual order.
 
-**Scope:** [Settings section order](../app/components/RagChefApp.tsx#L1209), chip and button styles. [Screenshot](../output/playwright/ui-review-2026-10-25/03-settings-mobile.png).
+**Scope:** [Settings section order](../app/components/SettingsView.tsx), chip and button styles. [Screenshot](../output/playwright/ui-review-2026-10-25/03-settings-mobile.png).
 
 ### F7 — Keep import actions visible in a long preview
 

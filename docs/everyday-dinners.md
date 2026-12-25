@@ -63,9 +63,11 @@ and includes whipped egg whites. It is not part of this everyday collection.
 
 ## One-week household cooking trial
 
-Cook these three dinners over one week. Start the clock when preparation begins
-and stop when the food reaches the table. Record how many portions the dish
-actually yielded. Keep timing observations here as household experience.
+Cook these three dinners over one week. Use a private copy and leave this
+template blank. Note the planned portions before cooking and the actual
+yield after serving. For start-to-table time, start the clock at the first prep
+step and stop when the food reaches the table. Mark a recalled estimate as such,
+or leave it blank. A household timing is not a verified total for the catalog.
 
 | Dinner | Planned / actual portions | Start-to-table time | Unexpected purchases | Confusing step | Make again? |
 | --- | --- | --- | --- | --- | --- |
@@ -73,6 +75,49 @@ actually yielded. Keep timing observations here as household experience.
 | Garlic Tomato Pasta | | | | | |
 | Paprika Chicken & Potato Tray Bake | | | | | |
 
-Save the dinners you would repeat to Favorites. Use the notes to choose the
-next recipe edit. If imported dinners regularly cause an extra grocery trip,
-record the recipe and ingredient line to prioritize the next shopping-parser fix.
+### Can a cook get from Pantry to the table without help?
+
+With permission, ask the cook to enter what they have in their own words,
+choose the dinner, and show what they would buy. Let them use their usual
+route. Record the first shopping decision before offering help. After cooking,
+note what they marked complete and whether Pantry changed as they intended.
+Keeping Pantry unchanged is a valid choice.
+
+| Attempt | Dinner | First shopping decision | Help or stopping point | Unassisted, helped or stopped | Pantry as intended? |
+| --- | --- | --- | --- | --- | --- |
+| 1 | | | | | |
+| 2 | | | | | |
+| 3 | | | | | |
+
+Add a row for every new attempt, including restarts. Count unassisted completions
+over all started attempts. Credit a completion when the cook gets the intended
+groceries, serves dinner and records the intended Pantry outcome without help.
+An unknown amount needs a check before it can count as enough. Leave uncertain
+outcomes uncredited. Record any mistaken purchases or Pantry changes separately.
+
+### Ten-minute debrief after the first dinner
+
+**Decision for the interviewer:** Is there one part of this dinner worth changing,
+or something that already worked and should stay? Let the cook tell the story
+before showing the trial table or explaining how RAG Chef works.
+
+| Time | Ask | Listen for |
+| --- | --- | --- |
+| 0–1 min | “Do you have ten minutes to talk about tonight’s dinner? Is it OK if I jot down a few anonymous notes?” | Notes are optional. Don’t record the conversation or ask for receipts, account details or a kitchen backup. |
+| 1–7 min | “Walk me through the last dinner you chose, from deciding what to make to putting it on the table.” | Follow their sequence. If they mention shopping: “How did you decide what to buy?” If they didn’t shop: “What did you end up using?” Let “What happened next?” carry the story into cooking. |
+| 7–10 min | Pick one moment they mentioned: “What did you expect then? What did you do next?” Paraphrase it back: “Did I get that right? What did I miss?” | If it went smoothly, ask what helped them make that decision. Don’t turn a successful meal into a search for a complaint. |
+
+**Private note sheet:** Use a session code instead of a name. Mark what you saw
+separately from what the cook remembers; leave unknown details blank.
+
+| Session code / dish | Moment | What the cook expected | What happened and what they did next | Observed or recalled? |
+| --- | --- | --- | --- | --- |
+| | | | | |
+
+**Afterward:** Choose one moment with a consequence for the cook. Write down
+the observation separately from your explanation. For example, if they mention
+an unexpected purchase, ask which ingredient line or list they used. Check that
+line against the [dinner and weekly shopping behavior](guide.md) with a fictional
+pantry before proposing a recipe, calculation or label change. If nothing got
+in their way, note what helped and try the next dinner; no fix is required.
+The cook can save a dinner they’d repeat to Favorites.

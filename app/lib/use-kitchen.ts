@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useOfflineShell } from "./use-offline-shell";
 import { useAppSession } from "./app-session";
-import { combineKitchenEdits } from "./kitchen-merge";
+import { checkedDocument, confirmedBase, evaluateCombination, type ConflictReview } from "./kitchen-sync-policy";
 import { applyKitchenCommand, type KitchenCommand, type KitchenCommandInput } from "./kitchen-commands";
 import { parseKitchenCommand } from "./kitchen-command-validation";
+import type { FillEmptyDaysReview, FillEmptyDaysPreviewResponse } from "./fill-empty-days-contract";
 import type { KitchenCommandResult } from "./kitchen-command-types";
 import { appendKitchenCommand, appendKitchenSnapshot, hasAttemptedKitchenCommand, prepareKitchenWrite, projectKitchenWrites, type PendingKitchenWrite } from "./kitchen-write-queue";
 import type { KitchenDocument, KitchenState } from "./kitchen-types";
@@ -15,25 +17,6 @@ import { parseCachedKitchen, readRecoveryDrafts, writeCachedKitchen, type Cached
 import { parseLegacyCookingProfile, validateKitchenWrite } from "./kitchen-validation";
 
 export type KitchenSaveState = "loading" | "pending" | "saving" | "saved" | "offline" | "error" | "conflict";
-
-function checkedDocument(document: KitchenDocument): KitchenDocument {
-  if (!document || document.state === null && document.revision !== 0) throw new Error("The saved kitchen is invalid.");
-  validateKitchenWrite({ revision: document.revision, state: document.state === null ? EMPTY_KITCHEN : document.state });
-  return document;
-}
-
-function confirmedBase(document: KitchenDocument): KitchenMergeBase {
-  return { revision: document.revision, state: structuredClone(document.state ?? EMPTY_KITCHEN) };
-}
-
-type ConflictReview = { document: KitchenDocument; base: KitchenMergeBase | null; revisionConflict: boolean };
-
-function evaluateCombination(review: ConflictReview | null, draft: KitchenState, canEditProfile: boolean): ReturnType<typeof combineKitchenEdits> {
-  if (!review) return { reason: "" };
-  if (!review.revisionConflict) return { reason: "The server rejected this change. Choose a version to keep." };
-  if (!review.base || review.document.revision <= review.base.revision) return { reason: "The original saved version for this draft is unavailable." };
-  return combineKitchenEdits(review.base.state, draft, review.document.state ?? EMPTY_KITCHEN, canEditProfile, review.document.revision);
-}
 
 export function useKitchen(fallbackRecipes: Recipe[]) {
   const { local: privateStorage, tab: privateTabStorage, storageKey, session, fetch: kitchenFetch } = useAppSession();
@@ -399,18 +382,7 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
     return () => { window.removeEventListener("online", retrySave); window.removeEventListener("storage", refreshRecovery); window.removeEventListener("beforeunload", warnUnsaved); };
   }, [refreshRecovery]);
 
-  useEffect(() => {
-    if (hosted || process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return;
-    let cancelled = false;
-    void navigator.serviceWorker.register("/kitchen-sw.js").then(async registered => {
-      if (cancelled) { await registered.unregister(); return; }
-      const registration = await navigator.serviceWorker.ready;
-      if (cancelled) { await registration.unregister(); return; }
-      const urls = ["/", ...performance.getEntriesByType("resource").map((entry) => entry.name)];
-      registration.active?.postMessage({ type: "CACHE_SHELL", urls });
-    }).catch(() => { /* D1 and browser drafts still work without an offline shell. */ });
-    return () => { cancelled = true; };
-  }, [hosted]);
+  useOfflineShell(hosted);
 
   const update = useCallback((change: (current: KitchenState) => KitchenState) => {
     const next = change(latest.current);
@@ -486,6 +458,45 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
     }
   }, [cache, ready, kitchenFetch, savedLocation, hosted, pauseForConflict]);
 
+  const previewEmptyDays = useCallback(async (week: string, preferReviewedMains: boolean, signal: AbortSignal): Promise<FillEmptyDaysPreviewResponse> => {
+    const current = await refreshSavedKitchen(signal);
+    if (!current || writes.current.length || saving.current || paused.current || JSON.stringify(latest.current) !== savedJson.current) {
+      throw new Error("Finish saving your kitchen and reconnect before reviewing dinners.");
+    }
+    const response = await kitchenFetch("/api/kitchen/fill-empty-days/preview", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ week, preferReviewedMains, expectedRevision: current.revision, seed: crypto.getRandomValues(new Uint32Array(1))[0],
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    });
+    if (!response.ok) {
+      const result = await response.json() as { error?: { message?: string } };
+      throw new Error(result.error?.message || "The dinner preview could not be loaded.");
+    }
+    return await response.json() as FillEmptyDaysPreviewResponse;
+  }, [kitchenFetch, refreshSavedKitchen]);
+
+  // Reviewed plans are authoritative writes. Keep an uncertain attempt replayable
+  // with the original command ID even if another tab has since changed the kitchen.
+  const applyEmptyDays = useCallback(async (review: FillEmptyDaysReview, commandId: string) => {
+    const response = await kitchenFetch("/api/kitchen/fill-empty-days/apply", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ review, commandId }), signal: AbortSignal.timeout(15_000),
+    });
+    const result = await response.json() as KitchenCommandResult & { error?: { message?: string } };
+    if (!response.ok) {
+      if (response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status)) {
+        void refreshSavedKitchen();
+        return { stale: result.error?.message || "This dinner preview has expired. Review the week again." };
+      }
+      throw new Error("Could not confirm the save. Retry this plan to check its receipt.");
+    }
+    if (result.commandId !== commandId || !Number.isSafeInteger(result.document?.revision)) throw new Error("Could not confirm the plan receipt.");
+    const saved = await refreshSavedKitchen();
+    if (!saved || saved.revision < result.document.revision) throw new Error("The plan was saved. Retry to refresh your week.");
+    return { stale: null, current: saved, receiptRevision: result.document.revision };
+  }, [kitchenFetch, refreshSavedKitchen]);
+
   useEffect(() => {
     if (!ready) return;
     const refresh = () => { if (!hosted || document.visibilityState === "visible") void refreshSavedKitchen(); };
@@ -496,12 +507,14 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
     };
     window.addEventListener("storage", changed);
     window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
     const poll = hosted ? window.setInterval(refresh, 5_000) : undefined;
     if (hosted) document.addEventListener("visibilitychange", refresh);
     return () => {
       if (poll !== undefined) window.clearInterval(poll);
       if (hosted) document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("storage", changed); window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
     };
   }, [ready, refreshSavedKitchen, hosted, storageKey]);
 
@@ -641,6 +654,6 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
   }, [refreshRecovery, privateStorage]);
 
   const saveState: KitchenSaveState = savePhase === "saved" && JSON.stringify(state) !== savedSnapshot ? "pending" : savePhase;
-  return { state, update, dispatch, command, ready, status, saveState, recoverable: JSON.stringify(state) === browserSnapshot || JSON.stringify(state) === savedSnapshot, getRevision: () => revision.current, refreshSavedKitchen, backupAvailable, conflict, resolveConflict, combineConflict, combineAvailable: Boolean(combination.state), combineReason: combination.reason ?? "", retrySave: () => setRetry((value) => value + 1),
+  return { state, update, dispatch, command, ready, status, saveState, recoverable: JSON.stringify(state) === browserSnapshot || JSON.stringify(state) === savedSnapshot, getRevision: () => revision.current, refreshSavedKitchen, previewEmptyDays, applyEmptyDays, backupAvailable, conflict, resolveConflict, combineConflict, combineAvailable: Boolean(combination.state), combineReason: combination.reason ?? "", retrySave: () => setRetry((value) => value + 1),
     busy: savePhase === "saving" || Boolean(conflict), recoveryCandidates, recoverDraft, discardDraft, restoreBackup };
 }

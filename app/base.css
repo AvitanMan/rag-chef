@@ -24,6 +24,7 @@ h1, h2, h3, h4 {
 }
 p { text-wrap: pretty; }
 button, input, textarea, select { color: inherit; font: inherit; }
+input[type="number"] { background-color: var(--paper); }
 button, select, summary { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: .55; }
 a { color: inherit; text-underline-offset: .16em; }

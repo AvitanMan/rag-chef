@@ -1,5 +1,5 @@
 import type { KitchenState, PantryStock, PlannedMeal, ShoppingPurchase } from "./kitchen-types";
-import { parseMeasure, undoMeal } from "./quantities";
+import { parseStockMeasure, undoMeal } from "./quantities";
 import { validateKitchenState, validateKitchenWrite } from "./kitchen-validation";
 
 type CombineResult = { state: KitchenState; reason?: never } | { reason: string; state?: never };
@@ -57,7 +57,7 @@ function purchaseRows(state: KitchenState, pantry: Rows<PantryStock>, owners: Ro
 }
 
 function stockFields(stock: PantryStock) {
-  return [stock.name, stock.measure, stock.useBy, stock.location];
+  return [stock.name, stock.measure, stock.useBy, stock.location, stock.zestedCount ?? 0];
 }
 
 function protectedDinnerChange(saved: PlannedMeal, candidate?: PlannedMeal) {
@@ -143,7 +143,7 @@ function checkCookingOverlap(base: KitchenState, draft: KitchenState, saved: Kit
     const local = draftStock.get(id);
     const remote = savedStock.get(id);
     if (!local || !remote || local.measure === batch.measure || local.measure !== remote.measure) continue;
-    const before = parseMeasure(batch.measure), after = parseMeasure(local.measure);
+    const before = parseStockMeasure(batch.name, batch.measure), after = parseStockMeasure(local.name, local.measure);
     if (!before || !after || before.dimension !== after.dimension || after.quantity >= before.quantity) continue;
     // The same final level can represent two independent uses. Accept a
     // single matching completion only when it accounts for the full delta.
@@ -151,7 +151,8 @@ function checkCookingOverlap(base: KitchenState, draft: KitchenState, saved: Kit
     const [date, completion] = changes?.size === 1 ? [...changes][0] : [];
     const deduction = completion?.deductions.find(row => row.pantryId === id);
     if (!date || base.meals[date]?.completion || !theirs.get(id)?.has(date)
-      || !deduction || !equal(parseMeasure(deduction.before), before) || !equal(parseMeasure(deduction.after), after)) {
+      || !deduction || !equal(parseStockMeasure(deduction.name ?? batch.name, deduction.before), before)
+      || !equal(parseStockMeasure(deduction.name ?? batch.name, deduction.after), after)) {
       throw new Error("Both versions reduced the same pantry batch.");
     }
   }

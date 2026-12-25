@@ -56,6 +56,15 @@ export function catalogReadScope(): { hosted: boolean; sourceIds: string[] } {
   return { hosted, sourceIds: hosted ? [...new Set(["rag-chef-starters", ...enabled])].sort() : [] };
 }
 
+/** A private peer must use the same approved sources before returning recipe-derived data. */
+export function compatibleCatalogScope(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const scope = value as Record<string, unknown>, actual = catalogReadScope();
+  return Object.keys(scope).every(key => key === "hosted" || key === "sourceIds")
+    && scope.hosted === actual.hosted && Array.isArray(scope.sourceIds)
+    && scope.sourceIds.length === actual.sourceIds.length && scope.sourceIds.every((id, index) => id === actual.sourceIds[index]);
+}
+
 async function read<K extends CatalogReadMethod>(method: K, args: unknown[], signal?: AbortSignal): Promise<Awaited<ReturnType<CatalogReadService[K]>>> {
   await initializeHouseholdRuntime();
   let binding: Fetcher | undefined;

@@ -8,7 +8,7 @@ import { purchaseDraftProblems, purchasePreviewProblem, type PurchaseDraft } fro
 import { Modal } from "./Modal";
 import { pantryLocationLabel, suggestPantryLocation, withPantryLocation } from "../lib/pantry-location";
 import { PantryLocationSelect } from "./PantryLocationSelect";
-import { dateLabel } from "./WeeklyKitchenViews";
+import { dateLabel } from "../lib/date-label";
 
 export function PurchasePreview({ items, state, week, today, close, confirm }: {
   items: ShoppingItem[]; state: KitchenState; week: string; today: string;

@@ -7,7 +7,7 @@ import { RecipeSourceError, searchRecipes, THE_MEAL_DB_SOURCE } from "@/app/lib/
 import { catalogReadService } from "@/app/lib/catalog-read-service";
 import { evaluateRecipeConstraints, normalizeConstraints } from "@/app/lib/recipe-constraints";
 import { requireHousehold, householdError, HouseholdAuthError, type HouseholdContext } from "@/app/lib/household";
-import { kitchenService } from "@/app/lib/kitchen-service";
+import { readPrivateKitchen } from "@/app/lib/kitchen-client";
 import { DEFAULT_COOKING_PROFILE } from "@/app/lib/kitchen-types";
 
 const MAX_QUERY_LENGTH = 120;
@@ -76,7 +76,7 @@ async function handleGET(request: Request): Promise<Response> {
 
   try {
     if (hosted) {
-      const profile = (await kitchenService.read(household)).state?.cookingProfile ?? DEFAULT_COOKING_PROFILE;
+      const profile = (await readPrivateKitchen(household, request.signal)).state?.cookingProfile ?? DEFAULT_COOKING_PROFILE;
       constraints = normalizeConstraints({ ...constraints, allergies: [...profile.allergies, ...allergies], diets: [...(profile.diet === "No restriction" ? [] : [profile.diet]), ...url.searchParams.getAll("diet")], dislikes: [...profile.dislikes, ...url.searchParams.getAll("dislike")], equipment: profile.equipment });
     }
     if (hosted || await catalogReadService.configured()) {

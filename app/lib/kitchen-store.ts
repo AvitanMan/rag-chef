@@ -1,3 +1,5 @@
+import { KitchenConflictError } from "./kitchen-errors";
+export { KitchenConflictError } from "./kitchen-errors";
 import type { KitchenDocument, KitchenState } from "./kitchen-types";
 import { validateKitchenState, validateKitchenWrite } from "./kitchen-validation";
 import { DEFAULT_COOKING_PROFILE } from "./kitchen-types";
@@ -5,13 +7,6 @@ import { householdDb, HouseholdAuthError, validateHouseholdContext, type Househo
 export { KitchenValidationError, MAX_KITCHEN_BODY_BYTES, validateKitchenState, validateKitchenWrite, validateRecipeSnapshot } from "./kitchen-validation";
 
 type KitchenRow = { state_json: string; revision: number; updated_at: string };
-
-export class KitchenConflictError extends Error {
-  constructor(public readonly current: KitchenDocument) {
-    super("The kitchen changed in another tab. Reload the latest saved kitchen.");
-    this.name = "KitchenConflictError";
-  }
-}
 
 async function kitchenDb(): Promise<D1Database> {
   return householdDb();

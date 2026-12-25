@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PantryStock } from "../lib/kitchen-types";
 import type { PantryFilter, rankUseSoonDinners } from "../lib/use-soon";
 import { pantryAmountDetails } from "../lib/quantities";
-import { dateLabel } from "./WeeklyKitchenViews";
+import { dateLabel } from "../lib/date-label";
 
 export function UseSoonSummary({ items, pastCount, select, review }: {
   items: PantryStock[]; pastCount: number; select: (id: string) => void; review: (filter: PantryFilter, id?: string) => void;
@@ -49,7 +49,9 @@ export function UseSoonResults({ result, renderCard, clear, review, browse, cata
       {catalogState === "ready" && result.status === "ready" && !result.candidates.length && <p role="status">No matching recipes meet your saved requirements. Choose another ingredient or browse your collection.</p>}
     </div>
     {catalogState === "ready" && <div className="recipe-grid">{result.candidates.slice(0, limit).map(candidate => <div className="use-soon-candidate" key={candidate.recipe.id}>
-      <p className="quantity-note">{candidate.usedMeasure ? `Estimated use from this pantry item: ${candidate.usedMeasure}.` : `Contains ${result.selected!.name}. Check amount before counting this pantry item toward dinner.`}</p>
+      <p className="quantity-note">{candidate.usedMeasure ? `Estimated use from this pantry item: ${candidate.usedMeasure}.`
+        : candidate.preparation ? `Check how many ${candidate.preparation.fruit}s you’ll use for this dinner.`
+        : `Contains ${result.selected!.name}. Check amount before counting this pantry item toward dinner.`}</p>
       {renderCard(candidate)}
     </div>)}</div>}
     {catalogState === "ready" && result.candidates.length > limit && <button className="secondary-button" onClick={() => setLimit(value => value + 3)}>Show more dinners</button>}

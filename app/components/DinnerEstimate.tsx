@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { isDinnerFullyCovered } from "../lib/dinner-candidates";
 import type { PlannedMeal } from "../lib/kitchen-types";
 import { isBasicSeasoning } from "../lib/pantry-recipe-fit";
-import { canonicalIngredient, type MealReadiness } from "../lib/quantities";
+import { canonicalIngredient, mealPlanningIngredients, type MealReadiness } from "../lib/quantities";
 
 function firstFoodShortages(confirmed: MealReadiness["shopping"], meal?: PlannedMeal) {
   const foods = new Map<string, MealReadiness["shopping"][number]>();
@@ -10,7 +10,7 @@ function firstFoodShortages(confirmed: MealReadiness["shopping"], meal?: Planned
     const key = canonicalIngredient(item.name);
     if (!isBasicSeasoning(item.name) && !foods.has(key)) foods.set(key, item);
   }
-  const ingredients = meal?.planningIngredients ?? meal?.recipe?.ingredients ?? [];
+  const ingredients = (meal && mealPlanningIngredients(meal)) ?? [];
   const order = new Set([...ingredients.map(item => canonicalIngredient(item.name)), ...foods.keys()]);
   const result: MealReadiness["shopping"] = [];
   for (const key of order) {
@@ -42,7 +42,7 @@ export function DinnerEstimate({ readiness, meal, reason, frozenCoverage = [], c
     {readiness.personalAmountsApplied && <small>Includes personal amounts scaled for this dinner.</small>}
   </>;
   const rows = shortages.length > 0 && <ul>{shortages.map((item, index) => <li key={index}>
-    <strong>{item.name}</strong>: {item.measure}{item.needsReview ? ", review amount" : ""}
+    <strong>{item.name}</strong>: {item.measure}{item.needsReview && item.citrusReview?.status !== "check" && item.chickpeaReview?.form !== null ? ", review amount" : ""}
     {item.preparationNote && <small>{item.preparationNote}</small>}
     {item.notes?.filter(note => note !== item.preparationNote).map(note => <small key={note}>{note}</small>)}
   </li>)}</ul>;
@@ -51,7 +51,7 @@ export function DinnerEstimate({ readiness, meal, reason, frozenCoverage = [], c
   if (compact) {
     const confirmed = shortages.filter(item => !item.needsReview);
     const review = shortages.filter(item => item.needsReview);
-    const reviewAmount = [...new Set(review.map(item => item.name))]
+    const reviewAmount = [...new Set(review.filter(item => item.citrusReview?.status !== "check" && item.chickpeaReview?.form !== null).map(item => item.name))]
       .sort((a, b) => Number(isBasicSeasoning(a)) - Number(isBasicSeasoning(b)));
     const reviewPreparation = [...new Set(review.flatMap(item => item.preparationNote ? [item.preparationNote] : []))];
     const foods = firstFoodShortages(confirmed, meal);
@@ -60,9 +60,11 @@ export function DinnerEstimate({ readiness, meal, reason, frozenCoverage = [], c
     const measured = shown.length ? `Needs ${shown.map(item => `${item.measure} more ${item.name}`).join(" and ")}` : null;
     const leadWithReview = !foods.length && Boolean(measured) && reviewAmount.length > 0 && !isBasicSeasoning(reviewAmount[0]);
     const reviewText = `Review amount: ${reviewAmount.join(", ")}.`;
+    const chickpeaChoice = review.find(item => item.chickpeaReview?.form === null);
     const status = covered ? "Known quantities are covered."
+      : chickpeaChoice ? `Chickpeas · ${chickpeaChoice.measure}`
       : review.length || readiness.reviewCount ? "Check the amounts for this dinner" : "No measured estimate available.";
-    return <div className="recipe-readiness compact-estimate">
+    return <div className="recipe-readiness compact-estimate" data-needs-attention={shortages.length > 0 || readiness.reviewCount > 0}>
       <p className="estimate-outcome">{leadWithReview ? reviewText : measured ?? status}
         {leadWithReview && <small>{measured}</small>}
         {remaining > 0 && <small>Plus {remaining} other {remaining === 1 ? "shortage" : "shortages"}.</small>}
