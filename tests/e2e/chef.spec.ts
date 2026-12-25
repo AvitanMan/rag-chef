@@ -1,3 +1,4 @@
+import { chefRetryAlert } from "./app-alerts";
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import type { Recipe, RecipeMetadata } from "../../app/lib/recipe-types";
 import type { KitchenState } from "../../app/lib/kitchen-types";
@@ -100,9 +101,11 @@ test.describe("instant dinner picks", () => {
       await expect(page.getByRole("status").filter({ hasText: "Loading your recipe collection…" })).toBeVisible();
       await expect(page.locator(".recipe-card")).toHaveCount(0);
     } finally { release(); }
-    await expect(page.getByRole("alert")).toContainText("The recipe collection could not load.");
+    const catalogError = chefRetryAlert(page, "Retry recipes");
+    await expect(catalogError).toContainText("The recipe collection could not load.");
     await expect(page.locator(".recipe-card")).toHaveCount(0);
-    await page.getByRole("button", { name: "Retry recipes", exact: true }).click();
+    await catalogError.getByRole("button", { name: "Retry recipes", exact: true }).click();
+    await expect(catalogError).toHaveCount(0);
     await expect(page.locator(".recipe-card")).toHaveCount(3);
     expect(reads).toBe(2);
     await expectNoModelCalls();

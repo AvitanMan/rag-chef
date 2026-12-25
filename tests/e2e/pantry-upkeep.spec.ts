@@ -1,7 +1,7 @@
 import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import type { KitchenDocument, KitchenState, PantryStock } from "../../app/lib/kitchen-types";
 import { isKitchenWrite } from "./kitchen-requests";
-import { choosePantryLocation, expectPantryLocation, openPantryIngredientManagement } from "./pantry-helpers";
+import { openPantry, choosePantryLocation, expectPantryLocation, openPantryIngredientManagement } from "./pantry-helpers";
 import { draft, openPendingKitchenOutbox } from "./pending-kitchen-outbox";
 import { MAX_PENDING_KITCHEN_WRITES } from "../../app/lib/kitchen-write-queue";
 
@@ -26,12 +26,7 @@ async function save(request: APIRequestContext, state: KitchenState) {
   expect(response.ok(), await response.text()).toBeTruthy();
 }
 async function navigate(page: Page, name: string) {
-  await page.locator(".side-nav, .mobile-nav").getByRole("button", { name: new RegExp(name) }).filter({ visible: true }).first().click();
-}
-async function openPantry(page: Page) {
-  await page.goto("/");
-  await navigate(page, "Pantry");
-  await expect(page.locator(".save-indicator")).toHaveText("Saved");
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: new RegExp(`^${name}(?:,|$)`) }).click();
 }
 function details(page: Page, name = "rice") { return page.getByRole("dialog", { name: `Details for ${name}`, exact: true }); }
 function batch(page: Page, number: number, name = "rice") { return details(page, name).getByRole("region", { name: `Batch ${number}: ${name}`, exact: true }); }

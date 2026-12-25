@@ -1,5 +1,14 @@
 import { expect, type Page } from "@playwright/test";
 
+export async function openPantry(page: Page) {
+  await page.goto("/");
+  // Wait for the kitchen before navigating. Chef also has a "Your pantry" subheading.
+  await expect(page.locator(".save-indicator")).toHaveText("Saved");
+  const navigation = page.getByRole("navigation", { name: "Main navigation", exact: true });
+  await navigation.getByRole("button", { name: /^Pantry(?:,|$)/ }).click();
+  await expect(page.getByRole("heading", { name: "Your pantry", level: 2, exact: true })).toBeVisible();
+}
+
 export async function choosePantryLocation(page: Page, label: string) {
   const location = page.getByRole("combobox", { name: "Location", exact: true });
   if (await location.isVisible()) {
