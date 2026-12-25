@@ -1,3 +1,4 @@
+import { chefRetryAlert } from "./app-alerts";
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import type { KitchenState, PlannedMeal } from "../../app/lib/kitchen-types";
 import type { Recipe } from "../../app/lib/recipe-types";
@@ -44,7 +45,8 @@ test("invalid pantry drafts do not block valid edits and correction saves", asyn
   const rice = page.getByRole("textbox", { name: "Available rice", exact: true });
   await rice.fill("-2 g");
   await expect(rice).toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByRole("alert")).toContainText("Not saved: Amount");
+  const riceError = page.locator("#pantry-row-rice").getByRole("alert");
+  await expect(riceError).toContainText("Not saved: Amount");
   const beans = page.getByRole("textbox", { name: "Available beans", exact: true });
   await beans.fill("500 g");
   expect((await read(request)).state.pantry.map((r: { measure: string }) => r.measure)).toEqual(["100 g", "400 g"]);
@@ -55,7 +57,8 @@ test("invalid pantry drafts do not block valid edits and correction saves", asyn
   expect((await read(request)).state.pantry[0].measure).toBe("100 g");
   await rice.press("Enter");
   await expect.poll(async () => (await read(request)).state.pantry[0].measure).toBe("300 g");
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(rice).toHaveAttribute("aria-invalid", "false");
+  await expect(riceError).toHaveCount(0);
   await page.reload(); await navigate(page, "Pantry");
   await expect(rice).toHaveValue("300 g");
 });
@@ -260,7 +263,11 @@ for (const withRemoval of [false, true]) {
 test("chip editing and removal handle pointer, Escape and keyboard focus without merging values", async ({ page }) => {
   await page.goto("/"); await navigate(page, "Settings");
   const input = page.getByRole("textbox", { name: "Allergies", exact: true });
-  await input.pressSequentially("milk,peanut"); await input.press("Enter");
+  await expect(input).toBeEnabled();
+  await input.pressSequentially("milk,");
+  await expect(input).toBeFocused();
+  await expect(page.getByRole("button", { name: "Edit allergies milk", exact: true })).toBeVisible();
+  await input.pressSequentially("peanut"); await input.press("Enter");
   await page.getByRole("button", { name: "Edit allergies milk", exact: true }).click();
   await input.fill("soy");
   await page.getByRole("button", { name: "Remove allergies milk", exact: true }).click();
@@ -381,16 +388,17 @@ test("reviewed mains lead instant picks and API failure keeps safe picks with re
   await page.route("**/api/chef", route => ++reads === 1 ? route.fulfill({ status: 503, json: { error: { message: "Temporary test outage" } } }) : route.continue());
   await page.getByRole("textbox", { name: "Dinner request", exact: true }).fill("Tomato Rice");
   await page.getByRole("button", { name: /^(Find my dinner|Update dinner ideas)$/, exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("Temporary test outage");
+  const outage = chefRetryAlert(page, "Retry Chef");
+  await expect(outage).toContainText("Temporary test outage");
   await expect(page.locator(".recipe-card")).toHaveCount(3);
-  await page.getByRole("button", { name: "Retry Chef", exact: true }).click();
+  await outage.getByRole("button", { name: "Retry Chef", exact: true }).click();
   await expect(page.locator(".chef-error")).toHaveCount(0);
   await expect(page.locator(".recipe-card")).toHaveCount(1);
   await expect(page.locator(".recipe-card")).toContainText("Tomato Rice");
   reads = 0;
   await page.getByRole("textbox", { name: "Dinner request", exact: true }).fill("dairy-free dinner without peanut");
   await page.getByRole("button", { name: /^(Find my dinner|Update dinner ideas)$/, exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("Temporary test outage");
+  await expect(outage).toContainText("Temporary test outage");
   await expect(page.locator(".recipe-card")).not.toHaveCount(0);
   for (const title of ["Cheese Pasta", "Peanut Noodles"]) await expect(page.locator(".recipe-card").filter({ hasText: title })).toHaveCount(0);
 });
@@ -720,7 +728,8 @@ test("oversized dinner refinements preserve the draft and choices until correcte
   const oversized = "a comforting dinner. ".repeat(10) + "without rice";
   await input.fill(oversized);
   await expect(input).toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByRole("alert")).toContainText("Keep dinner refinements to 200 characters");
+  const refinementError = page.getByRole("region", { name: "Ask Chef", exact: true }).getByRole("alert");
+  await expect(refinementError).toContainText("Keep dinner refinements to 200 characters");
   await expect(page.getByRole("button", { name: "Update dinner ideas", exact: true })).toBeDisabled();
   await input.press("Control+Enter");
   await expect(input).toHaveValue(oversized);
@@ -730,7 +739,7 @@ test("oversized dinner refinements preserve the draft and choices until correcte
   expect(corrected.length).toBe(200);
   await input.fill(corrected);
   await expect(input).toHaveAttribute("aria-invalid", "false");
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(refinementError).toHaveCount(0);
   const response = page.waitForResponse(r => r.url().endsWith("/api/chef") && r.request().method() === "POST");
   await page.getByRole("button", { name: "Update dinner ideas", exact: true }).click();
   const result = await response;

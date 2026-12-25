@@ -2,7 +2,7 @@ import { test, expect, type APIRequestContext, type Page, type TestInfo } from "
 import type { KitchenDocument, KitchenState, PlannedMeal } from "../../app/lib/kitchen-types";
 import type { Recipe } from "../../app/lib/recipe-types";
 import { isKitchenWrite } from "./kitchen-requests";
-import { openPantryIngredientManagement, choosePantryLocation, expectPantryLocation, openPantryAdd, openSpiceChecklist } from "./pantry-helpers";
+import { openPantry, openPantryIngredientManagement, choosePantryLocation, expectPantryLocation, openPantryAdd, openSpiceChecklist } from "./pantry-helpers";
 
 const TODAY = "2026-10-22";
 const empty = (): KitchenState => ({ schemaVersion: 2, pantry: [], meals: {}, shoppingChecked: {}, migratedLegacy: true });
@@ -22,12 +22,6 @@ async function save(request: APIRequestContext, value: KitchenState) {
 }
 async function navigate(page: Page, name: string) {
   await page.locator(".side-nav, .mobile-nav").getByRole("button", { name: new RegExp(name) }).filter({ visible: true }).first().click();
-}
-async function openPantry(page: Page) {
-  await page.goto("/");
-  await navigate(page, "Pantry");
-  await expect(page.getByRole("heading", { name: "Your pantry", exact: true })).toBeVisible();
-  await expect(page.locator(".save-indicator")).toHaveText("Saved");
 }
 function ingredient(page: Page, name: string) {
   return page.getByRole("button", { name: `Use ${name} tonight`, exact: true });

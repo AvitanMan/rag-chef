@@ -1,3 +1,4 @@
+import { kitchenBackup } from "./app-alerts";
 import { test, expect, type Page } from "@playwright/test";
 import type { KitchenState } from "../../app/lib/kitchen-types";
 import { openPantryAdd } from "./pantry-helpers";
@@ -56,16 +57,17 @@ for (const lateFailure of [false, true]) {
     });
     await page.goto("/"); await page.getByRole("button", { name: "Settings", exact: true }).click();
     const backup = (count: number) => Buffer.from(JSON.stringify({ backupVersion: 1, exportedAt: "2026-11-01T12:00:00.000Z", state: { ...empty(), pantry: Array.from({ length: count }, (_, i) => ({ id: `stock-${i}`, name: `food ${i}`, measure: "1" })) } }));
-    const file = page.getByLabel("Restore backup file", { exact: true });
+    const section = kitchenBackup(page);
+    const file = section.getByLabel("Restore backup file", { exact: true });
     await file.setInputFiles({ name: "slow.json", mimeType: "application/json", buffer: backup(1) });
     await file.setInputFiles({ name: "latest.json", mimeType: "application/json", buffer: backup(2) });
-    const preview = page.getByRole("region", { name: "Backup preview", exact: true });
+    const preview = section.getByRole("region", { name: "Backup preview", exact: true });
     await expect(preview).toContainText("Backup: 2 pantry rows");
     await preview.getByRole("checkbox").check();
     await page.evaluate(async fail => { await (window as unknown as { finishBackupRead: (fail: boolean) => Promise<void> }).finishBackupRead(fail); }, lateFailure);
     await expect(preview).toContainText("Backup: 2 pantry rows");
     await expect(preview.getByRole("button", { name: "Replace kitchen with backup", exact: true })).toBeEnabled();
-    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(section.getByRole("alert")).toHaveCount(0);
     await preview.getByRole("button", { name: "Replace kitchen with backup", exact: true }).click();
     await expect.poll(async () => (await (await request.get("/api/kitchen")).json()).state.pantry.length).toBe(2);
   });
