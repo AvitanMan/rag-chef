@@ -1,5 +1,5 @@
 import type { KitchenState, PantryLocation, PantryStock, ShoppingPurchase } from "./kitchen-types";
-import { buildShoppingList, parseMeasure, type ShoppingItem } from "./quantities";
+import { buildShoppingList, CHICKPEA_CHOICE_ROW, parseMeasure, parseStockMeasure, type ShoppingItem } from "./quantities";
 import { addDateDays } from "./kitchen-state";
 import { measureInputProblem, pantryLocationInputProblem } from "./kitchen-validation";
 
@@ -19,15 +19,24 @@ export function shoppingForWeek(state: KitchenState, week: string, today: string
 
 export function unappliedBoughtItems(state: KitchenState, items: ShoppingItem[]): ShoppingItem[] {
   const applied = new Set(state.shoppingPurchases?.flatMap((purchase) => purchase.items.map((item) => purchaseIdentity(item.key, item.cycleId))));
-  return items.filter((item) => state.shoppingChecked[item.key] && !applied.has(purchaseIdentity(item.key, state.shoppingCycles?.[item.key])));
+  return items.filter((item) => state.shoppingChecked[item.key]
+    && !item.sources.some(source => source.citrusReview?.status === "check" || source.chickpeaReview && !source.chickpeaReview.form)
+    && !applied.has(purchaseIdentity(item.key, state.shoppingCycles?.[item.key])));
 }
 
 function purchaseIdentity(key: string, cycleId?: string): string {
   return JSON.stringify([key, cycleId ?? null]);
 }
 
+export function canUndoShoppingCheck(state: Pick<KitchenState, "shoppingChecked" | "shoppingCycles" | "shoppingPurchases">, key: string, cycleId: string): boolean {
+  return state.shoppingChecked[key] === true && state.shoppingCycles?.[key] === cycleId
+    && !state.shoppingPurchases?.some(purchase => purchase.items.some(item => item.key === key && item.cycleId === cycleId));
+}
+
 /** Retried events keep their identity; marking an item bought again starts a new purchase. */
 export function setShoppingItemBought(state: KitchenState, key: string, bought: boolean, cycleId: string): KitchenState {
+  // Pending choices are actions for one dinner. Stale checkbox events cannot buy them.
+  if (bought && key.slice(key.indexOf(":") + 1).startsWith(`["${CHICKPEA_CHOICE_ROW}",`)) return state;
   if (Boolean(state.shoppingChecked[key]) === bought) return state;
   return { ...state, shoppingChecked: { ...state.shoppingChecked, [key]: bought },
     ...(bought ? { shoppingCycles: { ...state.shoppingCycles, [key]: cycleId } } : {}) };
@@ -83,9 +92,10 @@ export function applyBoughtItems(state: KitchenState, week: string, today: strin
 }
 
 function sameStock(current: PantryStock | undefined, original: PantryStock): boolean {
-  if (!current || current.name !== original.name || current.useBy !== original.useBy || current.location !== original.location) return false;
+  if (!current || current.name !== original.name || current.useBy !== original.useBy || current.location !== original.location
+    || (current.zestedCount ?? 0) !== (original.zestedCount ?? 0)) return false;
   if (current.measure === original.measure) return true;
-  const amount = parseMeasure(current.measure), purchased = parseMeasure(original.measure);
+  const amount = parseStockMeasure(current.name, current.measure), purchased = parseStockMeasure(original.name, original.measure);
   // Cooking undo can normalize units. Unknown notes must still match verbatim.
   return Boolean(amount && purchased && amount.dimension === purchased.dimension && amount.unit === purchased.unit
     && amount.quantity === purchased.quantity);
@@ -94,7 +104,11 @@ function sameStock(current: PantryStock | undefined, original: PantryStock): boo
 export function purchaseUndoProblem(state: KitchenState, purchase: ShoppingPurchase): string {
   const recorded = state.shoppingPurchases?.find((item) => item.id === purchase.id);
   if (!recorded) return "This purchase has already been undone.";
-  if (recorded.items.some((item) => !sameStock(state.pantry.find((stock) => stock.id === item.pantry.id), item.pantry))) return "Purchased stock has been edited, removed or used. Adjust it in Pantry to keep later changes.";
+  // Using loose fruit leaves the purchase's unknown amount text unchanged.
+  const usedUncounted = new Set(Object.values(state.meals).flatMap(meal =>
+    meal.completion?.deductions.filter(row => row.fruitUsed !== undefined).map(row => row.pantryId) ?? []));
+  if (recorded.items.some((item) => usedUncounted.has(item.pantry.id)
+    || !sameStock(state.pantry.find((stock) => stock.id === item.pantry.id), item.pantry))) return "Purchased stock has been edited, removed or used. Adjust it in Pantry to keep later changes.";
   return "";
 }
 

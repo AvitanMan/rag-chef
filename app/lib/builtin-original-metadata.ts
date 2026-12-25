@@ -1,4 +1,5 @@
-import { DEMO_RECIPES, DEMO_SOURCE } from "./demo-recipes";
+import { DEMO_SOURCE } from "./demo-recipes";
+import { exactBundledOriginal } from "./everyday-collection";
 import type { Recipe, RecipeMetadata } from "./recipe-types";
 
 // New bundled recipes need an explicit appliance entry; never assume stovetop.
@@ -16,29 +17,15 @@ const ORIGINAL_EQUIPMENT: Record<string, readonly string[]> = {
   "everyday-tomato-eggs-toast": ["stovetop"],
 };
 
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value)
-    .sort(([a], [b]) => a.localeCompare(b, "en"))
-    .map(([key, entry]) => [key, canonical(entry)]));
-  return value;
-}
-
 /** Authored appliance/classification facts only, bound to the complete bundled content.
  * This does not grant a curated-dinner badge, certify diets, or estimate total time.
  * The catalog joins attribution from its source record, so normalize that known
  * storage representation as well as the catalog ID before comparing all fields.
  */
 export function builtinOriginalMetadata(recipe: Recipe, contentHash: string): RecipeMetadata | undefined {
-  if (!/^[a-f0-9]{64}$/.test(contentHash)) return undefined;
-  const original = DEMO_RECIPES.find(item => recipe.id === `${DEMO_SOURCE.id}:${item.id}`);
+  if (!/^[a-f0-9]{64}$/.test(contentHash) || recipe.source.url !== DEMO_SOURCE.url) return undefined;
+  const original = exactBundledOriginal(recipe);
   if (!original) return undefined;
-  const expected: Recipe = { ...original, id: recipe.id, source: {
-    name: DEMO_SOURCE.name, url: DEMO_SOURCE.url,
-    licenseId: DEMO_SOURCE.licenseId, licenseUrl: DEMO_SOURCE.licenseUrl!,
-    attributionText: DEMO_SOURCE.attributionText!,
-  } };
-  if (JSON.stringify(canonical(recipe)) !== JSON.stringify(canonical(expected))) return undefined;
 
   const equipment = ORIGINAL_EQUIPMENT[original.id];
   if (!equipment) return undefined;

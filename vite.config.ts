@@ -26,6 +26,7 @@ export default defineConfig(async () => {
     cacheDir: process.env.RAG_CHEF_TEST_VITE_CACHE_DIR,
     server: {
       port: 3000,
+      strictPort: true,
       // Vite 8's agent-default console forwarding can recursively reject when
       // its HMR socket is unavailable. Keep errors in the browser console and
       // Vinext overlay instead of forwarding them through that socket.
@@ -40,6 +41,7 @@ export default defineConfig(async () => {
         config: localBindingConfig,
         auxiliaryWorkers: [
           { configPath: "./wrangler.catalog.jsonc", viteEnvironment: { name: "catalog" } },
+          { configPath: "./wrangler.kitchen.jsonc", viteEnvironment: { name: "kitchen" } },
           { configPath: "./wrangler.chef.jsonc", viteEnvironment: { name: "chef" } },
         ],
       }),

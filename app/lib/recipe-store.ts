@@ -3,7 +3,7 @@ import { builtinOriginalMetadata } from "./builtin-original-metadata";
 import { hostedMode, householdSetting, initializeHouseholdRuntime } from "./household";
 import { catalogJobWriteGuard } from "./catalog-job-store";
 import type { CatalogJobFence, CatalogJobSqlGuard } from "./catalog-job-types";
-import { cookingStepText, isCookingMethodHeading } from "./recipe-instructions";
+import { defaultInstructionTitle, instructionSections } from "./recipe-instructions";
 import { RECIPE_EMBEDDING_KIND, RECIPE_STEP_EMBEDDING_KIND, isValidEmbeddingVector } from "./recipe-embeddings";
 import type {
   RecipeEmbeddingRecord,
@@ -940,49 +940,10 @@ function assertApprovedSource(
   }
 }
 
-type InstructionSection = { title: string | null; steps: string[] };
-
-function normalizeInstructionSections(recipe: Recipe): InstructionSection[] {
-  const sections: InstructionSection[] = [];
-  let current: InstructionSection = {
-    title: defaultInstructionTitle(recipe.title),
-    steps: [],
-  };
-
-  for (const raw of recipe.instructions) {
-    const step = cookingStepText(raw);
-    if (!step || /^(?:step\s*#?\s*\d+|instructions?|directions?)\s*[:.)-]?$/i.test(step)) {
-      continue;
-    }
-    if (isCookingMethodHeading(step)) {
-      if (current.steps.length > 0) sections.push(current);
-      current = { title: instructionHeading(step), steps: [] };
-    } else {
-      current.steps.push(step);
-    }
-  }
-  if (current.steps.length > 0) sections.push(current);
-  return sections.length > 0
-    ? sections
-    : [{ title: defaultInstructionTitle(recipe.title), steps: [] }];
-}
-
-function defaultInstructionTitle(title: string): string {
-  const value = title.toLowerCase();
-  if (/instant pot|pressure cooker/.test(value)) return "Instant Pot";
-  if (/slow cooker|crockpot/.test(value)) return "Slow cooker";
-  if (/air fryer/.test(value)) return "Air fryer";
-  return "Main method";
-}
-
-function instructionHeading(value: string): string {
-  return (
-    value
-      .trim()
-      .replace(/:$/, "")
-      .replace(/\s+(?:instructions?|directions?)$/i, "")
-      .trim() || "Alternate method"
-  );
+function normalizeInstructionSections(recipe: Recipe) {
+  const sections = instructionSections(recipe);
+  // The catalog keeps an empty section even when there are no displayable steps.
+  return sections.length ? sections : [{ title: defaultInstructionTitle(recipe.title), steps: [] }];
 }
 
 function reconstructInstructions(

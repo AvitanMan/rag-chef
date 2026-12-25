@@ -45,6 +45,8 @@ export function placePlannedDinner(state: KitchenState, date: string, recipe: Re
   const fresh = createPlannedMeal(date, recipe, true, { amounts: state.personalRecipeAmounts?.[recipe.id], contentHash });
   const meal = template ? { ...structuredClone(template), id: fresh.id, date, locked: false, status: "planned" as const } : fresh;
   delete meal.completion;
+  delete meal.citrusChoices;
+  delete meal.chickpeaChoices;
   return { ...state, meals: { ...state.meals, [date]: meal } };
 }
 

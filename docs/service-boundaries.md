@@ -5,8 +5,8 @@ Kitchen command retries. Stage 4 moved Catalog reads and background recipe work
 to a private Catalog Worker. Stage 5 moves Chef orchestration, model requests and
 connection checks to a private Chef Worker. Stage 6 adds shared provider admission,
 household request limits, correlated timings and release compatibility checks.
-All three Workers use the same D1 database; kitchen transactions remain in the
-application Worker. Apply all migrations through `0010_reviewed_plan_catalog_revision.sql` before
+A private Kitchen Worker now owns kitchen reads, writes, previews and Apply. All four Workers
+share D1 so the reviewed save and purchase receipt can commit in one transaction. Apply all migrations through `0010_reviewed_plan_catalog_revision.sql` before
 starting the new runtime. Hosted identity is described in
 [hosted households](hosted-households.md).
 
@@ -18,8 +18,12 @@ flowchart LR
   Chef -->|CATALOG| Catalog
   App -->|CATALOG_TASKS| Queue[Catalog job queue]
   Queue --> Catalog
-  App -->|Kitchen writes and authorization| DB[(Shared D1)]
-  Chef -->|Kitchen reads and admission| DB
+  App -->|KITCHEN| Kitchen[Private Kitchen Worker]
+  Chef -->|KITCHEN: KitchenReader| Kitchen
+  Kitchen -->|CATALOG| Catalog
+  Kitchen -->|Revision and receipt transaction| DB[(Shared D1)]
+  App -->|Session and operator access| DB
+  Chef -->|Authorization and admission| DB
   Catalog -->|Recipes, jobs and admission| DB
   Chef --> Models[Generation and verification]
   Catalog --> Embeddings[Local embeddings]
@@ -30,7 +34,7 @@ flowchart LR
 | Boundary | Owns | Entry point |
 | --- | --- | --- |
 | HTTP routes | Authentication, bounded request parsing, status codes and response headers | `app/api/**/route.ts` |
-| Kitchen | Validated kitchen snapshots and typed edits to pantry, dinners, purchases and preferences | `app/lib/kitchen-service.ts` |
+| Kitchen | Validated kitchen snapshots and typed edits, weekly shopping previews, reviewed saves and command receipts | `worker/kitchen.ts`, `app/lib/kitchen-service.ts` |
 | Catalog reads | Approved source policy, recipe versions and retrieval through the private service binding | `app/lib/catalog-read-service.ts` |
 | Catalog jobs | Reviewed imports, starter recipes, source sync and embedding refresh | `app/lib/catalog-job-executor.ts`, `app/lib/catalog-job-runner.ts` |
 | Catalog repository | Recipe, source and metadata persistence, with fenced background writes | `app/lib/catalog-service.ts`, `app/lib/recipe-store.ts` |
@@ -42,8 +46,10 @@ flowchart LR
 Routes call application services. Chef receives a read-only Kitchen port, a
 read-only Catalog port and a model transport. It cannot save kitchen state or
 import recipes. Service factories accept injected ports so their behavior can
-be tested without Worker bindings. The default Kitchen instance composes its D1
-adapter. Application Catalog reads use the `CATALOG` service binding; the Catalog
+be tested without Worker bindings. The gateway authenticates requests and coordinates Plan chat. Its private `KITCHEN`
+binding forwards authorized household operations. Kitchen composes its D1 adapter and
+uses `CATALOG` for recipe-dependent reviews. Chef reads through the same service’s
+read-only `KitchenReader` entrypoint. Application Catalog reads use the `CATALOG` service binding; the Catalog
 Worker composes its local read adapter. Application Chef and readiness routes
 forward through `CHEF`; the Chef Worker composes the orchestration ports and uses
 its own `CATALOG` binding. Metadata review remains synchronous.
@@ -87,7 +93,7 @@ partially save pantry changes or receipts. The reducer's permission check is
 an early guard; the repository remains authoritative. No-op results also have
 receipts and require the original revision to still be current.
 
-For **Fill empty days**, the gateway recomputes the reviewed selection from the
+For **Fill empty days**, Kitchen recomputes the reviewed selection from the
 current kitchen and approved catalog. Apply checks the catalog revision in the
 same transaction that records the command receipt and saves the dinners.
 
@@ -166,10 +172,10 @@ transaction/recovery design.
 The application Worker binds `CATALOG` to the private `rag-chef-catalog` Worker
 and publishes job IDs through `CATALOG_TASKS` to `rag-chef-catalog-jobs`.
 `wrangler.catalog.jsonc` declares the consumer and a recovery cron. Its public
-Workers.dev and preview URLs are disabled. Configure all three `DB` bindings to
+Workers.dev and preview URLs are disabled. Configure all four `DB` bindings to
 the same intended D1 database. The checked-in identifiers are placeholders; these
 changes do not deploy or provision resources. Local development/build tools load
-all three Workers, and `pnpm start` runs their generated Wrangler configurations.
+all four Workers, and `pnpm start` runs their generated Wrangler configurations.
 
 The application gateway authenticates requests before calling the private read
 service. Catalog reads have a bounded deadline and return an unavailable error
@@ -265,7 +271,7 @@ was being prepared. Chef has no kitchen mutation or recipe-import capability in
 its application ports. This is a code boundary: the shared D1 binding is not a
 separate database with restricted database credentials.
 
-Configure the same hosted mode and source allowlist across the gateway, Chef and
+Configure the same hosted mode and source allowlist across the gateway, Kitchen, Chef and
 Catalog. Private service requests check policy compatibility rather than silently
 using a different source scope. Missing service bindings fail closed in Worker
 runtimes. Hosted Chef still produces deterministic/catalog answers and never
@@ -275,7 +281,7 @@ Generation and verification configuration belongs to Chef: `OLLAMA_BASE_URL`,
 `OLLAMA_CHAT_MODEL`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`, and Chef
 retrieval/deadline tuning. Catalog needs its own embedding endpoint/model settings
 for local semantic retrieval and indexing; it does not need the OpenAI generation
-key. Keep non-secret `OLLAMA_EMBED_MODEL` identical on all three Workers: the
+key. Keep non-secret `OLLAMA_EMBED_MODEL` identical on all four Workers: the
 gateway still selects the recipe-search model even though it does not call the
 provider. Keep embedding endpoints consistent with the readiness checks.
 The application gateway does not make model calls. Local development can
@@ -295,7 +301,7 @@ the checked-in compatibility date. Chef generation is not queued as background
 work. Model connection checks run in Chef so the
 Settings connection test observes the runtime that actually holds model settings.
 
-Keep all three `DB` bindings consistent, apply migrations once to that database,
+Keep all four `DB` bindings consistent, apply migrations once to that database,
 and deploy the private services with the matching application gateway. Stage 6
 requires additive runtime admission and recipe-write receipt migrations through
 `0009_catalog_job_recipe_receipts.sql`. The worker
@@ -354,7 +360,7 @@ Catalog accepts an omitted request version for older clients but rejects an
 explicit unsupported version. Compatibility headers do not prevent old Worker
 code from doing work before its incompatible response is rejected.
 
-The protected `GET /api/admin/services` checks the gateway and both private
+The protected `GET /api/admin/services` checks the gateway and all three private
 Workers without provider calls. It verifies required schema columns and bindings,
 then compares hosted/source policy, admission limits, protocol/controls and
 `SERVICE_RELEASE`. It returns 200 only when all checks agree; otherwise 503.
@@ -378,17 +384,16 @@ guarantee the new controls.
 - Catalog ranking still reads up to 1,000 recipes. The service split does not add
   indexed retrieval, a vector database or public catalog access.
 - Kitchen, command receipts and catalog jobs share D1. This is a deployment split
-  with explicit ports, not separate ownership of database transactions.
-- Chef reads the shared kitchen database to preserve live authorization and
-  staleness checks. Separate databases would need a new authoritative read and
+  with Kitchen as the owner of kitchen and receipt transactions.
+- Chef reads household state through Kitchen. Authorization and admission checks still use shared D1. Separate databases would need a new authoritative read and
   transaction design; the Worker split does not provide database isolation.
 
 ## Verification
 
-`tests/application-services.test.mjs` exercises injected service ports, Kitchen
+`tests/integration/source/application-services.test.mjs` exercises injected service ports, Kitchen
 compare-and-swap races, hosted profile restrictions, Chef's hosted/no-model and
 stale-context paths, lexical constraints, and a stalled provider response body.
-`tests/kitchen-commands.test.mjs` covers stale revisions and dinner IDs, protected
+`tests/unit/kitchen-commands.test.mjs` covers stale revisions and dinner IDs, protected
 meals, deterministic replay, receipt undo and atomic pantry validation. The
 existing source, SQL and browser suites continue to exercise the real adapters
 and UI, including a stale Plan dialog after another tab replaces the dinner.
@@ -400,7 +405,7 @@ stale-worker rejection, source-policy changes and partial embedding persistence.
 Admission tests cover atomic cross-isolate capacity, household window races,
 permits held through streamed bodies, abort/deadline release, hosted zero model
 I/O and fail-closed provider boundaries.
-The disposable runtime checks run all three Workers and exercise the private
+The disposable runtime checks run all four Workers and exercise the private
 Catalog binding/queue, Chef forwarding, readiness and hosted restrictions.
 
 Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`,

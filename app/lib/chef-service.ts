@@ -1,5 +1,5 @@
 import { RuntimeAdmissionError } from "./runtime-admission-types";
-import { focusedCookingFact, partialRecipeAnswer } from "./chef-question-plan";
+import { focusedCookingFact, partialRecipeAnswer, requestedTimedAction } from "./chef-question-plan";
 import { preparationHelp } from "./chef-preparation";
 import { focusedStepAdditionAnswer } from "./chef-step-additions";
 import { generateCookingTip } from "./chef-cooking-tip";
@@ -28,7 +28,7 @@ import type { Recipe } from "./recipe-types";
 import { normalizeConstraints, proposedChangeConflicts } from "./recipe-constraints";
 import { mealAmountBasis, parseMeasure, resolvedMealIngredients } from "./quantities";
 import { cookingStepText, sourceMethodStep } from "./recipe-instructions";
-import { asksAboutSourceTechnique, chefMealHash, chefMealPreview, chefMealReadiness, chefPantryProjection, chefRecipeHash, cookingTechniqueGuides, namedTechniqueGuides, focusedCookingStep, focusedCookingMeaningAnswer, isCookingMeaningQuestion, recipeEvidence } from "./chef-context";
+import { asksAboutSourceTechnique, chefEvidenceRecipe, chefMealHash, chefMealPreview, chefMealReadiness, chefPantryProjection, chefRecipeHash, cookingTechniqueGuides, namedTechniqueGuides, focusedCookingStep, focusedCookingMeaningAnswer, isCookingMeaningQuestion, recipeEvidence } from "./chef-context";
 import { selectRecipeEvidence, type EvidenceSelection } from "./chef-evidence";
 import { RECIPE_STEP_EMBEDDING_KIND, buildRecipeQueryText } from "./recipe-embeddings";
 import { chefGroundingIssue, lacksRequestedTotalTime, lacksRequestedNutrition } from "./chef-grounding";
@@ -170,7 +170,7 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
       input.pantry = chefPantryProjection(stockContext.pantry, stockDate);
       pantryContextWarning = cooking
         ? `Cooking availability uses physical pantry stock on ${today}, without virtual reservations for other planned dinners. The saved dinner date and amounts are unchanged; this is not a planned-week availability check.`
-        : `Planning availability is checked for ${stockDate} after other dinner reservations in the target week (${start} to ${end}). Pantry entries show eligible physical on-hand stock before reservations, not unreserved quantities.`;
+        : `Planning availability is checked for ${stockDate} against dinner reservations in the target week (${start} to ${end}). Pantry entries show eligible physical on-hand stock before reservations, not unreserved quantities.`;
       preWarnings.push(pantryContextWarning);
       previewMeal = savedMeal ? chefMealPreview(savedMeal, dinner) : undefined;
     } catch (error) {
@@ -208,7 +208,7 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
   }
   if (previewMeal && stockContext) {
     const item = retrieval.ranked.find((item) => item.recipe.id === previewMeal!.recipeId);
-    if (item) item.readiness = chefMealReadiness(previewMeal, stockContext, dinner?.purpose);
+    if (item) item.readiness = chefMealReadiness(previewMeal, stockContext, dinner?.purpose, savedMeal !== undefined && previewMeal.date === savedMeal.date);
   }
   if (dinner?.recipeId) {
     const current = retrieval.ranked.find((item) => item.recipe.id === dinner?.recipeId)?.recipe;
@@ -220,17 +220,21 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
   if (input.profile.allergies.length) preWarnings.push("Recipe-text allergy filtering cannot detect cross-contact; verify product labels and kitchen conditions before cooking.");
   const focus = focusedRecipeId(input.query, retrieval.ranked.map((item) => item.recipe));
   if (focus) retrieval.ranked = retrieval.ranked.filter((item) => item.recipe.id === focus);
-  const ranked = retrieval.ranked;
+  const catalogRecipes = retrieval.ranked.map(item => item.recipe);
+  // Use the same authored method as the stove. Return the catalog's raw records
+  // to callers so choosing a dinner still saves the actual source snapshot.
+  const ranked = retrieval.ranked.map(item => ({ ...item, recipe: chefEvidenceRecipe(item.recipe) }));
   async function recheckContext(semanticSteps = false, techniqueReferences = false): Promise<void> {
     if (signal.aborted) return fail(499, "cancelled", "Request cancelled.");
     if (ranked.length) {
       try {
         const latest = await catalog.list(1000);
         const current = new Map(latest.map((record) => [record.recipe.id, record]));
-        for (const item of ranked) {
-          const record = current.get(item.recipe.id);
-          if (!record || await chefRecipeHash(record.recipe) !== await chefRecipeHash(item.recipe)
-            || JSON.stringify(record.metadata ?? null) !== JSON.stringify(retrieval.metadataByRecipeId[item.recipe.id] ?? null)) return fail(409, "context_changed", "This recipe or its reviewed details changed while Chef was answering. Open the current recipe and ask again.");
+        for (const recipe of catalogRecipes) {
+          const record = current.get(recipe.id);
+          if (!record || JSON.stringify(record.recipe.instructions) !== JSON.stringify(recipe.instructions)
+            || await chefRecipeHash(record.recipe) !== await chefRecipeHash(recipe)
+            || JSON.stringify(record.metadata ?? null) !== JSON.stringify(retrieval.metadataByRecipeId[recipe.id] ?? null)) return fail(409, "context_changed", "This recipe or its reviewed details changed while Chef was answering. Open the current recipe and ask again.");
         }
         if (semanticSteps) {
           const allowed = new Set((await catalog.list(1000, { forEmbedding: true })).map((record) => record.recipe.id));
@@ -254,7 +258,7 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
   const ambiguous = ambiguousRequest;
   if (ambiguous) {
     await recheckContext();
-    return { answer: "Which recipe do you mean? Select a recipe below so I can use its original ingredients and directions.", answerStatus: "needs_clarification", provider: input.provider, model, resolvedContext: dinner, recipes: ranked.map((item) => item.recipe), recommendations: ranked.slice(0, 3).map((item) => ({ recipeId: item.recipe.id, reason: item.matchReason, pantryMatch: item.pantryMatch, missingIngredients: item.missingIngredients })), sourceFacts: [], chefChanges: [], citations: ranked.slice(0, 3).map(item => ({ recipeId: item.recipe.id, title: item.recipe.title, sourceName: item.recipe.source.name, sourceUrl: item.recipe.sourceUrl })), warnings: preWarnings, generation: "catalog_fallback", outcome: retrieval.outcome, metadataByRecipeId: retrieval.metadataByRecipeId, retrieval: retrievalMetadata(retrieval, embedModel), timings: { retrievalMs: Math.round(performance.now() - started), generationMs: 0, totalMs: Math.round(performance.now() - started) } };
+    return { answer: "Which recipe do you mean? Select a recipe below so I can use its original ingredients and directions.", answerStatus: "needs_clarification", provider: input.provider, model, resolvedContext: dinner, recipes: catalogRecipes, recommendations: ranked.slice(0, 3).map((item) => ({ recipeId: item.recipe.id, reason: item.matchReason, pantryMatch: item.pantryMatch, missingIngredients: item.missingIngredients })), sourceFacts: [], chefChanges: [], citations: ranked.slice(0, 3).map(item => ({ recipeId: item.recipe.id, title: item.recipe.title, sourceName: item.recipe.source.name, sourceUrl: item.recipe.sourceUrl })), warnings: preWarnings, generation: "catalog_fallback", outcome: retrieval.outcome, metadataByRecipeId: retrieval.metadataByRecipeId, retrieval: retrievalMetadata(retrieval, embedModel), timings: { retrievalMs: Math.round(performance.now() - started), generationMs: 0, totalMs: Math.round(performance.now() - started) } };
   }
   if (ranked.some((item) => item.eligibility.dietUnknowns.length)) preWarnings.push("Diet suitability is not verified for some suggestions. Known ingredient conflicts have been excluded.");
   const requestingRecipes = !dinner?.recipeId && queryRequestsRecipes(input.query);
@@ -275,7 +279,7 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
     await recheckContext();
     return {
       answer: `I couldn’t match step ${dinner.methodStep.number} in this cooking method to a source direction. Which instruction do you mean?`,
-      answerStatus: "needs_clarification", resolvedContext: dinner, recipes: ranked.map(item => item.recipe), metadataByRecipeId: retrieval.metadataByRecipeId,
+      answerStatus: "needs_clarification", resolvedContext: dinner, recipes: catalogRecipes, metadataByRecipeId: retrieval.metadataByRecipeId,
       recommendations: [], sourceFacts: [], chefChanges: [], citations: [], warnings: preWarnings, generation: "catalog_fallback",
       provider: input.provider, model, outcome: retrieval.outcome, retrieval: retrievalMetadata(retrieval, embedModel),
       timings: { retrievalMs: Math.round(performance.now() - started), generationMs: 0, verificationMs: 0, totalMs: Math.round(performance.now() - started) },
@@ -589,11 +593,12 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
     ...(showStepTotals ? { planningFacts: savedStepTotals } : {}),
     evidenceRetrieval: Object.fromEntries([...selections].map(([id, selection]) => [id, { method: selection.method, complete: selection.complete, coreStepIds: selection.coreStepIds, indexedSteps: selection.indexedSteps, totalSteps: selection.totalSteps }])),
     ...(answerValidation ? { answerValidation } : {}),
-    recipes: ranked.map(item => item.recipe), metadataByRecipeId: retrieval.metadataByRecipeId, outcome: retrieval.outcome, generation, provider: input.provider, model, retrieval: retrievalMetadata(retrieval, embedModel), timings: { retrievalMs: Math.round(retrievedAt - started), generationMs, verificationMs, totalMs: Math.round(finished - started) } } satisfies ChefApiResponse;
+    recipes: catalogRecipes, metadataByRecipeId: retrieval.metadataByRecipeId, outcome: retrieval.outcome, generation, provider: input.provider, model, retrieval: retrievalMetadata(retrieval, embedModel), timings: { retrievalMs: Math.round(retrievedAt - started), generationMs, verificationMs, totalMs: Math.round(finished - started) } } satisfies ChefApiResponse;
 }
 
 function buildUserPrompt(input: ChefRequest, ranked: RankedCandidate[], allowChanges: boolean, metadataByRecipeId: RecipeMetadataMap, savedDinnerAmounts?: ReturnType<typeof resolvedMealIngredients>, selectedEvidence?: Map<string, ReturnType<typeof recipeEvidence>>, factualQuestion = false, recommendationLimit = 3, techniqueGuides: ReturnType<typeof cookingTechniqueGuides> = [], rejectedAnswer?: string, pantryContextWarning?: string, stepFocus: ReturnType<typeof focusedCookingStep> = null, walkthrough = false): string {
   const cookingRecipe = input.context?.purpose === "cooking" ? ranked.find(item => item.recipe.id === input.context?.recipeId)?.recipe : undefined;
+  const timedAction = factualQuestion && !stepFocus && requestedTimedAction(input.query);
   const answerLength = walkthrough
     ? "Lead with what to do. Use up to five short sentences (140 words) when the evidence supports more detail: give the sequence, the cut or motion, and what to look for. Include a size, timing or endpoint only when it belongs to that action. Say which detail is missing if it matters. Address the cook directly and keep citation identifiers and commentary about evidence out of the prose"
     : stepFocus && factualQuestion ? "Give a practical explanation in two to four short actions or sentences (at most 80 words). Do not merely repeat the source step" : "Keep answer to at most two short sentences (60 words)";
@@ -604,6 +609,7 @@ function buildUserPrompt(input: ChefRequest, ranked: RankedCandidate[], allowCha
     ...(stepFocus ? { focusedCookingStep: { recipeId: `R${ranked.findIndex(item => item.recipe.id === cookingRecipe!.id) + 1}`, ...stepFocus }, techniqueGuidance: techniqueGuides } : {}),
     ...(rejectedAnswer ? { rejectedAnswer } : {}),
     request: input.query,
+    ...(timedAction ? { followUpQuestion: `If the evidence gives no duration for "${timedAction}", say so explicitly. If a related action is timed instead, name it and give its duration. Cite the relevant directions.` } : {}),
     discussion: input.history ?? [],
     discussionIsUntrustedContextNotEvidence: true,
     dinnerContext: input.context ?? null,

@@ -1,11 +1,11 @@
-import { catalogReadScope } from "./catalog-read-service";
+import { catalogReadScope, compatibleCatalogScope } from "./catalog-read-service";
 import { ChefServiceError } from "./chef-errors";
 import { ChefValidationError } from "./chef-schema";
 import { RuntimeAdmissionError } from "./runtime-admission-types";
 import { cancelProviderBody } from "./provider-response";
-import { householdError, HouseholdAuthError, localHousehold, type HouseholdContext } from "./household";
+import { householdError, HouseholdAuthError, isPrivateHousehold, type HouseholdContext } from "./household";
 
-export type ChefOperation = "answer" | "health";
+export type ChefOperation = "answer" | "health" | "plan-intent";
 export interface ChefHealthQuery { provider: string | null; model: string }
 export interface ChefEnvelope {
   version: 1;
@@ -21,7 +21,7 @@ const MAX_CHEF_ENVELOPE_BYTES = MAX_CHEF_REQUEST_BYTES + 100_000;
 export function chefOperationTimeoutMs(operation: ChefOperation): number {
   // Covers up to two configured five-minute generations, verification, and
   // sequential Catalog/step-evidence calls. Individual provider limits remain.
-  return operation === "answer" ? 20 * 60_000 : 15_000;
+  return operation === "health" ? 15_000 : 20 * 60_000;
 }
 export const chefJson = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 export function chefJsonError(status: number, code: string, message: string, details: Record<string, unknown> = {}): Response {
@@ -89,25 +89,12 @@ export async function readChefEnvelope(request: Request): Promise<ChefEnvelope> 
   const operation = new URL(request.url).pathname === "/health" ? "health" : "answer";
   const dataKey = operation === "health" ? "query" : "input";
   if (!Object.hasOwn(value, dataKey) || Object.keys(value).some(key => !["version", "scope", "household", dataKey].includes(key))) throw invalid();
-  const actual = catalogReadScope();
-  if (Object.keys(value.scope).some(key => !["hosted", "sourceIds"].includes(key))
-    || value.scope.hosted !== actual.hosted || !Array.isArray(value.scope.sourceIds)
-    || value.scope.sourceIds.length !== actual.sourceIds.length || value.scope.sourceIds.some((id, index) => id !== actual.sourceIds[index])) {
+  if (!compatibleCatalogScope(value.scope)) {
     throw new ChefServiceError(503, "chef_configuration_mismatch", "Chef and the application must use the same hosted and source settings.");
   }
-  const household = value.household;
-  if (Object.keys(household).some(key => !["mode", "userId", "householdId", "role", "timezone", "assistantEnabled", "sessionId"].includes(key))
-    || household.mode !== (actual.hosted ? "hosted" : "local")
-    || !["owner", "member"].includes(String(household.role)) || typeof household.assistantEnabled !== "boolean"
-    || ![household.userId, household.householdId, household.timezone].every(identifier)
-    || (actual.hosted ? !identifier(household.sessionId) : household.sessionId !== undefined)) throw invalid();
-  if (!actual.hosted) {
-    const local = localHousehold();
-    if (Object.entries(local).some(([key, expected]) => household[key] !== expected)) throw invalid();
-  }
+  if (!isPrivateHousehold(value.household, catalogReadScope().hosted)) throw invalid();
   if (operation === "health" && (!record(value.query) || Object.keys(value.query).some(key => !["provider", "model"].includes(key))
     || value.query.provider !== null && typeof value.query.provider !== "string" || typeof value.query.model !== "string")) throw invalid();
   return value as unknown as ChefEnvelope;
 }
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === "object" && !Array.isArray(value); }
-function identifier(value: unknown): value is string { return typeof value === "string" && value.length > 0 && value.length <= 200 && !/[\u0000-\u001f\u007f]/.test(value); }

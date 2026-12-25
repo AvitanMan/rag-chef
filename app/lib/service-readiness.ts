@@ -10,9 +10,9 @@ export async function serviceReadiness(service: ServiceName, bindings?: object):
   const headers = { ...serviceResponseHeaders(), "Cache-Control": "no-store" };
   try {
     const env = (bindings ?? (await import("cloudflare:workers")).env) as Record<string, { fetch?: unknown; send?: unknown } | undefined>;
-    const requiredServices = service === "gateway" ? ["CHEF", "CATALOG"] : service === "chef" ? ["CATALOG"] : [];
+    const requiredServices = { gateway: ["CHEF", "CATALOG", "KITCHEN"], chef: ["CATALOG", "KITCHEN"], kitchen: ["CATALOG"], catalog: [] }[service];
     if (requiredServices.some(name => typeof env[name]?.fetch !== "function")
-      || service !== "chef" && typeof env.CATALOG_TASKS?.send !== "function") throw new Error("Missing service or queue binding");
+      || (service === "gateway" || service === "catalog") && typeof env.CATALOG_TASKS?.send !== "function") throw new Error("Missing service or queue binding");
     const db = await householdDb();
     const checks = service === "catalog"
       ? ["SELECT id,approval_status FROM recipe_sources LIMIT 0", "SELECT id,version FROM recipes LIMIT 0", "SELECT id,lease_token FROM catalog_jobs LIMIT 0"]

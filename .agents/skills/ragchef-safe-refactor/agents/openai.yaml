@@ -1,0 +1,4 @@
+interface:
+  display_name: "RAG Chef Safe Refactor"
+  short_description: "Extract a RAG Chef module and verify behavior"
+  default_prompt: "Use $ragchef-safe-refactor to identify a small extraction and check its behavior with isolated tests."

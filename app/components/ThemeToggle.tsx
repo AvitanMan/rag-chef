@@ -1,5 +1,6 @@
 "use client";
 
+import { KitchenIcon } from "./KitchenIcon";
 import { useSyncExternalStore } from "react";
 
 const KEY = "rag-chef-theme";
@@ -28,5 +29,5 @@ export function ThemeToggle() {
     const next = dark ? "light" : "dark";
     try { localStorage.setItem(KEY, next); } catch { /* The toggle also works for this visit when storage is unavailable. */ }
     applyTheme(next);
-  }}><span aria-hidden="true">{dark ? "☀" : "☾"}</span><span className="theme-toggle-label">{dark ? "Light" : "Dark"}</span></button>;
+  }}><KitchenIcon name={dark ? "sun" : "moon"} /><span className="theme-toggle-label">{dark ? "Light" : "Dark"}</span></button>;
 }

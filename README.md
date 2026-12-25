@@ -106,8 +106,9 @@ flowchart LR
 React/Next.js-compatible app code runs through **Vinext/Vite** and Cloudflare's
 local runtime. A private Catalog Worker handles recipe retrieval and queued
 imports/indexing. A private Chef Worker handles answers, model requests and
-readiness checks. The application Worker owns authentication and kitchen writes.
-All three share D1, and Chef accesses kitchens through a read-only application port. **Drizzle** manages D1 migrations. **Ollama** supplies local models;
+readiness checks. The application gateway handles authentication and coordinates Plan chat. A private Kitchen
+Worker owns kitchen reads, validated changes, and purchase receipts. All four Workers share D1.
+Chef accesses kitchen state through a read-only binding. **Drizzle** manages D1 migrations. **Ollama** supplies local models;
 OpenAI is an optional generation provider. No separate vector database is needed.
 Original recipe text, selected evidence, calculated amounts, and suggested
 adaptations remain distinct; suggestions never silently rewrite saved meals.
@@ -119,7 +120,7 @@ adaptations remain distinct; suggestions never silently rewrite saved meals.
 | Source, SQL, hook, build, and browser tests | Application behavior and recovery contracts |
 | Fresh-installation tests | Setup and dinner selection without AI or a preloaded catalog |
 | 40 synthetic retrieval/claim cases | Independently gated development and held-out retrieval and verification quality |
-| Eight source-answering checks | Answer usefulness, expected uncertainty, and safe withholding reported separately |
+| Eight original grounding checks and six focused cooking checks | Answer usefulness, source gaps, safe withholding, direct step facts, and practical cooking tips |
 | Nine real-model journeys / 24 turns | Recipe follow-ups, constraints, quantities, source scope, and latency |
 
 See the [v0.2.0 evidence summary](docs/release-evidence.md) and
@@ -133,13 +134,15 @@ pnpm typecheck
 pnpm lint
 pnpm test
 pnpm exec playwright install chromium webkit
-pnpm test:e2e
-pnpm test:setup
-pnpm test:smoke
-pnpm test:dev
+pnpm test:pr
 # After creating the collector's Python environment:
 pnpm recipes:test
 ```
+
+`pnpm test:pr` runs a focused browser suite locally. GitHub Actions runs the full
+browser suites, source tests, and built-worker HTTP checks on pushes, pull
+requests, and manual runs. See [Contributing](CONTRIBUTING.md#check-a-change)
+for the test layout and commands.
 
 Tests use disposable databases and original synthetic recipes. Personal kitchen
 state, configuration, and imported recipe runs are not copied into CI.
@@ -149,7 +152,7 @@ state, configuration, and imported recipe runs are not copied into CI.
 - [Operating guide](docs/guide.md): kitchen flows, source import, configuration,
   backups, offline behavior, API routes, and troubleshooting.
 - [Service boundaries](docs/service-boundaries.md): Kitchen, Catalog and Chef
-  interfaces, durable kitchen commands, private Catalog/Chef Workers, background
+  interfaces, durable kitchen commands, private Kitchen, Catalog and Chef Workers, background
   jobs, shared model capacity and household request limits.
 - [Service rollout and rollback](docs/service-rollout.md): matched releases,
   migration and readiness gates, deployment order and recovery.

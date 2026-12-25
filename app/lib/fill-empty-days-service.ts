@@ -8,22 +8,7 @@ import { KitchenConflictError, kitchenService } from "./kitchen-service";
 import { validateKitchenWrite } from "./kitchen-validation";
 import { EMPTY_KITCHEN } from "./kitchen-types";
 import { householdDate } from "./private-storage";
-
-function planningTimezone(input: FillEmptyDaysPreviewRequest, context: HouseholdContext): string {
-  return context.mode === "hosted" ? context.timezone : input.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-}
-
-/** Find the actual change of civil day, including short or long days at a DST transition. */
-function dayExpiresAt(today: string, timezone: string): number {
-  let lower = Math.floor(Date.now() / 1_000);
-  let upper = lower + 48 * 3600;
-  while (lower < upper) {
-    const middle = Math.floor((lower + upper) / 2);
-    if (householdDate(timezone, new Date(middle * 1_000)) === today) lower = middle + 1;
-    else upper = middle;
-  }
-  return upper;
-}
+import { planningTimezone, dayExpiresAt } from "./planning-day";
 
 async function prepare(input: FillEmptyDaysPreviewRequest, context: HouseholdContext, reviewedCatalogRevision?: number) {
   const current = await kitchenService.read(context);

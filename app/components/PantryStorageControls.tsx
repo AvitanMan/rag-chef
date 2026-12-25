@@ -3,15 +3,15 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { PantryLocation, PantryStock } from "../lib/kitchen-types";
 import type { KitchenCommandSender } from "../lib/kitchen-commands";
-import { pantryDraftRows, type PantryInputRow } from "../lib/pantry-input";
-import { pantryLocationLabel, SPICE_RACK_ITEMS, suggestPantryLocation, withPantryLocation, type PantryLocationFilter } from "../lib/pantry-location";
+import { locatedPantryDraft, type PantryDraftLocations, type PantryInputRow } from "../lib/pantry-input";
+import { pantryLocationLabel, SPICE_RACK_ITEMS, withPantryLocation, type PantryLocationFilter } from "../lib/pantry-location";
 import { canonicalIngredient, pantryAmountDetails } from "../lib/quantities";
 import { samePantryBatch, type PantryBatchChange } from "../lib/pantry-browser";
 import { PantryLocationSelect } from "./PantryLocationSelect";
 import { Modal } from "./Modal";
 
 export type { PantryLocationFilter } from "../lib/pantry-location";
-export type PantryDraftLocations = Record<string, PantryLocation | "">;
+export type { PantryDraftLocations };
 
 export function PantryAddForm({ draft, setDraft, draftLocations, setDraftLocation, inputRef, location, pantry, add, error }: {
   draft: string; setDraft: (value: string) => void; inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -23,16 +23,12 @@ export function PantryAddForm({ draft, setDraft, draftLocations, setDraftLocatio
   useEffect(() => {
     if ((!pantry.length || draft || error) && disclosure.current) disclosure.current.open = true;
   }, [pantry.length, draft, error]);
-  const entries = pantryDraftRows(draft);
-  const rows = entries.map(({ row, key }) => {
-    const suggested = location === "all" ? suggestPantryLocation(row.name) : location === "unsorted" ? undefined : location;
-    return withPantryLocation(row, Object.hasOwn(draftLocations, key) ? draftLocations[key] || undefined : suggested);
-  });
+  const entries = locatedPantryDraft(draft, draftLocations, location);
   return <details ref={disclosure} className="pantry-add-disclosure" open={!pantry.length}>
     <summary>Add ingredients</summary>
     <form className="pantry-storage-add" onSubmit={event => {
     event.preventDefault();
-    add(rows);
+    add(entries.map(entry => entry.row));
   }}>
     <div className="add-form">
       <textarea ref={inputRef} value={draft} onChange={event => setDraft(event.target.value)}
@@ -40,13 +36,13 @@ export function PantryAddForm({ draft, setDraft, draftLocations, setDraftLocatio
       <button className="primary-button" type="submit">Add to pantry</button>
     </div>
     <p id="pantry-storage-add-help" className="quantity-note">Ingredient names are enough. Separate them with commas or new lines; amounts and dates are optional. You can also enter “rice: 300 g”. Use “cooked rice” for leftovers.</p>
-    {rows.length > 0 && <fieldset className="pantry-placement-drafts"><legend>{location === "all" ? "Suggested locations · change before adding" : "Where to save these ingredients"}</legend>
-      {rows.map((row, index) => {
+    {entries.length > 0 && <fieldset className="pantry-placement-drafts"><legend>{location === "all" ? "Suggested locations (change before adding)" : "Where to save these ingredients"}</legend>
+      {entries.map(({ key, row }, index) => {
         const elsewhere = [...new Set(pantry.filter(stock => canonicalIngredient(stock.name) === canonicalIngredient(row.name) && stock.location !== row.location).map(stock => pantryLocationLabel(stock.location)))];
-        return <div key={entries[index].key}>
+        return <div key={key}>
           <strong>{row.name || `Ingredient ${index + 1}`}</strong>
           <PantryLocationSelect label={`Location for ingredient ${index + 1}`} value={row.location}
-            onChange={value => setDraftLocation(entries[index].key, value)} />
+            onChange={value => setDraftLocation(key, value)} />
           {elsewhere.length > 0 && <small>Also saved in {elsewhere.join(", ")}. Adding here keeps a separate entry.</small>}
         </div>;
       })}
@@ -70,7 +66,7 @@ export function SpiceRackChecklist({ pantry, today, add, move }: {
         <label><input type="checkbox" checked={stocks.length > 0 || checked.includes(name)} disabled={stocks.length > 0}
           onChange={event => setChecked(current => event.target.checked ? [...current, name] : current.filter(item => item !== name))} />{name}</label>
         {stocks.length > 0 && <small>Saved in {[...new Set(stocks.map(stock => pantryLocationLabel(stock.location)))].join(", ")}
-          {stocks.some(stock => stock.useBy && stock.useBy < today) && <span>Past entered date · review dates in batch details.</span>}
+          {stocks.some(stock => stock.useBy && stock.useBy < today) && <span>Past entered date. Review dates in batch details.</span>}
           {stocks.some(stock => stock.location !== "spice-rack") && <button type="button" className="text-button" aria-label={`Move saved ${name}`} onClick={() => move(stocks)}>Move</button>}</small>}
       </div>;
     })}</div>
@@ -124,9 +120,9 @@ export function PantryMoveDialog({ snapshots, pantry, command, recordChange, clo
           const next = snapshots.find(stock => stock.id === event.target.value) ?? null;
           setSnapshot(next); setLocation(next?.location); setObservedApplied(false);
         }}><option value="">Choose an entry</option>{snapshots.map((stock, index) => <option key={stock.id} value={stock.id}>
-          {index + 1}. {stock.name} · {pantryLocationLabel(stock.location)} · {stock.measure || "Amount unknown"}{stock.useBy ? ` · ${stock.useBy}` : ""}
+          {index + 1}. {stock.name}, {pantryLocationLabel(stock.location)}, {stock.measure || "Amount unknown"}{stock.useBy ? `, ${stock.useBy}` : ""}
         </option>)}</select></label>}
-        {snapshot && <p>{snapshot.name} · {pantryLocationLabel(snapshot.location)} · {snapshot.measure || "Amount unknown"}{snapshot.useBy ? ` · ${snapshot.useBy}` : ""}</p>}
+        {snapshot && <p>{snapshot.name}, {pantryLocationLabel(snapshot.location)}, {snapshot.measure || "Amount unknown"}{snapshot.useBy ? `, ${snapshot.useBy}` : ""}</p>}
         {stale && <div role="alert"><p>{current ? "This entry changed while the move was open. Load the current entry before moving it." : "This entry was removed. Close this dialog; it will not be recreated."}</p>
           {current && <button type="button" className="secondary-button" onClick={() => { setSnapshot({ ...current }); setLocation(current.location); setRequested(null); setSubmitError(""); setObservedApplied(false); recorded.current = false; }}>Load current entry</button>}</div>}
         <PantryLocationSelect label="Move to" value={location} onChange={setLocation} disabled={!snapshot || stale || Boolean(requested)} />

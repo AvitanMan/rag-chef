@@ -2,7 +2,8 @@ import type { Recipe, RecipeSearchOptions } from "./recipe-types";
 import type { PantryStock, PlannedMeal } from "./kitchen-types";
 import type { ChefDinnerContext, PantryItem } from "./chef-schema";
 import { cookingStepText, requestedCookingStep } from "./recipe-instructions";
-import { allocateStockForMeals, mealReadiness, pantryStockEligibility } from "./quantities";
+import { everydayDirections } from "./everyday-collection";
+import { allocateStockForMeals, canonicalIngredient, chickpeaChoiceStock, chickpeaFormOptions, citrusPreparation, formatMeasure, genericCitrusJuiceFromStock, mealReadiness, pantryStockEligibility } from "./quantities";
 
 export type CookingTechniqueGuide = { term: string; explanation: string; sourceName: string; sourceUrl: string; licenseUrl: string };
 
@@ -76,19 +77,45 @@ export function chefMealPreview(meal: PlannedMeal, context: ChefDinnerContext): 
 /** Eligible physical stock, not reservation balances; preserve entered amount notes. */
 export function chefPantryProjection(pantry: PantryStock[], date: string): PantryItem[] {
   return pantry.filter(item => pantryStockEligibility(item, date).eligible)
-    .map(item => ({ name: item.name, quantity: item.measure }));
+    .map(item => ({ name: item.name, quantity: item.zestedCount
+      ? `${item.measure || "Unknown total"} (${formatMeasure(item.zestedCount, "count")} already zested, available for juice)` : item.measure }));
 }
 
-export function chefMealReadiness(meal: PlannedMeal, stock: NonNullable<RecipeSearchOptions["stockContext"]>, purpose?: ChefDinnerContext["purpose"]) {
+export function chefMealReadiness(meal: PlannedMeal, stock: NonNullable<RecipeSearchOptions["stockContext"]>, purpose?: ChefDinnerContext["purpose"], saved = false) {
   // Cooking can happen before the saved date, even in a different week. Only
   // this availability calculation changes date; saved amounts and hashes do not.
   if (purpose === "cooking") return mealReadiness({ ...meal, date: stock.today }, stock.pantry, stock.today);
-  return mealReadiness(meal, allocateStockForMeals(stock.meals, stock.pantry, stock.today).pantry, stock.today);
+  const remaining = allocateStockForMeals(stock.meals, stock.pantry, stock.today).pantry;
+  if (saved && stock.meals.some(other => other.status !== "cooked" && other.date > meal.date)) {
+    const fruits = new Set<string>();
+    for (const line of meal.planningIngredients ?? meal.recipe?.ingredients ?? []) {
+      const preparation = citrusPreparation(line.name);
+      if (preparation) fruits.add(preparation.fruit);
+    }
+    const chickpeaOptions = (meal.recipe?.ingredients ?? []).map(line => chickpeaFormOptions(`${line.measure} ${line.name}`.trim())).filter(options => options !== null);
+    if (fruits.size || chickpeaOptions.length) {
+      // Reviewed preparations use the same chronological balance as their Shopping rows.
+      const earlier = allocateStockForMeals(stock.meals.filter(other => other.date < meal.date), stock.pantry, stock.today).pantry;
+      const byId = new Map(earlier.map(batch => [batch.id, batch]));
+      return mealReadiness(meal, remaining.map(batch => {
+        const earlierBatch = byId.get(batch.id)!;
+        if (chickpeaOptions.some(options => chickpeaChoiceStock(options, earlierBatch))) return earlierBatch;
+        const prepared = genericCitrusJuiceFromStock(batch.name) ?? batch.name;
+        return fruits.has(citrusPreparation(prepared)?.fruit ?? canonicalIngredient(batch.name)) ? earlierBatch : batch;
+      }), stock.today);
+    }
+  }
+  return mealReadiness(meal, remaining, stock.today);
+}
+
+export function chefEvidenceRecipe(recipe: Recipe): Recipe {
+  const instructions = everydayDirections(recipe);
+  return instructions && instructions !== recipe.instructions ? { ...recipe, instructions } : recipe;
 }
 
 export async function chefRecipeHash(recipe: Recipe): Promise<string> {
   const ingredients = recipe.ingredients.map(({ name, measure }) => ({ name, measure }));
-  const text = JSON.stringify([recipe.id, recipe.title, ingredients, recipe.instructions, recipe.servings ?? null, recipe.sourceUrl, ...(recipe.sourceNotes?.length ? [recipe.sourceNotes] : [])]);
+  const text = JSON.stringify([recipe.id, recipe.title, ingredients, chefEvidenceRecipe(recipe).instructions, recipe.servings ?? null, recipe.sourceUrl, ...(recipe.sourceNotes?.length ? [recipe.sourceNotes] : [])]);
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -147,9 +174,14 @@ function matchingCookingSteps(source: string[], instructions: string[], step: nu
 /** Prefer exact evidence; older/display-only numbering may match only uniquely. */
 export function cookingSourceStep(recipe: Recipe, instructions: string[], step: number): string | undefined {
   if (step < 0 || step >= instructions.length) return undefined;
+  if (everydayDirections(recipe, instructions)) return `S${step + 1}`;
   const exact = matchingCookingSteps(recipe.instructions, instructions, step);
   const matches = exact.length ? exact : matchingCookingSteps(recipe.instructions.map(cookingStepText), instructions.map(cookingStepText), step);
-  return matches.length === 1 ? `S${matches[0] + 1}` : undefined;
+  if (matches.length !== 1) return undefined;
+  const index = matches[0], current = everydayDirections(recipe);
+  // A customized method can include a legacy step whose authored wording changed.
+  if (current && current[index] !== recipe.instructions[index]) return undefined;
+  return `S${index + 1}`;
 }
 
 export function cookingMethodStep(recipe: Recipe, instructions: string[], current: number, currentId: string | undefined, query: string): ChefDinnerContext["methodStep"] {
@@ -160,7 +192,8 @@ export function cookingMethodStep(recipe: Recipe, instructions: string[], curren
 }
 
 export async function chefMealHash(meal: import("./kitchen-types").PlannedMeal): Promise<string> {
-  const text = JSON.stringify([meal.id, meal.recipeId, meal.recipe, meal.planningIngredients ?? null, meal.personalAmountIndices ?? null, meal.baseServings, meal.servings, meal.batches, meal.ingredientOverrides]);
+  const text = JSON.stringify([meal.id, meal.recipeId, meal.recipe, meal.planningIngredients ?? null, meal.personalAmountIndices ?? null, meal.baseServings, meal.servings, meal.batches, meal.ingredientOverrides,
+    ...(meal.citrusChoices?.length ? [meal.citrusChoices] : []), ...(meal.chickpeaChoices?.length ? [meal.chickpeaChoices] : [])]);
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }

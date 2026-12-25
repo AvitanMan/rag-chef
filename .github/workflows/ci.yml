@@ -30,14 +30,18 @@ jobs:
       - uses: pnpm/action-setup@v6
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
-      - name: Check types
-        run: pnpm typecheck
+      - name: Check app types
+        run: pnpm typecheck:app
+      - name: Check test types
+        run: pnpm typecheck:tests
       - name: Lint
         run: pnpm lint
       - name: Service deployment contracts
         run: pnpm services:check
-      - name: Source and isolated build checks
-        run: pnpm test
+      - name: Source tests
+        run: pnpm test:source
+      - name: Built Worker integration tests
+        run: pnpm test:integration
       - name: Install browser
         run: pnpm exec playwright install --with-deps chromium webkit
       - name: Desktop browser checks
