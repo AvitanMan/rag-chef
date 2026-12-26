@@ -30,7 +30,7 @@ async function navigate(page: Page, name: string) {
   await page.locator(".side-nav, .mobile-nav").getByRole("button", { name: new RegExp(name) }).filter({ visible: true }).first().click();
 }
 async function pantryReady(page: Page) {
-  await expect(page.getByRole("heading", { name: "Your pantry", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your pantry", level: 2, exact: true })).toBeVisible();
   await expect(page.getByRole("searchbox", { name: "Search pantry", exact: true })).toBeEnabled();
   await expect(page.locator(".save-indicator")).toHaveText("Saved");
   await openPantryManagement(page);

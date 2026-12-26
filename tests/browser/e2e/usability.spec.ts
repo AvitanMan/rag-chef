@@ -62,8 +62,8 @@ test("invalid pantry drafts do not block valid edits and correction saves", asyn
 });
 
 test("servings allow clear and retype while invalid bounds and overrides stay unsaved", async ({ page, request }) => {
-  const source = await recipe(request);
-  await save(request, { ...empty(), meals: { [TODAY]: meal(source) } });
+  const dinner = meal(await recipe(request));
+  await save(request, { ...empty(), meals: { [TODAY]: dinner } });
   await page.goto("/");
   await navigate(page, "Plan");
   const servings = page.getByRole("spinbutton", { name: "Servings Sun, Oct 25", exact: true });
@@ -73,9 +73,27 @@ test("servings allow clear and retype while invalid bounds and overrides stay un
   await servings.fill("4");
   await page.locator("#amounts-2026-10-25 > summary").click();
   const override = page.getByRole("textbox", { name: "rice amount Sun, Oct 25", exact: true });
-  await override.fill("-5 g"); await servings.fill("6");
-  await expect.poll(async () => (await read(request)).state.meals[TODAY].servings).toBe(6);
-  expect((await read(request)).state.meals[TODAY].ingredientOverrides).toEqual({});
+  await override.fill("-5 g");
+  // A read started before the second save can return the four-serving revision late.
+  const [response] = await Promise.all([
+    page.waitForResponse(response => {
+      const write = response.request();
+      if (write.method() !== "POST" || new URL(write.url()).pathname !== "/api/kitchen/commands") return false;
+      const command = write.postDataJSON();
+      return command.type === "ChangeDinnerAmounts" && command.date === TODAY
+        && command.expectedMealId === dinner.id && command.patch.servings === 6;
+    }, { timeout: 5_000 }),
+    servings.fill("6"),
+  ]);
+  expect(response.ok()).toBeTruthy();
+  const receipt = await response.json();
+  expect(receipt.applied).toBe(true);
+  expect(receipt.document.state.meals[TODAY].servings).toBe(6);
+  const saved = (await read(request)).state.meals[TODAY];
+  expect(saved.servings).toBe(6);
+  expect(saved.ingredientOverrides).toEqual({});
+  await expect(servings).toHaveValue("6");
+  await expect(override).toHaveAttribute("aria-invalid", "true");
   await override.press("Escape"); await expect(override).toHaveValue("");
 });
 

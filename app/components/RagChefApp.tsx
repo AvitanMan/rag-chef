@@ -539,8 +539,9 @@ export default function RagChefApp() {
     : plannedReview ? <DinnerCompletionReview {...plannedReview} cancel={workspace.cancelCompletion}
       cancelLabel={cooking ? "Back to directions" : "Back to Plan"} retry={kitchen.retrySave} /> : null;
 
+  // The server renders these buttons before React can handle the first navigation.
   const navigationButtons = (
-    <KitchenNavigation view={view} navigate={navigate} openShopping={openShopping}
+    <KitchenNavigation view={view} disabled={!hydrated} navigate={navigate} openShopping={openShopping}
       shoppingBadge={shoppingBadge} pantryBadge={pantryBadge} />
   );
 
@@ -548,7 +549,7 @@ export default function RagChefApp() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="rail-masthead">
-          <button className="brand" onClick={() => navigate("chef")}>
+          <button className="brand" disabled={!hydrated} onClick={() => navigate("chef")}>
             <span className="brand-mark" aria-hidden="true">R</span>
             <strong>RAG Chef</strong>
           </button>
@@ -575,7 +576,7 @@ export default function RagChefApp() {
           <div className="topbar-actions">
             <span className="save-indicator" role="status" title={kitchen.status}>{kitchen.saveState === "saved" ? "Saved" : kitchen.saveState === "loading" ? "Loading…" : kitchen.saveState === "saving" || kitchen.saveState === "pending" ? "Saving…" : kitchen.saveState === "offline" ? "Offline" : kitchen.saveState === "conflict" ? "Save conflict" : "Save failed"}</span>
             <ThemeToggle />
-            <button className="secondary-button settings-toggle" aria-label="Settings" aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}><KitchenIcon name="settings" /></button>
+            <button className="secondary-button settings-toggle" disabled={!hydrated} aria-label="Settings" aria-current={view === "settings" ? "page" : undefined} onClick={() => setView("settings")}><KitchenIcon name="settings" /></button>
           </div>
         </header>
 
