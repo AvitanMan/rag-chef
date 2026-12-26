@@ -79,9 +79,12 @@ test("concurrent Chef requests share provider capacity and recover after held op
   await modelControl({ mode: "hold" });
   const pending = Promise.allSettled([ask(15_000), ask(15_000)]);
   try {
-    const deadline = Date.now() + 5_000;
-    while ((await modelControl()).pending !== 2) {
-      assert.ok(Date.now() < deadline, "Both requests should reach the model before checking capacity");
+    const deadline = performance.now() + 5_000;
+    for (;;) {
+      const { pending: held } = await modelControl();
+      // The probe that first sees both requests can itself finish too late.
+      assert.ok(performance.now() < deadline, "Expected to observe both requests held at the model within five seconds");
+      if (held === 2) break;
       await delay(25);
     }
     const blocked = await ask(5_000);

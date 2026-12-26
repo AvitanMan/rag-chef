@@ -1,3 +1,4 @@
+import { SQL_NOW_MS } from "./database-clock";
 import { householdDb, householdSetting, hostedMode, initializeHouseholdRuntime } from "./household";
 import type { CatalogJob, CatalogJobActorMode, CatalogJobEnqueue, CatalogJobError, CatalogJobFence, CatalogJobInput, CatalogJobLease, CatalogJobProgress, CatalogJobSqlGuard, CatalogJobStatus } from "./catalog-job-types";
 
@@ -106,7 +107,7 @@ export function createCatalogJobStore(options: CatalogJobStoreOptions) {
     const actor = actorGuard(await access(), "catalog_jobs");
     // Production expiry is evaluated when SQL executes, even if the database
     // request waited in transit. A supplied test clock remains deterministic.
-    const nowSql = options.now ? "?" : "CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)";
+    const nowSql = options.now ? "?" : SQL_NOW_MS;
     return {
       sql: `EXISTS(SELECT 1 FROM catalog_jobs WHERE id=? AND lease_token=? AND lease_version=? AND status='running' AND lease_until>${nowSql} AND ${actor.sql})`,
       bindings: [fence.jobId, fence.leaseToken, fence.leaseVersion, ...(options.now ? [clock()] : []), ...actor.bindings],

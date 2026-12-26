@@ -1,3 +1,4 @@
+import { SQL_NOW_MS } from "./database-clock";
 import { householdDb, householdSetting, initializeHouseholdRuntime } from "./household";
 import { RuntimeAdmissionError, type ChefUsageContext, type ChefUsageLimits, type ModelPermit, type ModelPermitContext, type ModelPermitLimits, type ModelProvider, type RuntimeAdmissionStore } from "./runtime-admission-types";
 
@@ -8,7 +9,6 @@ export type { ChefUsageContext, ChefUsageLimits, ModelPermit, ModelPermitContext
 export const MODEL_PERMIT_LEASE_MS = 360_000;
 export const MODEL_OPERATION_MAX_MS = 300_000;
 const MINUTE_MS = 60_000, DAY_MS = 86_400_000;
-const SQL_NOW = "CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)";
 type Settings = (name: string) => string | undefined;
 type Dependencies = { db: () => Promise<D1Database>; now?: () => number; uuid?: () => string; setting?: Settings };
 type PermitRow = { id: string; provider: ModelProvider; expires_at: number };
@@ -57,7 +57,7 @@ export function createRuntimeAdmissionStore(dependencies: Dependencies): Runtime
   const uuid = dependencies.uuid ?? (() => crypto.randomUUID());
   const settings = async () => dependencies.setting ?? await runtimeSettings();
   const clock = (): { sql: string; bindings: number[] } => {
-    if (!dependencies.now) return { sql: SQL_NOW, bindings: [] };
+    if (!dependencies.now) return { sql: SQL_NOW_MS, bindings: [] };
     const now = dependencies.now();
     if (!Number.isSafeInteger(now) || now < 0) invalidPolicy();
     return { sql: "CAST(? AS INTEGER)", bindings: [now] };

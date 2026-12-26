@@ -121,15 +121,19 @@ test("invalid runtime policies and internal identities fail closed before storag
   assert.deepEqual(sql.queries, []);
 });
 
-test("production stores derive lease and window timestamps from the database clock", async () => {
+test("production stores derive lease and window timestamps from the database clock", async t => {
+  const clock = sql.db.prepare("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AS stamp");
+  const databaseNow = () => Date.parse(clock.get().stamp);
+  // Keep the Worker a day behind so using its clock would fail both checks.
+  t.mock.timers.enable({ apis: ["Date"], now: databaseNow() - 86_400_000 });
   const store = createRuntimeAdmissionStore({ db: async () => sql.binding, setting: () => undefined });
-  const before = Date.now();
+  const before = databaseNow();
   const permit = await store.acquireModelPermit("ollama");
-  const after = Date.now();
-  assert.ok(permit.expiresAt >= before + MODEL_PERMIT_LEASE_MS - 1 && permit.expiresAt <= after + MODEL_PERMIT_LEASE_MS + 1);
+  const after = databaseNow();
+  assert.ok(permit.expiresAt >= before + MODEL_PERMIT_LEASE_MS && permit.expiresAt <= after + MODEL_PERMIT_LEASE_MS);
   await store.authorizeChefUsage(household(), { minute: 1, day: 1 });
   const minute = sql.db.prepare("SELECT window_start,expires_at FROM runtime_chef_usage WHERE window_kind='minute'").get();
   assert.equal(minute.expires_at - minute.window_start, 60_000);
-  assert.ok(minute.window_start <= Date.now() && minute.expires_at > before);
+  assert.ok(minute.window_start <= databaseNow() && minute.expires_at > after);
   assert.deepEqual(sql.db.prepare("PRAGMA foreign_key_check").all(), []);
 });

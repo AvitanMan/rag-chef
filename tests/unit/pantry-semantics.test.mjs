@@ -9,7 +9,7 @@ const { recipePantryDetails } = await sources.import("app/lib/recipe-browser.ts"
 const { availablePantryNames } = await sources.import("app/lib/kitchen-stock.ts");
 const { createPlannedMeal } = await sources.import("app/lib/kitchen-state.ts");
 const TODAY = "2030-01-10";
-const NOW = "2030-01-10T12:00:00.000Z";
+const NOW = new Date(`${TODAY}T12:00:00`).toISOString();
 const recipe = (name = "rice", measure = "200 g") => ({
   id: "recipe", title: "Dinner", ingredients: [{ name, measure }], instructions: ["Follow source directions."],
   tags: [], image: null, category: "Dinner", cuisine: "", source: { name: "Test", url: "https://example.invalid/recipe" }, sourceUrl: "https://example.invalid/recipe",

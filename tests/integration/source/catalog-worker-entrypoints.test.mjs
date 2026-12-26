@@ -12,7 +12,7 @@ const sources = await createSourceLoader({ name: "catalog-worker-entrypoints", o
     export const fixture = { calls: [], fail: new Set(), wait: undefined };
     export async function drainCatalogJobs(options) {
       fixture.calls.push(options);
-      if (fixture.wait) await fixture.wait;
+      if (fixture.wait) await fixture.wait();
       if (fixture.fail.has(options?.jobId)) throw new Error('Temporary persistence outage');
       return { processed: 1 };
     }
@@ -52,10 +52,18 @@ test("malformed queue deliveries cannot select or execute durable jobs", async (
 });
 
 test("scheduled recovery awaits the durable runner without limiting it to a queue message", async () => {
-  let release, settled = false;
-  fixture.wait = new Promise(resolve => { release = resolve; });
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  fixture.wait = () => { started.resolve(); return release.promise; };
+  let settled = false;
   const pending = worker.scheduled({}, {}).then(() => { settled = true; });
-  await Promise.resolve();
-  assert.deepEqual(fixture.calls, [undefined]); assert.equal(settled, false);
-  release(); await pending; assert.equal(settled, true);
+  try {
+    await Promise.race([started.promise, pending]);
+    // Let any premature completion run while the durable job is still blocked.
+    await new Promise(setImmediate);
+    assert.deepEqual(fixture.calls, [undefined]); assert.equal(settled, false);
+  } finally {
+    release.resolve();
+  }
+  await pending; assert.equal(settled, true);
 });

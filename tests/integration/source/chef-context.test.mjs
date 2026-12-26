@@ -511,6 +511,7 @@ for (const useBy of [today, "2026-11-04"]) test(`early cross-week cooking ignore
 });
 
 test("cooking without dinner.today falls back to localDate rather than the saved future date", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const actualToday = localDate(), saved = savedDinner(addDateDays(actualToday, 10));
   const harness = chefHarness(t, kitchenState([{ id: "rice", name: "rice", measure: "250 g", useBy: actualToday }], [saved]));
   const context = await savedContext(saved); delete context.today;
