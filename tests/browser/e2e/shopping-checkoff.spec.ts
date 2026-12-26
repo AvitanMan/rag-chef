@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import { createPlannedMeal } from "../../../app/lib/kitchen-state";
 import type { KitchenState } from "../../../app/lib/kitchen-types";
 import type { Recipe } from "../../../app/lib/recipe-types";
-import { saved } from "./pending-kitchen-outbox";
+import { readAfterSave, saved } from "./pending-kitchen-outbox";
 
 const today = "2026-10-22";
 const stock = { id: "existing-oats", name: "oats", measure: "500 g" };
@@ -43,8 +43,9 @@ test("Space keeps moving through each shopping group and returns to the list", a
   await expect(tomato(page)).toBeFocused();
   await expect(tomato(page)).not.toBeChecked();
   await expect(rice(page)).not.toBeChecked();
-  await expect.poll(async () => Object.values((await saved(request)).state!.shoppingChecked).filter(Boolean)).toEqual([]);
-  expect((await saved(request)).state!.pantry).toEqual([stock]);
+  const { state } = await readAfterSave(page, request);
+  expect(Object.values(state.shoppingChecked).filter(Boolean)).toEqual([]);
+  expect(state.pantry).toEqual([stock]);
 });
 
 test("pointer checks keep the next row unfocused and Undo restores just the latest item", async ({ page, request, isMobile }) => {
@@ -62,8 +63,9 @@ test("pointer checks keep the next row unfocused and Undo restores just the late
   await expect(page.getByRole("button", { name: /^Undo checking / })).toHaveCount(0);
   await page.locator(".bought-items > summary").click();
   await expect(rice(page)).toBeChecked();
-  await expect.poll(async () => Object.values((await saved(request)).state!.shoppingChecked).filter(Boolean).length).toBe(1);
-  expect((await saved(request)).state!.pantry).toEqual([stock]);
+  const { state } = await readAfterSave(page, request);
+  expect(Object.values(state.shoppingChecked).filter(Boolean)).toHaveLength(1);
+  expect(state.pantry).toEqual([stock]);
 });
 
 test("a pointer check at 320 px keeps Undo and the next grocery reachable at the original scroll position", async ({ page, request, isMobile }, info) => {
@@ -142,8 +144,9 @@ test("a confirmed purchase retires its check Undo and adds a single reviewed pan
   await dialog.getByRole("button", { name: "Confirm pantry additions", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(undo(page, "rice")).toHaveCount(0);
-  await expect.poll(async () => (await saved(request)).state!.pantry).toEqual([
+  const { state } = await readAfterSave(page, request);
+  expect(state.pantry).toEqual([
     stock, expect.objectContaining({ name: "rice", measure: "200 g" }),
   ]);
-  expect((await saved(request)).state!.shoppingPurchases).toHaveLength(1);
+  expect(state.shoppingPurchases).toHaveLength(1);
 });

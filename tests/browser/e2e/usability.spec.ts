@@ -4,6 +4,7 @@ import type { Recipe } from "../../../app/lib/recipe-types";
 import { householdDate } from "../../../app/lib/private-storage";
 import { eggplantReviewFixture } from "./metadata-helpers";
 import { openPantryAdd, showPantryBatches } from "./pantry-helpers";
+import { readAfterSave } from "./pending-kitchen-outbox";
 
 async function discussFirstRecipe(page: Page) {
   await page.locator(".recipe-card").first().getByRole("button", { name: /^View / }).click();
@@ -254,7 +255,7 @@ test("typing a yield keeps focus and saves 100 servings for the quarter-batch di
   await expect(original).toHaveAttribute("aria-invalid", "false");
   await portions.fill("0.25");
   await original.pressSequentially("400");
-  await expect.poll(async () => (await read(request)).state.meals[TODAY]).toMatchObject({
+  expect((await readAfterSave(page, request)).state.meals[TODAY]).toMatchObject({
     id: quarterBatch.id, baseServings: 400, servings: 100, batches: 0.25,
   });
   await expect(original).toBeFocused();
@@ -331,6 +332,7 @@ test("keyboard focus stays above mobile navigation and removal recovery", async 
 test("chip editing and removal handle pointer, Escape and keyboard focus without merging values", async ({ page }) => {
   await page.goto("/"); await navigate(page, "Settings");
   const input = page.getByRole("textbox", { name: "Allergies", exact: true });
+  await expect(input).toBeEditable();
   await input.pressSequentially("milk,peanut"); await input.press("Enter");
   await page.getByRole("button", { name: "Edit allergies milk", exact: true }).click();
   await input.fill("soy");
@@ -460,7 +462,9 @@ test("long pantry removal keeps the user's place, visible Undo and later edits",
   await page.getByRole("textbox", { name: "Available ingredient 1", exact: true }).fill("200 g");
   await recovery.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Available ingredient 25", exact: true })).toHaveValue("100 g");
-  await expect.poll(async () => (await read(request)).state.pantry.find((r: { id: string }) => r.id === "item-1").measure).toBe("200 g");
+  const { state } = await readAfterSave(page, request);
+  expect(state.pantry.find(item => item.id === "item-1")?.measure).toBe("200 g");
+  expect(state.pantry.find(item => item.id === "item-25")).toEqual(pantry[25]);
 });
 
 test("Today is immediately actionable and saving reveals and focuses the new dinner", async ({ page }) => {
@@ -541,7 +545,9 @@ test("preferences come first and theme follows the system until a manual choice 
   const toggle = page.getByRole("button", { name: "Dark mode", exact: true });
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await toggle.click(); await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await page.reload(); await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await page.reload();
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await toggle.click();
   await navigate(page, "Settings");
   const allergies = await page.getByRole("textbox", { name: "Allergies", exact: true }).boundingBox();
@@ -691,7 +697,7 @@ test("removal recovery stays available across navigation without covering the Ch
   const recovery = page.getByRole("region", { name: "Recently removed", exact: true });
   await recovery.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(input).toHaveValue("Tomato Rice");
-  await expect.poll(async () => (await read(request)).state.pantry[0]?.measure).toBe("500 g");
+  expect((await readAfterSave(page, request)).state.pantry).toEqual([{ id: "rice", name: "rice", measure: "500 g" }]);
 });
 
 test("pantry date controls show a full date with a separate readable label at all widths", async ({ page, request }) => {
@@ -817,12 +823,13 @@ test("bought ingredients reach pantry once through a reviewed preview, with safe
   await expect(preview.getByRole("button", { name: "Confirm pantry additions", exact: true })).toBeDisabled();
   await amount.fill("100 g");
   await preview.getByRole("button", { name: "Confirm pantry additions", exact: true }).click();
-  await expect.poll(async () => (await read(request)).state.pantry.length).toBe(4);
-  const added = (await read(request)).state as KitchenState;
+  const { state: added } = await readAfterSave(page, request);
+  expect(added.pantry).toHaveLength(4);
   expect(added.pantry.find(p => p.id === "rice")!.measure).toBe("100 g");
   expect(added.pantry.find(p => p.id === "cooked")!.measure).toBe("500 g");
   expect(added.shoppingPurchases).toHaveLength(1);
   await page.reload(); await navigate(page, "Shopping");
+  await expect(page.locator(".purchase-history > summary")).toHaveText("Pantry additions (1)");
   await expect(page.getByRole("button", { name: "Add bought items to pantry", exact: true })).toHaveCount(0);
   await page.locator(".purchase-history > summary").click();
   await page.getByRole("button", { name: "Undo pantry additions", exact: true }).click();
@@ -880,6 +887,7 @@ test("timer setup is optional and replacing an active timer requires an explicit
   await expect(cooking.getByRole("region", { name: "Timer setup", exact: true })).toHaveCount(0);
   await expect(cooking.getByRole("button", { name: "Resume timer", exact: true })).toHaveCount(0);
   await cooking.getByRole("button", { name: "Set timer", exact: true }).click();
+  await page.clock.pauseAt(new Date(`${TODAY}T12:10:00+03:00`));
   await cooking.getByRole("button", { name: "Start 5 min timer", exact: true }).click();
   await page.clock.fastForward("00:00:30");
   await expect(cooking.getByRole("timer")).toHaveText("04:30");
@@ -991,7 +999,7 @@ test("a second bought batch of the same shortage can reach pantry after the firs
   await page.getByRole("checkbox", { name: "Bought rice 200 g", exact: true }).click();
   await page.getByRole("button", { name: "Add bought items to pantry", exact: true }).click();
   await page.getByRole("dialog", { name: "Add bought items to pantry", exact: true }).getByRole("button", { name: "Confirm pantry additions", exact: true }).click();
-  await expect.poll(async () => (await read(request)).state.shoppingPurchases?.length).toBe(1);
+  expect((await readAfterSave(page, request)).state.shoppingPurchases).toHaveLength(1);
   await navigate(page, "Plan");
   await page.getByRole("button", { name: /^Cook Tomato Rice / }).click();
   const cooking = page.getByRole("dialog", { name: "Cooking Tomato Rice", exact: true });
@@ -1005,6 +1013,7 @@ test("a second bought batch of the same shortage can reach pantry after the firs
   expect(used.meals[firstDate].status).toBe("cooked");
   await save(request, { ...used, meals: { ...used.meals, [TODAY]: meal(source) } });
   await page.reload(); await navigate(page, "Shopping");
+  await expect(page.locator(".purchase-history > summary")).toHaveText("Pantry additions (1)");
   await expect(page.getByRole("button", { name: "Add bought items to pantry", exact: true })).toHaveCount(0);
   await page.locator(".bought-items > summary").click();
   const bought = page.getByRole("checkbox", { name: "Bought rice 200 g", exact: true });
@@ -1013,13 +1022,14 @@ test("a second bought batch of the same shortage can reach pantry after the firs
   await bought.click();
   await page.getByRole("button", { name: "Add bought items to pantry", exact: true }).click();
   await page.getByRole("dialog", { name: "Add bought items to pantry", exact: true }).getByRole("button", { name: "Confirm pantry additions", exact: true }).click();
-  await expect.poll(async () => (await read(request)).state.shoppingPurchases?.length).toBe(2);
-  const updated = (await read(request)).state as KitchenState;
+  const { state: updated } = await readAfterSave(page, request);
+  expect(updated.shoppingPurchases).toHaveLength(2);
   expect(updated.pantry.map(p => p.measure)).toEqual(["0 g", "200 g"]);
   const [first, second] = updated.shoppingPurchases!;
   expect(first.items[0].key).toBe(second.items[0].key);
   expect(first.items[0].cycleId).not.toBe(second.items[0].cycleId);
   await page.reload(); await navigate(page, "Shopping");
+  await expect(page.locator(".purchase-history > summary")).toHaveText("Pantry additions (2)");
   await expect(page.getByRole("button", { name: "Add bought items to pantry", exact: true })).toHaveCount(0);
   expect((await read(request)).state.pantry).toEqual(updated.pantry);
 });

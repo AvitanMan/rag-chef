@@ -2,6 +2,7 @@ import { test, expect, type APIRequestContext, type Page } from "@playwright/tes
 import type { KitchenState, PlannedMeal } from "../../../app/lib/kitchen-types";
 import type { Recipe } from "../../../app/lib/recipe-types";
 import { showPantryBatches } from "./pantry-helpers";
+import { readAfterSave } from "./pending-kitchen-outbox";
 
 const TODAY = "2026-10-22";
 const initial = (): KitchenState => ({ schemaVersion: 2, pantry: [{ id: "rice", name: "rice", measure: "500 g", useBy: TODAY }], meals: {}, shoppingChecked: {}, migratedLegacy: true });
@@ -51,7 +52,8 @@ test("ingredient to dinner, cooking, deductions and Undo without AI", async ({ p
   await expect(review.getByRole("checkbox")).not.toBeChecked();
   await review.getByRole("checkbox").check();
   await review.getByRole("button", { name: "Mark dinner cooked", exact: true }).click();
-  await expect.poll(async () => (await read(request)).state.pantry[0].measure).toBe("300 g");
+  // Choosing and completing dinner queue separate writes. Read after both have saved.
+  expect((await readAfterSave(page, request)).state.pantry[0].measure).toBe("300 g");
   await expect(page.getByRole("region", { name: "Use soon", exact: true })).toContainText("300 g");
   await page.getByRole("button", { name: "Undo cooked", exact: true }).click();
   await expect.poll(async () => (await read(request)).state.pantry[0].measure).toBe("500 g");
@@ -77,9 +79,9 @@ test("review filters, selected row focus, amount edits and removal recovery", as
   await expect(page.getByRole("button", { name: "Use soon (0)", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Available rice", exact: true })).toHaveValue("300 g");
-  // Removal and its undo are separate ordered writes. Establish the restored
-  // saved batch before checking the next date field's uncommitted draft.
-  await expect.poll(async () => (await read(request)).state.pantry.find((item: { id: string }) => item.id === "rice")).toEqual({ id: "rice", name: "rice", measure: "300 g", useBy: TODAY });
+  // The pre-removal batch also matches below. Wait for removal and Undo to finish.
+  const restored = await readAfterSave(page, request);
+  expect(restored.state.pantry.find(item => item.id === "rice")).toEqual({ id: "rice", name: "rice", measure: "300 g", useBy: TODAY });
   await page.getByRole("button", { name: "Past entered date (1)", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Available carrot", exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Available rice", exact: true })).toHaveCount(0);

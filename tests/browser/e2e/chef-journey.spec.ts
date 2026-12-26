@@ -1,6 +1,7 @@
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
 import type { KitchenState, PlannedMeal } from "../../../app/lib/kitchen-types";
 import type { Recipe } from "../../../app/lib/recipe-types";
+import { readAfterSave } from "./pending-kitchen-outbox";
 
 async function discussFirstRecipe(page: Page) {
   await page.locator(".recipe-card").first().getByRole("button", { name: /^View / }).click();
@@ -657,9 +658,11 @@ test("described pantry ingredients cover Chef suggestions and deduct consistentl
   const completion = page.getByRole("region", { name: "Complete dinner", exact: true });
   await completion.getByRole("checkbox", { name: "Deduct pantry amounts", exact: true }).check();
   await completion.getByRole("button", { name: "Mark dinner cooked", exact: true }).click();
-  await expect.poll(async () => (await (await request.get("/api/kitchen")).json()).state.pantry.map((row: { measure: string }) => row.measure)).toEqual(["300 g", "100 g", "150 g"]);
+  const cooked = (await readAfterSave(page, request)).state;
+  expect(cooked.pantry.map(row => row.measure)).toEqual(["300 g", "100 g", "150 g"]);
   await page.getByRole("button", { name: "Undo cooked", exact: true }).click();
-  await expect.poll(async () => (await (await request.get("/api/kitchen")).json()).state.pantry.map((row: { measure: string }) => row.measure)).toEqual(["500 g", "200 g", "150 g"]);
+  const undone = (await readAfterSave(page, request)).state;
+  expect(undone.pantry.map(row => row.measure)).toEqual(["500 g", "200 g", "150 g"]);
 });
 
 test("saved amount help works offline in Chef and cooking with source quantities preserved", async ({ page, request }) => {
