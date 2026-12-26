@@ -13,6 +13,15 @@ export async function saved(request: APIRequestContext): Promise<KitchenDocument
   return response.json();
 }
 
+/** A read during a burst of edits can return an intermediate revision, or even
+ * match the expected state before an Undo. Check the server after the queue drains. */
+export async function readAfterSave(page: Page, request: APIRequestContext) {
+  await expect(page.locator(".save-indicator")).toHaveText("Saved");
+  const document = await saved(request);
+  expect(document.state).not.toBeNull();
+  return { ...document, state: document.state! };
+}
+
 export async function navigate(page: Page, name: string) {
   await page.locator(".side-nav, .mobile-nav").getByRole("button", { name: new RegExp(name) }).filter({ visible: true }).first().click();
 }

@@ -3,6 +3,7 @@ import { test, expect, type APIRequestContext, type Locator, type Page } from "@
 import type { KitchenDocument, KitchenState, PlannedMeal } from "../../../app/lib/kitchen-types";
 import type { Recipe } from "../../../app/lib/recipe-types";
 import { openPantryAdd, showPantryBatches } from "./pantry-helpers";
+import { readAfterSave } from "./pending-kitchen-outbox";
 
 const TODAY = "2026-10-22";
 const empty = (): KitchenState => ({ schemaVersion: 2, pantry: [], meals: {}, shoppingChecked: {}, migratedLegacy: true });
@@ -508,8 +509,8 @@ for (const action of ["Record another purchase", "Need to buy again"]) {
     await preview.getByLabel(/^Batch details for rice,/).click();
     await expect(preview.getByText(/Past entered use-by date/)).toBeVisible();
     await preview.getByRole("button", { name: "Confirm pantry additions", exact: true }).click();
-    await expect.poll(async () => (await read(request)).shoppingPurchases?.length).toBe(1);
-    const first = await read(request);
+    const first = (await readAfterSave(page, request)).state;
+    expect(first.shoppingPurchases).toHaveLength(1);
     const originalBatch = first.pantry[0];
     expect(originalBatch).toEqual({ id: expect.any(String), name: "rice", measure: "200 g", useBy: "2026-10-21", location: "cupboard" });
     await page.locator(".bought-items > summary").click();
@@ -529,14 +530,15 @@ for (const action of ["Record another purchase", "Need to buy again"]) {
     await preview.getByLabel("Use by rice", { exact: true }).fill("2026-10-25");
     expect((await read(request)).pantry).toEqual([originalBatch]);
     await preview.getByRole("button", { name: "Confirm pantry additions", exact: true }).click();
-    await expect.poll(async () => (await read(request)).shoppingPurchases?.length).toBe(2);
-    const after = await read(request);
+    const after = (await readAfterSave(page, request)).state;
+    expect(after.shoppingPurchases).toHaveLength(2);
     expect(after.pantry).toEqual([originalBatch, { id: expect.any(String), name: "rice", measure: "300 g", useBy: "2026-10-25", location: "cupboard" }]);
     expect(after.pantry[1].id).not.toBe(originalBatch.id);
     expect(after.shoppingPurchases![0]).toEqual(first.shoppingPurchases![0]);
     expect(after.shoppingPurchases![1].items[0].pantry).toEqual(after.pantry[1]);
     expect(after.shoppingPurchases![1].items[0].cycleId).not.toBe(first.shoppingPurchases![0].items[0].cycleId);
     await page.reload(); await navigate(page, "Shopping");
+    await expect(page.locator(".purchase-history > summary")).toHaveText("Pantry additions (2)");
     await expect(page.getByRole("button", { name: "Add bought items to pantry", exact: true })).toHaveCount(0);
     expect((await read(request)).pantry).toEqual(after.pantry);
   });

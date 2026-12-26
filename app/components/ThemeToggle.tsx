@@ -23,9 +23,10 @@ function subscribe(notify: () => void) {
 }
 
 export function ThemeToggle() {
-  const theme = useSyncExternalStore(subscribe, () => document.documentElement.dataset.theme ?? systemTheme(), () => "light");
+  // The server has neither the browser's preference nor a click handler yet.
+  const theme = useSyncExternalStore(subscribe, () => document.documentElement.dataset.theme ?? systemTheme(), () => null);
   const dark = theme === "dark";
-  return <button className="secondary-button theme-toggle" aria-label="Dark mode" aria-pressed={dark} title={dark ? "Switch to light mode" : "Switch to dark mode"} onClick={() => {
+  return <button className="secondary-button theme-toggle" disabled={theme === null} aria-label="Dark mode" aria-pressed={dark} title={dark ? "Switch to light mode" : "Switch to dark mode"} onClick={() => {
     const next = dark ? "light" : "dark";
     try { localStorage.setItem(KEY, next); } catch { /* The toggle also works for this visit when storage is unavailable. */ }
     applyTheme(next);

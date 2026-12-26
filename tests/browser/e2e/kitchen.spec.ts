@@ -88,10 +88,10 @@ test("allergy aliases and diet conflicts agree across browsing, planning and Che
   await page.getByRole("textbox", { name: "Allergies", exact: true }).fill("milk, peanut");
   await navigate(page, "Recipes");
   const cards = page.locator(".recipe-card");
+  await expect(cards.filter({ hasText: "Garden Soup" })).toContainText("Diet not verified");
   await expect(cards.filter({ hasText: "Cheese Pasta" })).toHaveCount(0);
   await expect(cards.filter({ hasText: "Peanut Noodles" })).toHaveCount(0);
   await expect(cards.filter({ hasText: "Salmon Bowl" })).toHaveCount(0);
-  await expect(cards.filter({ hasText: "Garden Soup" })).toContainText("Diet not verified");
   await navigate(page, "Plan");
   await page.getByRole("button", { name: "Fill empty days" }).click();
   await page.getByRole("dialog", { name: "Review dinners" }).getByRole("button", { name: "Apply dinners" }).click();

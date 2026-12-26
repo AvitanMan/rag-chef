@@ -63,10 +63,12 @@ test("Pantry accepts the first navigation click once the app can handle it", asy
   });
   const pantry = page.getByRole("navigation", { name: "Main navigation" })
     .getByRole("button", { name: /^Pantry(?:,|$)/ });
+  const theme = page.getByRole("button", { name: "Dark mode", exact: true });
   try {
     await page.goto("/", { waitUntil: "commit" });
     await expect(pantry).toBeVisible();
     await expect(pantry).toBeDisabled();
+    await expect(theme).toBeDisabled();
   } finally {
     scripts.resolve();
   }
@@ -74,6 +76,7 @@ test("Pantry accepts the first navigation click once the app can handle it", asy
   await expect(pantry).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { level: 1, name: "Pantry", exact: true })).toBeVisible();
   await expect(page.getByRole("searchbox", { name: "Search pantry", exact: true })).toBeEnabled();
+  await expect(theme).toBeEnabled();
 });
 
 test("ordinary navigation and browser Back and Forward restore each view's scroll position", async ({ page }) => {

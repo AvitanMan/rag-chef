@@ -1,6 +1,7 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import type { KitchenState, PersonalRecipeAmounts, PlannedMeal } from "../../../app/lib/kitchen-types";
 import type { Recipe } from "../../../app/lib/recipe-types";
+import { readAfterSave } from "./pending-kitchen-outbox";
 
 const TODAY = "2026-10-22";
 const empty = (): KitchenState => ({ schemaVersion: 2, pantry: [], meals: {}, shoppingChecked: {}, migratedLegacy: true });
@@ -59,17 +60,17 @@ test("personal editor keeps drafts local and saved dinner, shopping, cooking and
   await override.fill("175 g");
   await expect(dinner).toContainText("Personal amount · scaled for this dinner. Baseline: 150 g");
   await expect(dinner).toContainText("Dinner override (final amount for this dinner)");
-  await expect.poll(async () => (await read(request)).state.meals[TODAY]?.ingredientOverrides["0"]).toBe("175 g");
-  let document = await read(request);
+  let kitchen = await readAfterSave(page, request);
+  expect(kitchen.state.meals[TODAY]?.ingredientOverrides["0"]).toBe("175 g");
   const ask = async (query: string) => {
-    const response = await request.post("/api/chef", { data: { query, provider: "ollama", context: { kitchenRevision: document.revision, recipeId: "fixture-tomato-rice", mealDate: TODAY, mealId: document.state.meals[TODAY].id, purpose: "planning", today: TODAY } } });
+    const response = await request.post("/api/chef", { data: { query, provider: "ollama", context: { kitchenRevision: kitchen.revision, recipeId: "fixture-tomato-rice", mealDate: TODAY, mealId: kitchen.state.meals[TODAY].id, purpose: "planning", today: TODAY } } });
     expect(response.ok()).toBeTruthy(); return response.json();
   };
   const overridden = await ask("How much rice do I need?");
   expect(overridden.planningFacts[0]).toMatchObject({ measure: "175 g", basis: "saved_override" });
   await override.fill("");
   await expect.poll(async () => (await read(request)).state.meals[TODAY]?.ingredientOverrides["0"]).toBeUndefined();
-  document = await read(request);
+  kitchen = await read(request);
   expect((await ask("How much rice do I need?")).planningFacts[0]).toMatchObject({ measure: "150 g", basis: "personal_scaled" });
   const original = await ask("How much rice does the original recipe use?");
   expect(original.answer).toContain("200 g"); expect(original.planningFacts).toBeUndefined();

@@ -4,6 +4,7 @@ import type { Recipe } from "../../../app/lib/recipe-types";
 import { addDateDays, weekStart } from "../../../app/lib/kitchen-state";
 import { householdDate } from "../../../app/lib/private-storage";
 import { showPantryBatches } from "./pantry-helpers";
+import { readAfterSave } from "./pending-kitchen-outbox";
 
 const TODAY = "2026-10-22";
 const emptyState = (): KitchenState => ({ schemaVersion: 2, pantry: [], meals: {}, shoppingChecked: {}, migratedLegacy: false });
@@ -55,7 +56,8 @@ test("use-by edits persist and shared stock covers only dinners on eligible date
   await navigate(page, "Pantry");
   await date.fill(tomorrow);
   await commitDate();
-  await expect.poll(async () => (await readKitchen(request)).state.pantry.find((stock: { id: string }) => stock.id === "rice").useBy).toBe(tomorrow);
+  const { state } = await readAfterSave(page, request);
+  expect(state.pantry.find(stock => stock.id === "rice")?.useBy).toBe(tomorrow);
   await page.reload(); await navigate(page, "Plan");
   await navigate(page, "Pantry");
   await expect(date).toHaveValue(tomorrow);
@@ -89,7 +91,9 @@ for (const date of ["2026-10-21", "2026-10-23"]) {
       await expect(rice.getByRole("definition")).toHaveText(["200 g", "0 g"]);
     } else await expect(complete).toContainText("past its entered use-by date");
     await complete.getByRole("button", { name: "Mark dinner cooked", exact: true }).click();
-    await expect.poll(async () => (await readKitchen(request)).state.pantry.find((stock: { id: string }) => stock.id === "rice").measure).toBe(early ? "0 g" : "200 g");
+    const { state } = await readAfterSave(page, request);
+    expect(state.meals[date].status).toBe("cooked");
+    expect(state.pantry.find(stock => stock.id === "rice")?.measure).toBe(early ? "0 g" : "200 g");
   });
 }
 
@@ -123,6 +127,7 @@ test("source-duration timers pause, reset and keep their remaining time across s
   await page.getByRole("button", { name: /^Cook Tomato Rice / }).click();
   const cooking = page.getByRole("dialog", { name: "Cooking Tomato Rice", exact: true });
   await cooking.getByRole("button", { name: /Next step/ }).click();
+  await page.clock.pauseAt(new Date(`${TODAY}T12:10:00+03:00`));
   await cooking.getByRole("button", { name: "Start 10 min from this step", exact: true }).click();
   await page.clock.fastForward("00:01:00");
   await expect(cooking.getByRole("timer")).toContainText("09:00");
@@ -154,6 +159,7 @@ test("Eggplant Stew offers step timers for the simmer and keeps its recipe total
 
   await cooking.getByRole("button", { name: /Next step/ }).click();
   await expect(cooking).toContainText("Simmer with tomato for 15 minutes.");
+  await page.clock.pauseAt(new Date(`${TODAY}T12:10:00+03:00`));
   await cooking.getByRole("button", { name: "Start 15 min from this step" }).click();
   const mainTimer = cooking.getByRole("timer", { name: "Time remaining", exact: true });
   await expect(mainTimer).toHaveText("15:00");
@@ -174,6 +180,7 @@ test("a source time range keeps manual timers available without offering an endp
   await expect(cooking.getByRole("button", { name: "Use this step’s duration", exact: true })).toHaveCount(0);
   await cooking.getByRole("button", { name: "Cancel new timer", exact: true }).click();
   await cooking.getByRole("button", { name: "Set timer", exact: true }).click();
+  await page.clock.pauseAt(new Date(`${TODAY}T12:10:00+03:00`));
   await cooking.getByRole("button", { name: "Start custom timer", exact: true }).click();
   await expect(cooking.getByRole("timer", { name: "Time remaining", exact: true })).toHaveText("05:00");
   await expect(cooking.getByRole("button", { name: "Pause timer", exact: true })).toBeVisible();

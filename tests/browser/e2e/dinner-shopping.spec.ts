@@ -5,7 +5,7 @@ import type { KitchenState } from "../../../app/lib/kitchen-types";
 import type { Recipe } from "../../../app/lib/recipe-types";
 import { shoppingForWeek } from "../../../app/lib/shopping-purchases";
 import { isKitchenWrite } from "./kitchen-requests";
-import { navigate, saved } from "./pending-kitchen-outbox";
+import { navigate, readAfterSave, saved } from "./pending-kitchen-outbox";
 import { openPantryAdd } from "./pantry-helpers";
 
 const TODAY = "2026-10-22";
@@ -75,13 +75,9 @@ test("a pasted 15 oz garbanzo can finds the stew and waits for the cook’s choi
   await dialog.getByRole("button", { name: "Save chickpea choice" }).click();
   await openShopping(page);
   await expect(page.getByRole("heading", { name: "0 items left", exact: true })).toBeVisible();
-  await expect.poll(async () => {
-    const { state } = await saved(request);
-    return {
-      form: state?.meals[TODAY]?.chickpeaChoices?.[0]?.form,
-      amount: state?.pantry.find(batch => batch.name === "canned chickpeas (15 oz)")?.measure,
-    };
-  }).toEqual({ form: "canned", amount: "1 can" });
+  const { state } = await readAfterSave(page, request);
+  expect(state.meals[TODAY]?.chickpeaChoices?.[0]?.form).toBe("canned");
+  expect(state.pantry.find(batch => batch.name === "canned chickpeas (15 oz)")?.measure).toBe("1 can");
 });
 
 test("Garbanzo Bean Stew uses the identified 15 oz can through Shopping, cooking and Undo", async ({ page, request }) => {
@@ -125,7 +121,7 @@ test("Garbanzo Bean Stew uses the identified 15 oz can through Shopping, cooking
   await cooking.getByRole("button", { name: "Finish cooking" }).click();
   await cooking.getByRole("checkbox", { name: "Deduct pantry amounts" }).check();
   await cooking.getByRole("button", { name: "Mark dinner cooked" }).click();
-  await expect.poll(async () => (await saved(request)).state?.pantry).toEqual([cooked, { ...identified, measure: "0 cans" }, large]);
+  expect((await readAfterSave(page, request)).state.pantry).toEqual([cooked, { ...identified, measure: "0 cans" }, large]);
   await button(page, "Undo cooked").click();
   await expect.poll(async () => (await saved(request)).state?.pantry).toEqual([cooked, identified, large]);
   expect((await saved(request)).state?.meals[TODAY]?.recipe?.ingredients).toEqual(garbanzoStew.ingredients);
@@ -149,7 +145,8 @@ test("buying one 15 oz can for a half-size Garbanzo Bean Stew records the whole 
   await expect(amount).toHaveValue("0.5 cans");
   await amount.fill("1 can");
   await purchase.getByRole("button", { name: "Confirm pantry additions" }).click();
-  await expect.poll(async () => (await saved(request)).state?.pantry.map(({ name, measure }) => ({ name, measure })))
+  const { state } = await readAfterSave(page, request);
+  expect(state.pantry.map(({ name, measure }) => ({ name, measure })))
     .toEqual([{ name: "canned chickpeas (15 oz)", measure: "1 can" }]);
   await expect(page.getByRole("heading", { name: "0 items left", exact: true })).toBeVisible();
 });
@@ -194,7 +191,7 @@ test("two dinners choose chickpea forms separately and cooking uses and restores
   await expect(page.getByRole("checkbox", { name: "Bought cooked chickpeas 500 g" })).toBeVisible();
   await expect(dryShortage).toHaveCount(0);
   await button(page, "Back to dinner").click();
-  await expect.poll(async () => (await saved(request)).state?.meals[TODAY]?.chickpeaChoices?.[0].form).toBe("cooked");
+  expect((await readAfterSave(page, request)).state.meals[TODAY]?.chickpeaChoices?.[0].form).toBe("cooked");
   await page.reload();
   await button(page, "Change chickpea form").click();
   const reopened = page.getByRole("dialog", { name: "Choose chickpea form" });
@@ -336,8 +333,9 @@ test("choosing citrus for one dinner covers juice and zest once and leaves the o
   await button(page, "Change lemon choice").click();
   await dialog.getByRole("button", { name: "Remove choice" }).click();
   await expect(button(page, "Use your lemons")).toBeFocused();
-  await expect.poll(async () => (await saved(request)).state?.meals[TODAY].citrusChoices ?? []).toEqual([]);
-  expect((await saved(request)).state!.pantry).toEqual([fruit]);
+  const { state } = await readAfterSave(page, request);
+  expect(state.meals[TODAY].citrusChoices ?? []).toEqual([]);
+  expect(state.pantry).toEqual([fruit]);
 });
 
 test("pantry preparation matches carry the original recipe and the correct stock through Shopping and cooking", async ({ page, request }) => {
@@ -488,8 +486,8 @@ test("Pad Thai uses counted scallions from Pantry and Shopping and restores them
   await expect(purchase.getByRole("textbox", { name: /^Amount bought / })).toHaveValue("1");
   await purchase.getByRole("button", { name: "Confirm pantry additions" }).click();
   await expect(page.getByText("No weekly shopping items for this dinner.", { exact: true })).toBeVisible();
-  await expect.poll(async () => (await saved(request)).state?.pantry.length).toBe(otherStock.length + 2);
-  const before = (await saved(request)).state!.pantry;
+  const before = (await readAfterSave(page, request)).state.pantry;
+  expect(before).toHaveLength(otherStock.length + 2);
 
   await button(page, "Back to dinner").click();
   await button(page, "Cook dinner").click();
@@ -656,9 +654,9 @@ test("shopping for a pantry pick exports the visible weekly totals and returns t
   await page.getByRole("checkbox", { name: "Bought salmon 200 g" }).click();
   await expect(page.getByText("2 bought items to review", { exact: true })).toBeVisible();
   await button(page, "For this dinner").click();
-  await expect.poll(async () => Object.values((await saved(request)).state!.shoppingChecked).filter(Boolean).length).toBe(2);
-  const checked = await saved(request);
-  expect(checked.state!.pantry).toEqual([stock]);
+  const checked = await readAfterSave(page, request);
+  expect(Object.values(checked.state.shoppingChecked).filter(Boolean)).toHaveLength(2);
+  expect(checked.state.pantry).toEqual([stock]);
   await expect(button(page, "Uncheck all")).toHaveCount(0);
   await button(page, "Copy shopping list").click();
   const unchecked = await page.getByRole("textbox", { name: "Shopping list text" }).inputValue();
@@ -804,8 +802,9 @@ test("shopping review keeps duplicate recipe lines and a shared weekly row tied 
   await expect(page.getByRole("checkbox", { name: "Bought rice 110 g", exact: true })).toBeFocused();
   await expect(friday).toBeVisible();
   await expect(button(page, "Review rice for Thu, Oct 22")).toHaveCount(0);
-  await expect.poll(async () => (await saved(request)).state?.meals[TODAY].ingredientOverrides).toEqual({ "1": "80 g", "3": "20 g" });
-  expect((await saved(request)).state?.meals[FRIDAY]).toEqual(otherDinner);
+  const { state } = await readAfterSave(page, request);
+  expect(state.meals[TODAY].ingredientOverrides).toEqual({ "1": "80 g", "3": "20 g" });
+  expect(state.meals[FRIDAY]).toEqual(otherDinner);
 });
 
 test("shopping review returns to the next row or heading when the adjusted food is covered", async ({ page, request }) => {
@@ -826,7 +825,9 @@ test("shopping review returns to the next row or heading when the adjusted food 
   }
   await expect(page.getByRole("heading", { name: "0 items left", exact: true })).toBeFocused();
   await expect(page.getByText("No remaining shopping for these dinners.", { exact: true })).toBeVisible();
-  expect((await saved(request)).state?.pantry).toEqual(pantry);
+  const { state } = await readAfterSave(page, request);
+  expect(state.meals[TODAY].ingredientOverrides).toEqual({ "0": "40 g", "1": "40 g" });
+  expect(state.pantry).toEqual(pantry);
 });
 
 test("shopping review returns to the list heading when only collapsed bought rows remain", async ({ page, request }) => {
@@ -847,7 +848,9 @@ test("shopping review returns to the list heading when only collapsed bought row
   await review.getByRole("button", { name: "Back to shopping" }).click();
   await expect(page.getByRole("heading", { name: "0 items left", exact: true })).toBeFocused();
   await expect(bought).not.toHaveAttribute("open", "");
-  expect((await saved(request)).state?.pantry).toEqual(pantry);
+  const { state } = await readAfterSave(page, request);
+  expect(state.meals[TODAY].ingredientOverrides).toEqual({ "0": "40 g" });
+  expect(state.pantry).toEqual(pantry);
 });
 
 test("shopping review shows why a pantry amount or preparation cannot cover the recipe", async ({ page, request }) => {
@@ -1079,8 +1082,8 @@ test("a Parmesan pantry pick buys only the shortfall and restores both batches o
   await expect(purchase.getByRole("textbox", { name: "Amount bought Parmesan cheese" })).toHaveValue("15 g");
   await expect.poll(async () => (await saved(request)).state?.pantry.length).toBe(3);
   await purchase.getByRole("button", { name: "Confirm pantry additions" }).click();
-  await expect.poll(async () => (await saved(request)).state?.pantry.length).toBe(4);
-  const before = (await saved(request)).state!.pantry;
+  const before = (await readAfterSave(page, request)).state.pantry;
+  expect(before).toHaveLength(4);
   expect(before[0].location).toBe("fridge");
   expect(before.map(({ name, measure }) => [name, measure])).toEqual([
     ["parmesan", "15 g"], ["bell pepper", "1"], ["canned tuna, drained", "150 g"], ["Parmesan cheese", "15 g"],

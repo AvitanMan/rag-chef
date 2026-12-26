@@ -1,6 +1,7 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import type { KitchenState, PlannedMeal } from "../../../app/lib/kitchen-types";
 import type { Recipe } from "../../../app/lib/recipe-types";
+import { readAfterSave } from "./pending-kitchen-outbox";
 
 const TODAY = "2026-10-22";
 const empty = (): KitchenState => ({ schemaVersion: 2, pantry: [], meals: {}, shoppingChecked: {}, migratedLegacy: true });
@@ -45,7 +46,9 @@ test("favorites persist across reloads, export with backups and remain subject t
   await page.getByLabel("Allergies", { exact: true }).press("Enter");
   await navigate(page, "Recipes");
   await expect(page.locator(".recipe-card")).toHaveCount(0);
-  expect((await read(request)).state.favoriteRecipeIds).toEqual(["fixture-tomato-rice"]);
+  const excluded = (await readAfterSave(page, request)).state;
+  expect(excluded.cookingProfile?.allergies).toEqual(["rice"]);
+  expect(excluded.favoriteRecipeIds).toEqual(["fixture-tomato-rice"]);
   await navigate(page, "Settings");
   await page.getByRole("button", { name: "Remove allergies rice", exact: true }).click();
   await navigate(page, "Recipes");
@@ -54,6 +57,9 @@ test("favorites persist across reloads, export with backups and remain subject t
   await page.getByRole("button", { name: "Remove favorite", exact: true }).click();
   await page.getByRole("button", { name: "Close recipe", exact: true }).click();
   await expect(page.locator(".recipe-card")).toHaveCount(0);
+  const removed = (await readAfterSave(page, request)).state;
+  expect(removed.cookingProfile?.allergies).toEqual([]);
+  expect(removed.favoriteRecipeIds).toEqual([]);
   expect(await recipes(request)).toEqual(catalogBefore);
 });
 
@@ -86,8 +92,8 @@ test("a finished dinner can be saved to Favorites independently of its Pantry de
   await expect.poll(async () => (await read(request)).state).toEqual(cooked);
   await add.click();
   await dinner.getByRole("button", { name: "Undo cooked", exact: true }).click();
-  await expect.poll(async () => (await read(request)).state.meals[TODAY].status).toBe("planned");
-  const undone = (await read(request)).state;
+  const undone = (await readAfterSave(page, request)).state;
+  expect(undone.meals[TODAY].status).toBe("planned");
   expect(undone.pantry).toEqual(pantry);
   expect(undone.favoriteRecipeIds).toEqual([rice.id]);
   await navigate(page, "Recipes");
@@ -207,6 +213,7 @@ test("main and additional timers share clear validation and accept long duration
   await expect(cooking.getByRole("alert")).toHaveText("Choose a timer between 1 second and 24 hours.");
   await expect(cooking.getByRole("button", { name: "Pause timer", exact: true })).toHaveCount(0);
   await minutes.fill("90"); await seconds.fill("15");
+  await page.clock.pauseAt(new Date(`${TODAY}T12:10:00+03:00`));
   await cooking.getByRole("button", { name: "Start custom timer", exact: true }).click();
   await expect(cooking.getByRole("timer", { name: "Time remaining", exact: true })).toHaveText("1:30:15");
   await cooking.getByRole("button", { name: "Pause timer", exact: true }).click();
