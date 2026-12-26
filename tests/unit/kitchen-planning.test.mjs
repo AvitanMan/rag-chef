@@ -17,6 +17,8 @@ const recipe = (id, ingredients = [{ name: "rice", measure: "400 g" }]) => ({ id
 const meal = (date = "2026-10-22", value = recipe("rice")) => createPlannedMeal(date, value);
 const stock = (id, name, measure, useBy) => ({ id, name, measure, ...(useBy ? { useBy } : {}) });
 const kitchen = (pantry = [], meals = {}) => ({ schemaVersion: 2, pantry, meals, shoppingChecked: {}, migratedLegacy: true });
+// Without an explicit household day, completeMeal uses the local date of the timestamp.
+const localNoon = date => new Date(`${date}T12:00:00`).toISOString();
 
 test("completion uses the supplied household day for stock eligibility around UTC midnight", () => {
   const dinner = meal("2026-11-01");
@@ -174,7 +176,7 @@ test("one virtual inventory respects meal dates and shopping agrees with consump
   assert.equal(shopping.pantryMeasure, "600 g");
   assert.equal(shopping.measure, "200 g");
   assert.ok(shopping.notes.some((note) => note.includes("excluded")));
-  assert.deepEqual(completeMeal(kitchen(pantry, { [first.date]: first }), first.date, true, "2026-10-22T12:00:00.000Z").pantry, allocation.allocations[0].pantry);
+  assert.deepEqual(completeMeal(kitchen(pantry, { [first.date]: first }), first.date, true, localNoon(first.date)).pantry, allocation.allocations[0].pantry);
   assert.deepEqual({ first, second, pantry }, before);
 });
 
@@ -209,7 +211,7 @@ test("cooking a future dinner early checks stock against the actual cooking date
   const pantry = [stock("today", "rice", "400 g", "2030-01-12")];
   assert.equal(buildShoppingList([dinner], pantry, "2030-01-12")[0].measure, "400 g", "forecast respects the planned date");
   assert.equal(consumptionPreview(dinner, pantry, "2030-01-12").deductions[0].after, "0 g");
-  const cooked = completeMeal(kitchen(pantry, { [dinner.date]: dinner }), dinner.date, true, "2030-01-12T12:00:00.000Z");
+  const cooked = completeMeal(kitchen(pantry, { [dinner.date]: dinner }), dinner.date, true, localNoon("2030-01-12"));
   assert.equal(cooked.pantry[0].measure, "0 g");
   assert.equal(cooked.meals[dinner.date].completion.deductions[0].useBy, "2030-01-12");
 });
@@ -217,7 +219,7 @@ test("cooking a future dinner early checks stock against the actual cooking date
 test("undo retains edited dates and recreates deleted stock with its captured date", () => {
   const dinner = meal();
   const initial = kitchen([stock("rice", "rice", "1 kg", "2026-10-22")], { [dinner.date]: dinner });
-  const cooked = completeMeal(initial, dinner.date, true, "2026-10-22T12:00:00.000Z");
+  const cooked = completeMeal(initial, dinner.date, true, localNoon(dinner.date));
   assert.equal(cooked.meals[dinner.date].completion.deductions[0].useBy, "2026-10-22");
   validateKitchenState(cooked);
   const deleted = undoMeal({ ...cooked, pantry: [] }, dinner.date);

@@ -103,8 +103,9 @@ test("one fruit covers both preparations for one dinner, never two juice dinners
   assert.deepEqual(stillToBuy.mealDates, [tomorrow]);
   assert.equal(stillToBuy.needsReview, false);
   const state = { meals: { [today]: meal, [tomorrow]: later }, pantry };
-  assert.deepEqual(completeMeal(state, today, false).pantry, pantry);
-  const cooked = completeMeal(state, today, true);
+  const now = new Date(`${today}T12:00:00`).toISOString();
+  assert.deepEqual(completeMeal(state, today, false, now).pantry, pantry);
+  const cooked = completeMeal(state, today, true, now);
   assert.deepEqual(cooked.pantry, allocation.pantry);
   assert.deepEqual(undoMeal(cooked, today).pantry, pantry);
 });

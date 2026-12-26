@@ -23,16 +23,25 @@ test("Chef generation and Catalog embedding clients share the same durable provi
   let entered, finish, calls = 0;
   const started = new Promise(resolve => { entered = resolve; });
   const first = createChefModelTransport({ admission: admission(), fetchImpl: async () => {
-    calls++; entered();
-    return new Response(new ReadableStream({ start(controller) { finish = () => {
-      controller.enqueue(new TextEncoder().encode(JSON.stringify({ message: { content: '{"answer":"ready"}' } }))); controller.close();
-    }; } }));
+    calls++;
+    // Begin the competing request while the transport is waiting for the first body.
+    return new Response(new ReadableStream({
+      pull(controller) {
+        finish = () => {
+          controller.enqueue(new TextEncoder().encode(JSON.stringify({ message: { content: '{"answer":"ready"}' } })));
+          controller.close();
+        };
+        entered();
+      },
+    }, { highWaterMark: 0 }));
   } });
   const second = createChefModelTransport({ admission: admission(), fetchImpl: async () => { calls++; return Response.json({ embeddings: [[1, 2, 3]] }); } });
   const pending = first.generate(request); await started;
-  assert.equal(active(), 1, "response headers do not release the permit");
-  await assert.rejects(second.embed("rice", "test-embed"), busy); assert.equal(calls, 1);
-  finish(); assert.deepEqual(await pending, { answer: "ready" }); assert.equal(active(), 0);
+  try {
+    assert.equal(active(), 1, "response headers do not release the permit");
+    await assert.rejects(second.embed("rice", "test-embed"), busy); assert.equal(calls, 1);
+  } finally { finish(); }
+  assert.deepEqual(await pending, { answer: "ready" }); assert.equal(active(), 0);
   assert.deepEqual(await second.embed("rice", "test-embed"), [1, 2, 3]); assert.equal(calls, 2); assert.equal(active(), 0);
 });
 
@@ -59,16 +68,19 @@ test("caller abort keeps capacity occupied until an unfinished operation actuall
 
 test("cancellation and deadlines stop provider bodies before releasing their permits", async () => {
   for (const timed of [false, true]) {
-    const controller = new AbortController(); let entered, aborted = false;
-    const started = new Promise(resolve => { entered = resolve; });
-    const transport = createChefModelTransport({ admission: admission(), timeoutMs: timed ? 20 : 1_000, fetchImpl: async (_url, init) => {
-      entered(); return new Response(new ReadableStream({ start(stream) {
-        init.signal.addEventListener("abort", () => { aborted = true; stream.error(init.signal.reason); }, { once: true });
-      } }));
-    } });
-    const pending = transport.generate({ ...request, signal: controller.signal }); await started;
-    assert.equal(active(), 1); if (!timed) controller.abort();
-    await assert.rejects(pending); assert.equal(aborted, true); assert.equal(active(), 0);
+    const controller = new AbortController(); let permitsAtRead, aborted = false;
+    const transport = createChefModelTransport({
+      admission: admission(), timeoutMs: timed ? 20 : 1_000,
+      fetchImpl: async (_url, init) => new Response(new ReadableStream({
+        start(stream) {
+          init.signal.addEventListener("abort", () => { aborted = true; stream.error(init.signal.reason); }, { once: true });
+        },
+        // A zero high-water mark keeps the stream idle until the transport reads it.
+        pull() { permitsAtRead = active(); if (!timed) controller.abort(); },
+      }, { highWaterMark: 0 })),
+    });
+    await assert.rejects(transport.generate({ ...request, signal: controller.signal }));
+    assert.equal(permitsAtRead, 1); assert.equal(aborted, true); assert.equal(active(), 0);
   }
 });
 

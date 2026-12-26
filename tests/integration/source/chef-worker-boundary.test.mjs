@@ -284,17 +284,15 @@ test("custom string and Error cancellation reasons remain cancellations across c
 });
 
 test("custom cancellation during a stalled private response body returns 499 instead of an outage", async () => {
-  const controller = new AbortController(); const reason = new Error("user stopped"); let start, observed;
-  const started = new Promise(resolve => { start = resolve; });
+  const controller = new AbortController(); const reason = new Error("user stopped"); let observed;
   const client = createChefClient({ binding: async () => ({ fetch: async (_url, init) => new Response(new ReadableStream({
     start(stream) {
       init.signal.addEventListener("abort", () => { observed = init.signal.reason; stream.error(init.signal.reason); }, { once: true });
-      start();
     },
-  }), { headers: serviceResponseHeaders() }) }) });
-  const pending = client.request("answer", { household: local, input: { query: "Rice" } }, controller.signal);
-  await started; controller.abort(reason);
-  const response = await pending;
+    // Disable prefetch so only the client's pending body read triggers cancellation.
+    pull() { controller.abort(reason); },
+  }, { highWaterMark: 0 }), { headers: serviceResponseHeaders() }) }) });
+  const response = await client.request("answer", { household: local, input: { query: "Rice" } }, controller.signal);
   assert.equal(response.status, 499); assert.equal((await response.json()).error.code, "cancelled");
   assert.strictEqual(observed, reason);
 });

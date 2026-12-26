@@ -341,7 +341,11 @@ test("an actor moving to another household can reuse an ID without sharing the o
   assert.equal(database.prepare("SELECT count(*) AS n FROM kitchen_command_receipt WHERE actor_id='owner'").get().n, 2);
 });
 
-async function planFixture() {
+async function planFixture(t, now = Date.now()) {
+  // A review expires at household midnight. Keep the worker and the atomic
+  // SQL day guard on one clock, including tests that advance it explicitly.
+  t.mock.timers.enable({ apis: ["Date"], now });
+  database.function("unixepoch", () => Math.floor(Date.now() / 1000));
   database.exec("DELETE FROM recipes; DELETE FROM recipe_sources;");
   database.exec(fixtureSql({ journeys: true }));
   await attachCatalogReadBinding(app.sources, app.env);
@@ -361,8 +365,8 @@ async function planFixture() {
   };
 }
 
-async function chatFixture() {
-  const { options: { week } } = await planFixture();
+async function chatFixture(t) {
+  const { options: { week } } = await planFixture(t);
   const turn = await app.sources.import("app/api/kitchen/plan-chat/turn/route.ts");
   const apply = await app.sources.import("app/api/kitchen/plan-chat/apply/route.ts");
   async function send(route, body, actor) {
@@ -376,8 +380,8 @@ async function chatFixture() {
   };
 }
 
-test("Plan chat bounds restored thread context and validates clarification choices before interpreting them", async () => {
-  const chat = await chatFixture();
+test("Plan chat bounds restored thread context and validates clarification choices before interpreting them", async t => {
+  const chat = await chatFixture(t);
   for (const context of [
     { recipeIds: ["1", "2", "3", "4"] }, { focusedRecipeId: "x".repeat(201) },
     { focusedRecipeId: "fixture-tomato-rice", focusedMealId: "x".repeat(201) },
@@ -399,8 +403,8 @@ test("Plan chat bounds restored thread context and validates clarification choic
   assert.equal((await saved()).revision, 0);
 });
 
-test("an explicit suggestion replaces a saved-dinner day prompt even when it is the same recipe", async () => {
-  const chat = await chatFixture();
+test("an explicit suggestion replaces a saved-dinner day prompt even when it is the same recipe", async t => {
+  const chat = await chatFixture(t);
   const recipeId = "fixture-tomato-rice";
   const context = { focusedRecipeId: recipeId, recipeIds: ["fixture-fish-bowl", recipeId],
     clarification: { kind: "saved_dinner_day", recipeId, request: "Why does that one fit?" } };
@@ -420,8 +424,8 @@ test("an explicit suggestion replaces a saved-dinner day prompt even when it is 
   assert.equal((await saved()).revision, 0);
 });
 
-test("Plan chat previews and revises actual stock, then applies exactly once even when the acknowledgement is lost", async () => {
-  const chat = await chatFixture();
+test("Plan chat previews and revises actual stock, then applies exactly once even when the acknowledgement is lost", async t => {
+  const chat = await chatFixture(t);
   const draft = await chat.turn("Add 100 g of rice to the pantry");
   assert.equal(draft.status, 200); assert.equal(draft.kind, "proposal");
   const revised = await chat.turn("Make that 75 g", { proposal: draft.proposal.review });
@@ -444,8 +448,8 @@ test("Plan chat previews and revises actual stock, then applies exactly once eve
   assert.equal((await chat.apply(changed)).error.code, "COMMAND_ID_REUSED");
 });
 
-test("Plan chat refreshes unrelated edits and rechecks catalog revision at the atomic claim", async () => {
-  const chat = await chatFixture();
+test("Plan chat refreshes unrelated edits and rechecks catalog revision at the atomic claim", async t => {
+  const chat = await chatFixture(t);
   const draft = await chat.turn("Add 100 g rice to the pantry");
   const review = draft.proposal.review;
   assert.equal((await chat.turn("Why that one?", { proposal: review })).clearProposal, false);
@@ -455,18 +459,23 @@ test("Plan chat refreshes unrelated edits and rechecks catalog revision at the a
   const fresh = await chat.turn("", { proposal: review, refresh: true, expectedRevision: 1 });
   assert.equal(fresh.kind, "proposal"); assert.equal(fresh.proposal.review.expectedRevision, 1);
   assert.notEqual(fresh.proposal.review.digest, review.digest);
+  let changed = false;
   beforeStatement = sql => {
-    if (sql.startsWith("INSERT INTO kitchen_command_receipt")) database.prepare("UPDATE recipe_catalog_revision SET revision=revision+1 WHERE id=1").run();
+    if (sql.startsWith("INSERT INTO kitchen_command_receipt")) {
+      database.prepare("UPDATE recipe_catalog_revision SET revision=revision+1 WHERE id=1").run();
+      changed = true;
+    }
   };
   assert.equal((await chat.apply(fresh.proposal.review)).error.code, "REVIEW_STALE");
+  assert.ok(changed);
   assert.deepEqual((await saved()).state.pantry.map(batch => batch.id), ["beans"]);
 });
 
 for (const { scenario, checked, amount } of [
   { scenario: "the remaining shortage changes the row key", checked: false, amount: "20 g" },
   { scenario: "the checked row retains its purchase cycle", checked: true, amount: "1 cup" },
-]) test(`a household member's rice purchase clears another member's pending purchase when ${scenario}`, async () => {
-  const chat = await chatFixture();
+]) test(`a household member's rice purchase clears another member's pending purchase when ${scenario}`, async t => {
+  const chat = await chatFixture(t);
   seedHosted();
   app.configure({ ...hostedSettings, HOSTED_RECIPE_SOURCE_IDS: "test-fixtures" });
   const owner = { user: "owner" }, member = { user: "member" };
@@ -506,8 +515,8 @@ for (const { scenario, checked, amount } of [
   assert.equal(fresh.kind, "proposal", fresh.message);
 });
 
-test("restoring chat after a batch was replaced asks again and cannot assign the change to the new batch", async () => {
-  const chat = await chatFixture();
+test("restoring chat after a batch was replaced asks again and cannot assign the change to the new batch", async t => {
+  const chat = await chatFixture(t);
   await post(add("initial"));
   const draft = await chat.turn("Set pantry rice to 500 g", { expectedRevision: 1 });
   assert.equal(draft.kind, "proposal", draft.message);
@@ -521,8 +530,8 @@ test("restoring chat after a batch was replaced asks again and cannot assign the
   assert.equal((await saved()).state.pantry[0].measure, "1 kg");
 });
 
-test("chat review binds its actor and rechecks membership when the receipt is claimed", async () => {
-  const chat = await chatFixture();
+test("chat review binds its actor and rechecks membership when the receipt is claimed", async t => {
+  const chat = await chatFixture(t);
   seedHosted();
   app.configure({ ...hostedSettings, HOSTED_RECIPE_SOURCE_IDS: "test-fixtures" });
   const actor = { user: "member" };
@@ -538,8 +547,8 @@ test("chat review binds its actor and rechecks membership when the receipt is cl
   assert.equal(database.prepare("SELECT count(*) AS n FROM kitchen_command_receipt").get().n, 0);
 });
 
-test("a read-only plan saves exactly the reviewed meals, then concurrent and lost-response retries return the original receipt", async () => {
-  const plan = await planFixture();
+test("a read-only plan saves exactly the reviewed meals, then concurrent and lost-response retries return the original receipt", async t => {
+  const plan = await planFixture(t);
   const proposal = await plan.preview();
   assert.equal(proposal.status, 200);
   assert.ok(proposal.preview.additions.length > 1);
@@ -563,8 +572,8 @@ test("a read-only plan saves exactly the reviewed meals, then concurrent and los
   assert.equal((await plan.apply({ ...proposal.review, seed: 9 })).error.code, "COMMAND_ID_REUSED");
 });
 
-test("reviewed fills with competing IDs advance only one revision, leaving the other review stale", async () => {
-  const plan = await planFixture();
+test("reviewed fills with competing IDs advance only one revision, leaving the other review stale", async t => {
+  const plan = await planFixture(t);
   const { review } = await plan.preview();
   const results = await Promise.all([plan.apply(review, "one"), plan.apply(review, "two")]);
   assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
@@ -573,8 +582,8 @@ test("reviewed fills with competing IDs advance only one revision, leaving the o
   assert.equal(database.prepare("SELECT count(*) AS n FROM kitchen_command_receipt").get().n, 1);
 });
 
-test("catalog content, metadata and source permission edits at the atomic claim invalidate a plan without saving any meal", async () => {
-  const plan = await planFixture();
+test("catalog content, metadata and source permission edits at the atomic claim invalidate a plan without saving any meal", async t => {
+  const plan = await planFixture(t);
   for (const update of [
     "UPDATE recipe_instruction_steps SET text='Replacement instruction' WHERE id=(SELECT min(id) FROM recipe_instruction_steps)",
     "UPDATE recipe_metadata SET reviewed_by='Another reviewer' WHERE recipe_id=(SELECT min(recipe_id) FROM recipe_metadata)",
@@ -601,8 +610,7 @@ test("catalog content, metadata and source permission edits at the atomic claim 
 
 test("Apply rejects changed review input, an elapsed local day, and a kitchen changed since preview", async t => {
   // In Auckland it is already Monday, while UTC is still Sunday.
-  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2030-06-02T13:30:00Z") });
-  const plan = await planFixture();
+  const plan = await planFixture(t, Date.parse("2030-06-02T13:30:00Z"));
   const options = { ...plan.options, timezone: "Pacific/Auckland", week: "2030-06-03" };
   const proposal = await plan.preview(options);
   assert.equal(proposal.review.today, "2030-06-03");
@@ -625,8 +633,8 @@ test("Apply rejects changed review input, an elapsed local day, and a kitchen ch
   assert.deepEqual(stale.current.state.meals, {});
 });
 
-test("household authorization scopes the review and a revoked member cannot claim a reviewed plan", async () => {
-  const plan = await planFixture();
+test("household authorization scopes the review and a revoked member cannot claim a reviewed plan", async t => {
+  const plan = await planFixture(t);
   seedHosted();
   app.configure({ ...hostedSettings, HOSTED_RECIPE_SOURCE_IDS: "test-fixtures" });
   const member = { user: "member" };
@@ -651,9 +659,7 @@ test("household authorization scopes the review and a revoked member cannot clai
 test("crossing local midnight during the atomic write leaves the reviewed week and receipt untouched", async t => {
   // The Auckland day containing the autumn DST transition lasts 25 hours.
   const initial = Date.parse("2030-04-06T11:30:00Z");
-  t.mock.timers.enable({ apis: ["Date"], now: initial });
-  database.function("unixepoch", () => Math.floor(Date.now() / 1000));
-  const plan = await planFixture();
+  const plan = await planFixture(t, initial);
   const { review } = await plan.preview({ ...plan.options, timezone: "Pacific/Auckland", week: "2030-04-08" });
   assert.equal(review.today, "2030-04-07");
   let invoked = false;
@@ -670,7 +676,11 @@ test("crossing local midnight during the atomic write leaves the reviewed week a
 });
 
 test("session expiry during a reviewed Apply or a receipt lookup withholds the result at database time", async t => {
-  const plan = await planFixture();
+  // Preview on the same day as the preflight, even just after UTC midnight.
+  // The session check still uses SQLite's real clock, already past expiry.
+  const dbNow = database.prepare("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now') AS now").get().now;
+  const expiry = Date.parse(dbNow) - 1000;
+  const plan = await planFixture(t, expiry - 1);
   seedHosted();
   app.configure({ ...hostedSettings, HOSTED_RECIPE_SOURCE_IDS: "test-fixtures" });
   const context = await app.household.requireHousehold(request({}, { user: "member" }));
@@ -682,11 +692,6 @@ test("session expiry during a reviewed Apply or a receipt lookup withholds the r
   const later = await previewFillEmptyDays({ ...plan.options, week: addDateDays(plan.options.week, 7), expectedRevision: savedPlan.document.revision }, context);
   assert.ok(later.preview.additions.length);
 
-  // Pin the preflight to one millisecond before expiry while SQLite's real
-  // clock is past it. Advance the worker clock when the queued SQL executes.
-  const dbNow = database.prepare("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now') AS now").get().now;
-  const expiry = Date.parse(dbNow) - 1000;
-  t.mock.timers.enable({ apis: ["Date"], now: expiry - 1 });
   database.prepare("UPDATE session SET expiresAt=? WHERE id=?").run(new Date(expiry).toISOString(), context.sessionId);
   for (const [prefix, input] of [
     ["INSERT INTO kitchen_command_receipt", { commandId: "queued-apply", review: later.review }],
@@ -707,8 +712,8 @@ test("session expiry during a reviewed Apply or a receipt lookup withholds the r
   assert.equal(database.prepare("SELECT revision FROM kitchen_state WHERE id=?").get(context.householdId).revision, savedPlan.document.revision);
 });
 
-test("a source can withdraw photo permission while its dinners remain available to browse, review and save", async () => {
-  const plan = await planFixture();
+test("a source can withdraw photo permission while its dinners remain available to browse, review and save", async t => {
+  const plan = await planFixture(t);
   const image = "https://example.invalid/original-fixture-photo.png";
   database.prepare("UPDATE recipes SET image_url=?").run(image);
   database.exec("UPDATE recipe_sources SET allow_images=1");
@@ -732,8 +737,8 @@ test("a source can withdraw photo permission while its dinners remain available 
   }
 });
 
-test("a saved rice shortage survives Catalog and Chef outages and keeps its pending purchase", async () => {
-  const chat = await chatFixture();
+test("a saved rice shortage survives Catalog and Chef outages and keeps its pending purchase", async t => {
+  const chat = await chatFixture(t);
   const meal = await chat.turn("Use Tomato Rice on Monday");
   assert.equal((await chat.apply(meal.proposal.review, "place-rice")).status, 200);
   const draft = await chat.turn("I bought 75 g of rice", { expectedRevision: 1 });
@@ -769,8 +774,8 @@ test("a saved rice shortage survives Catalog and Chef outages and keeps its pend
 });
 
 for (const change of ["revision", "membership"]) {
-  test(`a shortage answer rechecks household ${change} before returning`, async () => {
-    const chat = await chatFixture();
+  test(`a shortage answer rechecks household ${change} before returning`, async t => {
+    const chat = await chatFixture(t);
     seedHosted();
     app.configure({ ...hostedSettings, HOSTED_RECIPE_SOURCE_IDS: "test-fixtures" });
     const owner = { user: "owner" }, member = { user: "member" };
