@@ -55,6 +55,27 @@ async function expectAboveMobileNavigation(control: Locator) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 }
 
+test("Pantry accepts the first navigation click once the app can handle it", async ({ page }) => {
+  const scripts = Promise.withResolvers<void>();
+  await page.route("**/*", async route => {
+    if (route.request().resourceType() === "script") await scripts.promise;
+    await route.continue();
+  });
+  const pantry = page.getByRole("navigation", { name: "Main navigation" })
+    .getByRole("button", { name: /^Pantry(?:,|$)/ });
+  try {
+    await page.goto("/", { waitUntil: "commit" });
+    await expect(pantry).toBeVisible();
+    await expect(pantry).toBeDisabled();
+  } finally {
+    scripts.resolve();
+  }
+  await pantry.click();
+  await expect(pantry).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { level: 1, name: "Pantry", exact: true })).toBeVisible();
+  await expect(page.getByRole("searchbox", { name: "Search pantry", exact: true })).toBeEnabled();
+});
+
 test("ordinary navigation and browser Back and Forward restore each view's scroll position", async ({ page }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 540 });
   await page.goto("/");
@@ -143,6 +164,7 @@ for (const theme of ["light", "dark"] as const) {
     const chef = page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Chef", exact: true });
     const markerWidth = () => settings.evaluate(el => parseFloat(getComputedStyle(el, "::before").borderBlockEndWidth));
 
+    await expect(settings).toBeEnabled();
     await settings.hover();
     await expect(chef).toHaveAttribute("aria-current", "page");
     expect(await markerWidth()).toBe(0);
@@ -172,7 +194,9 @@ for (const theme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await page.goto("/");
     const nav = page.getByRole("navigation", { name: "Main navigation" });
-    await nav.getByRole("button", { name: "Recipes", exact: true }).press("Enter");
+    const recipes = nav.getByRole("button", { name: "Recipes", exact: true });
+    await expect(recipes).toBeEnabled();
+    await recipes.press("Enter");
     await page.getByRole("button", { name: "View Tomato Rice", exact: true }).press("Enter");
     const drawer = page.getByRole("dialog", { name: "Tomato Rice", exact: true });
     const original = drawer.getByRole("button", { name: "Original", exact: true });
