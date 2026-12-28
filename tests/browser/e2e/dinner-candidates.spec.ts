@@ -111,6 +111,8 @@ test("the first pantry choice fits above navigation and confirmed shortages prec
     { id: "paste", name: "tomato paste", measure: "30 ml", location: "fridge" },
   ] });
   await open(page, "Chef");
+  // The kitchen can be saved before the catalog makes the page tall enough to scroll.
+  await expect(page.locator(".recipe-card").first()).toBeVisible();
   await page.clock.runFor(100);
   await page.evaluate(() => window.scrollTo({ top: 700, behavior: "instant" }));
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(300);

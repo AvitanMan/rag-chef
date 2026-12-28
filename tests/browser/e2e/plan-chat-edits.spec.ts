@@ -1,3 +1,4 @@
+import { planChatAlert } from "./app-alerts";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { addDateDays, createPlannedMeal, weekStart } from "../../../app/lib/kitchen-state";
 import type { KitchenState } from "../../../app/lib/kitchen-types";
@@ -132,7 +133,7 @@ test("reopening an applied dinner keeps its chosen night and portions", async ({
       await route.abort("failed");
     }, { times: 1 });
     await review.getByRole("button", { name: "Apply changes" }).click();
-    await expect(page.getByRole("alert")).toContainText("unconfirmed");
+    await expect(planChatAlert(page)).toContainText("unconfirmed");
     await page.reload();
     await openNextWeekChat(page);
     await review.getByRole("button", { name: "Check save" }).click();
