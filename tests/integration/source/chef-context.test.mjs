@@ -434,6 +434,31 @@ test("a legacy cooking request resolves its source ID in the selected method", a
   assert.equal(h.prompts.length, 0);
 });
 
+test("reserved ingredient clarification cites the selected addition and the matching earlier direction offline", async t => {
+  const source = { ...routeRecipe, title: "Noodles", instructions: [
+    "Oven:", "Reserve 3 cups of broth.", "Stovetop:", "Set aside 1 cup of pasta water.",
+    "Reserve ½ cup of broth.", "Add ¼ cup of reserved pasta water and 2 tablespoons of reserved broth to the sauce.",
+  ] };
+  const meal = createPlannedMeal(today, source);
+  const h = chefHarness(t, kitchenState([], [meal]), source);
+  const context = await savedContext(meal, { stepEvidenceId: "S6", methodStep: { number: 3, evidenceId: "S6" } });
+  const query = "How much of that?";
+  const { body } = await h.ask(context, [], query);
+  assert.equal(body.answerStatus, "needs_clarification");
+  assert.match(body.answer, /pasta water.*broth/i);
+  const history = [{ role: "user", content: query }, { role: "assistant", content: body.answer }];
+  for (const [name, amount, evidenceId] of [["Broth", /2 tablespoons.*broth.*½ cup/i, "S5"], ["Pasta water", /¼ cup.*pasta water.*1 cup/i, "S4"]]) {
+    const reply = await h.ask(context, [], name, history);
+    assert.equal(reply.body.answerStatus, "answered");
+    assert.match(reply.body.answer, amount);
+    assert.doesNotMatch(reply.body.answer, /3 cups/);
+    assert.deepEqual(reply.body.sourceFacts.map(fact => fact.evidenceId), ["S6", evidenceId]);
+    assert.deepEqual(reply.body.chefChanges, []);
+    assert.deepEqual(reply.body.recommendations, []);
+  }
+  assert.equal(h.prompts.length, 0);
+});
+
 test("a restored dinner can ask about unchanged ingredients regardless of JSON field order", async t => {
   const source = { ...routeRecipe, ingredients: [{ name: "carrots", measure: "2" }], instructions: ["Slice the carrots into rounds."] };
   const snapshot = { ...source, ingredients: source.ingredients.map(({ name, measure }) => ({ measure, name })) };

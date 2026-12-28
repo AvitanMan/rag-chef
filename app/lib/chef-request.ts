@@ -7,7 +7,7 @@ import type { Recipe } from "./recipe-types";
 import type { AISettings } from "./use-chef-connection";
 
 export const DEFAULT_CHEF_PROMPT = "What can I cook with what I have?";
-export type ChefTurn = { query: string; answer: string };
+export type ChefTurn = { query: string; answer: string; cookingScope?: string };
 
 export type ChefResponse = ChefStructuredAnswer & Pick<ChefApiResponse, "recipes" | "generation"> &
   Partial<Pick<ChefApiResponse,
@@ -23,7 +23,7 @@ export interface ChefRequestContext {
   settings: AISettings;
   today: string;
   catalogRecipes: Recipe[];
-  cookingRecipe?: Recipe;
+  cookingSession?: Pick<CookingSession, "id" | "method" | "recipe"> | null;
   pinnedRecipe: Recipe | null;
   chefMealDate: string | null;
   selectionDate: string | null;
@@ -61,13 +61,13 @@ export async function buildCookingContext(
 }
 
 export async function buildChefRequest({
-  query, pantry, profile, settings, today, kitchenRevision, meals, catalogRecipes, cookingRecipe,
+  query, pantry, profile, settings, today, kitchenRevision, meals, catalogRecipes, cookingSession,
   pinnedRecipe, chefMealDate, selectionDate, chefPortions, chefResult, chefTurns, refinements, override,
 }: ChefRequestInput) {
   const uniquePrevious = !pinnedRecipe && chefResult?.recommendations.length === 1 && /\b(it|that one|this recipe)\b/i.test(query)
     ? chefResult.recipes.find(recipe => recipe.id === chefResult.recommendations[0].recipeId) : null;
   const target = override?.recipeId
-    ? catalogRecipes.find(recipe => recipe.id === override.recipeId) ?? cookingRecipe
+    ? catalogRecipes.find(recipe => recipe.id === override.recipeId) ?? cookingSession?.recipe
     : pinnedRecipe ?? uniquePrevious;
   const mealDate = override ? override.mealDate : chefMealDate;
   const saved = mealDate ? meals[mealDate] : undefined;
@@ -86,7 +86,13 @@ export async function buildChefRequest({
       } : {}),
     }),
   };
-  const continuingDiscussion = !override || (target?.id === pinnedRecipe?.id && (mealDate ?? null) === chefMealDate);
+  // A reservation can carry into the next step, but not a different cooking session.
+  // Keep this key local. The API receives only the matching question/answer pairs.
+  const cookingScope = context.purpose === "cooking"
+    ? JSON.stringify([cookingSession?.id, cookingSession?.method, context.recipeId, context.recipeHash, context.mealId, context.mealHash])
+    : undefined;
+  const continuingDiscussion = (!override || (target?.id === pinnedRecipe?.id && (mealDate ?? null) === chefMealDate))
+    && chefTurns.every(turn => turn.cookingScope === cookingScope);
   const history = continuingDiscussion ? chefTurns.flatMap(turn => [
     { role: "user" as const, content: turn.query },
     { role: "assistant" as const, content: turn.answer },
@@ -102,5 +108,5 @@ export async function buildChefRequest({
     provider: settings.provider,
     model: settings.provider === "ollama" ? settings.ollamaModel : settings.openaiModel,
   };
-  return { body, continuingDiscussion };
+  return { body, continuingDiscussion, cookingScope };
 }

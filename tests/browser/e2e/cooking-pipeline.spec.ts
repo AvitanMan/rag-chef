@@ -7,6 +7,7 @@ import type { KitchenState, PlannedMeal } from "../../../app/lib/kitchen-types";
 import type { Recipe } from "../../../app/lib/recipe-types";
 import type { ChefApiResponse, ChefRequest } from "../../../app/lib/chef-schema";
 import { readAfterSave } from "./pending-kitchen-outbox";
+import { writeFile } from "node:fs/promises";
 const TODAY = "2026-10-22";
 const importedIds: string[] = [];
 let catalogCountBefore = 0;
@@ -314,6 +315,103 @@ test("cooking answers follow the selected method and a late reply stays on its o
   await page.clock.fastForward("00:00:30");
   await expect(cooking.getByRole("timer", { name: "Time remaining" })).toHaveText("04:30");
   expect(await read(request)).toEqual(kitchenBefore);
+});
+
+test("reserved ingredient follow-ups cross a step, clarify two liquids and reset on recipe change", async ({ page, request }) => {
+  const water = { name: "pasta water", measure: "1 cup" };
+  const pasta = await importRecipe(request, "Pasta with Sauce", [
+    "Reserve 1 cup of pasta water.", "Stir ¼ cup of it into the sauce.",
+  ], [water, { name: "sauce", measure: "100 ml" }]);
+  const broth = await importRecipe(request, "Pasta with Broth", [
+    "Reserve 1 cup of pasta water and ½ cup of broth.", "Add ¼ cup of the reserved pasta water and 2 tablespoons of the reserved broth to the sauce.",
+  ], [water, { name: "broth", measure: "½ cup" }, { name: "sauce", measure: "100 ml" }]);
+  const rice = await importRecipe(request, "Rice with Peas", ["Warm the rice and peas."], [
+    { name: "rice", measure: "200 g" }, { name: "peas", measure: "80 g" },
+  ]);
+  await save(request, { ...empty(), meals: {
+    [TODAY]: meal(pasta),
+    "2026-10-23": { ...meal(broth), date: "2026-10-23", id: "broth-dinner" },
+    "2026-10-24": { ...meal(rice), date: "2026-10-24", id: "rice-dinner" },
+  } });
+  const before = await read(request);
+  await page.goto("/");
+  const cooking = page.getByRole("dialog", { name: /^Cooking / });
+  const help = cooking.getByRole("region", { name: "Cooking step help" });
+  const reply = help.locator(".step-chef-reply");
+  const session = () => page.evaluate(() => JSON.parse(localStorage.getItem("rag-chef-cooking-v1")!));
+  async function start(recipe: Recipe) {
+    if (recipe !== pasta) await cooking.getByRole("button", { name: /Exit cooking/ }).click();
+    await page.locator(".side-nav, .mobile-nav").getByRole("button", { name: /Plan/ }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: new RegExp("^Cook " + recipe.title + " ") }).click();
+    if (recipe !== pasta) await page.getByRole("dialog", { name: "Replace cooking session" }).getByRole("button", { name: "Replace cooking session" }).click();
+    await expect(cooking).toHaveAccessibleName("Cooking " + recipe.title);
+    await cooking.getByText("Ask about this step", { exact: true }).click();
+    await expect(reply).toHaveCount(0);
+  }
+  async function ask(recipe: Recipe, step: number, query: string, name: string, clarify = false) {
+    await expect(cooking.locator(".cook-step-number")).toHaveText("Step " + step);
+    await expect.poll(session).toMatchObject({ recipe: { id: recipe.id }, step: step - 1 });
+    const active = await session();
+    await help.getByRole("textbox").fill(query);
+    const pending = page.waitForResponse(response => response.url().endsWith("/api/chef") && response.request().method() === "POST");
+    await help.getByRole("button", { name: "Ask Chef about step" }).click();
+    const response = await pending;
+    expect(response.ok()).toBeTruthy();
+    if (step === 1) expect(response.request().postDataJSON().history).toEqual([]);
+    const result: ChefApiResponse = await response.json();
+    const evidenceId = "S" + step;
+    expect(result.resolvedContext).toMatchObject({ recipeId: recipe.id, purpose: "cooking", stepEvidenceId: evidenceId });
+    expect(result.chefChanges).toEqual([]);
+    const explanation = reply.locator(".step-explanation");
+    await expect(explanation).toHaveText(result.answer);
+    const answer = await explanation.innerText();
+    expect(result.answerStatus, answer).toBe(clarify ? "needs_clarification" : "answered");
+    expect(result.sourceFacts.every(fact => fact.recipeId === recipe.id)).toBe(true);
+    if (!clarify) {
+      const fact = recipe.instructions[step - 1];
+      expect(result.sourceFacts).toContainEqual({ recipeId: recipe.id, evidenceId, fact });
+      await reply.getByText("Source for this answer", { exact: true }).click();
+      await expect(reply.locator(".step-source-evidence").getByText(fact, { exact: true })).toBeVisible();
+    }
+    expect(await session()).toEqual(active);
+    expect(await read(request)).toEqual(before);
+    if (process.env.RAG_CHEF_TEST_ARTIFACTS) {
+      const path = resolve(process.env.RAG_CHEF_TEST_ARTIFACTS, `reserved-${test.info().project.name}-${name}`);
+      await reply.screenshot({ path: path + ".png", scale: "css" });
+      await writeFile(path + ".json", JSON.stringify({ recipe: recipe.title, step, query, answer, status: result.answerStatus,
+        evidence: result.sourceFacts, kitchenUnchanged: true, cookingSessionUnchanged: true }, null, 2));
+    }
+    if (!clarify) await reply.getByText("Source for this answer", { exact: true }).click();
+    return answer;
+  }
+
+  await start(pasta);
+  expect(await ask(pasta, 1, "How much pasta water should I save?", "save")).toMatch(/\b1 cup\b/i);
+  await cooking.getByRole("button", { name: /Next step/ }).click();
+  const addition = await ask(pasta, 2, "How much of that goes in now?", "add");
+  expect(addition).toMatch(/(?:¼|1\/4|0\.25) cup/i);
+  expect(addition).toMatch(/\b1 cup\b/i);
+  expect(addition).toMatch(/reserv|sav|set aside/i);
+  expect(addition).toMatch(/pasta water/i);
+
+  await start(broth);
+  const both = await ask(broth, 1, "How much pasta water and broth should I save?", "save-both");
+  expect(both).toMatch(/pasta water/i);
+  expect(both).toMatch(/broth/i);
+  await cooking.getByRole("button", { name: /Next step/ }).click();
+  const question = await ask(broth, 2, "How much of that?", "clarify", true);
+  expect(question).toMatch(/pasta water/i);
+  expect(question).toMatch(/broth/i);
+  expect(question).toContain("?");
+  const resolved = await ask(broth, 2, "Broth", "broth");
+  expect(resolved).toMatch(/2 (?:tablespoons|tbsp)/i);
+  expect(resolved).toMatch(/broth/i);
+  expect(resolved).not.toMatch(/(?:¼|1\/4|0\.25) cup/i);
+
+  await start(rice);
+  const fresh = await ask(rice, 1, "How much of that goes in now?", "new-recipe", true);
+  expect(fresh).not.toMatch(/pasta water|broth|cup|tablespoon|tbsp/i);
+  expect(fresh).toContain("?");
 });
 
 test("Chef distinguishes the saved milk amount from the original numbered direction in the selected method", async ({ page, request }) => {
