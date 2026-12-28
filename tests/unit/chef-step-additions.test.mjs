@@ -95,6 +95,35 @@ test("reserved ingredient quantities come from the selected method, including wh
   assert.deepEqual(result.planningFacts, []);
 });
 
+test("a reserved portion must match the ingredient and cover the measured addition", () => {
+  const prior = exchange("How much pasta water should I save?", reserve);
+  for (const step of [
+    "Add ¼ cup of water to the pan.", "Add 2 cups of reserved pasta water.",
+    "Add 241 ml of it.", "Add 30 g of reserved water.",
+    "Stir ¼ cup of reserved pasta water.", "Add 1 tablespoon of oil and ¼ cup of it.",
+  ]) {
+    const result = nextStep([reserve, step], followUp, prior);
+    assert.equal(result.answerStatus, "needs_clarification", step);
+    assert.doesNotMatch(result.answer, /\d|¼/, step);
+  }
+  const mixed = [reserve, "Add ¼ cup of pasta water and 1 tablespoon of oil."];
+  assert.equal(nextStep(mixed, followUp).answerStatus, "needs_clarification");
+  assert.equal(nextStep(mixed, followUp, prior).answerStatus, "answered");
+  const full = nextStep([reserve, "Add 240 ml of the reserved water."], followUp, prior);
+  assert.equal(full.answerStatus, "answered");
+  assert.match(full.answer, /240 ml.*pasta water.*1 cup/);
+  assert.deepEqual(full.evidenceIds, ["S2", "S1"]);
+});
+
+test("a shared last word doesn't make butter and peanut butter the same ingredient", () => {
+  const save = "Reserve 1 cup of peanut butter.";
+  const add = "Add 1 tablespoon of reserved peanut butter.";
+  const prior = exchange("How much butter do I need?", "Use 2 tablespoons.");
+  assert.equal(nextStep([save, add], followUp, prior).answerStatus, "needs_clarification");
+  assert.equal(nextStep([save, "Add 1 tablespoon of reserved butter."], followUp).answerStatus, "needs_clarification");
+  assert.equal(nextStep([save, add], followUp).answerStatus, "answered");
+});
+
 test("reserved ingredient clarification binds only the chosen liquid to its own addition", () => {
   const steps = ["Set aside 250 ml of stock and 100 ml of cream.", "Add 10 ml of reserved cream and 30 ml of reserved stock to the sauce."];
   const both = exchange("How much stock and cream should I reserve?", "Use 500 ml.");

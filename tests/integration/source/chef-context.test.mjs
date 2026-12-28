@@ -459,6 +459,20 @@ test("reserved ingredient clarification cites the selected addition and the matc
   assert.equal(h.prompts.length, 0);
 });
 
+test("a follow-up cannot turn plain water into more pasta water than was reserved", async t => {
+  const source = { ...routeRecipe, title: "Noodles", ingredients: [{ name: "water", measure: "2 cups" }],
+    instructions: ["Reserve 1 cup of pasta water.", "Add 2 cups of water to the pan."] };
+  const h = chefHarness(t, kitchenState([]), source);
+  const context = { purpose: "cooking", recipeId: source.id, stepEvidenceId: "S2", methodStep: { number: 2, evidenceId: "S2" }, kitchenRevision: 7, today };
+  const { body } = await h.ask(context, [], "How much of that goes in now?", [
+    { role: "user", content: "How much pasta water should I save?" }, { role: "assistant", content: source.instructions[0] },
+  ]);
+  assert.equal(body.answerStatus, "needs_clarification", body.answer);
+  assert.doesNotMatch(body.answer, /cups?/i);
+  assert.deepEqual(body.chefChanges, []);
+  assert.equal(h.prompts.length, 0);
+});
+
 test("a restored dinner can ask about unchanged ingredients regardless of JSON field order", async t => {
   const source = { ...routeRecipe, ingredients: [{ name: "carrots", measure: "2" }], instructions: ["Slice the carrots into rounds."] };
   const snapshot = { ...source, ingredients: source.ingredients.map(({ name, measure }) => ({ measure, name })) };
