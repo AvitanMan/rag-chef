@@ -1,0 +1,4 @@
+interface:
+  display_name: "RAG Chef Plan Chat"
+  short_description: "Trace Plan Chat questions, proposals and Apply"
+  default_prompt: "Use $ragchef-plan-chat to check whether a shopping follow-up changes the proposal or pauses Apply."

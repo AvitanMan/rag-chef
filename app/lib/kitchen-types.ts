@@ -24,6 +24,28 @@ export const DEFAULT_COOKING_PROFILE: CookingProfile = {
 export const PANTRY_LOCATION_VALUES = ["fridge", "freezer", "cupboard", "spice-rack"] as const;
 export type PantryLocation = typeof PANTRY_LOCATION_VALUES[number];
 
+export const CITRUS_FRUITS = ["lemon", "lime", "orange"] as const;
+export type CitrusFruit = typeof CITRUS_FRUITS[number];
+export interface CitrusChoice {
+  fruit: CitrusFruit;
+  /** The ingredient lines and amounts the cook reviewed. */
+  basis: string;
+  /** A null count means the cook chose to buy the prepared ingredient. */
+  count: number | null;
+}
+
+export type ChickpeaForm = "dry" | "cooked" | "canned";
+export function isChickpeaForm(value: unknown): value is ChickpeaForm {
+  return value === "dry" || value === "cooked" || value === "canned";
+}
+export interface ChickpeaChoice {
+  ingredientIndex: number;
+  sourceName: string;
+  form: ChickpeaForm;
+  /** The cook applied the dinner override or personal amount to this form. */
+  useSavedAmount?: boolean;
+}
+
 export interface PantryStock {
   id: string;
   name: string;
@@ -32,6 +54,8 @@ export interface PantryStock {
   useBy?: string;
   /** User-chosen storage only; absence means Unsorted. */
   location?: PantryLocation;
+  /** Fruit in this batch that still supplies juice after its zest was used. */
+  zestedCount?: number;
 }
 
 export interface PantryDeduction {
@@ -41,6 +65,10 @@ export interface PantryDeduction {
   after: string;
   useBy?: string;
   location?: PantryLocation;
+  zestedBefore?: number;
+  zestedAfter?: number;
+  /** Confirmed fruit used from a batch whose total count is unknown. */
+  fruitUsed?: number;
 }
 
 /** Personal planning quantities for exactly one version of a source recipe. */
@@ -62,6 +90,8 @@ export interface PlannedMeal {
   locked: boolean;
   status: "planned" | "cooked";
   ingredientOverrides: Record<string, string>;
+  citrusChoices?: CitrusChoice[];
+  chickpeaChoices?: ChickpeaChoice[];
   planningIngredients?: RecipeIngredient[];
   /** Frozen with the dinner; later edits to personal defaults do not affect it. */
   personalAmountIndices?: number[];

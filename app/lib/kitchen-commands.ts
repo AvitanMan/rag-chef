@@ -1,15 +1,21 @@
-import type { CookingProfile, KitchenState, PantryStock, PersonalRecipeAmounts, PlannedMeal } from "./kitchen-types";
-import { dinnerSelectionStatus } from "./kitchen-state";
+import type { ChickpeaForm, CitrusFruit, CookingProfile, KitchenState, PantryStock, PersonalRecipeAmounts, PlannedMeal } from "./kitchen-types";
+import { isChickpeaForm, mealScale } from "./kitchen-types";
+import { addDateDays, dinnerSelectionStatus, weekStart } from "./kitchen-state";
 import { plannedDinnerFingerprint } from "./cooking-session";
-import { completeMeal, undoMeal } from "./quantities";
-import { applyBoughtItems, beginShoppingPurchaseCycle, setShoppingItemBought, undoPurchase, type PurchaseDraft, type ShoppingPurchaseSelection } from "./shopping-purchases";
+import { allocateStockForMeals, chickpeaFormMeasure, citrusPreparation, completeMeal, dinnerChickpeaReviews, resolvedMealIngredients, undoMeal } from "./quantities";
+import { applyBoughtItems, beginShoppingPurchaseCycle, canUndoShoppingCheck, setShoppingItemBought, undoPurchase, type PurchaseDraft, type ShoppingPurchaseSelection } from "./shopping-purchases";
 import { replacePantryBatch, samePantryBatch, undoPantryBatch, type PantryBatchChange } from "./pantry-browser";
 import { pantryInputProblem } from "./pantry-input";
-import { validateKitchenState } from "./kitchen-validation";
+import { chickpeaAmountInputProblem, isCitrusFruit, validateKitchenState } from "./kitchen-validation";
 
-export type DinnerAmountsPatch = Partial<Pick<PlannedMeal, "baseServings" | "servings" | "batches" | "ingredientOverrides">>;
+export type DinnerAmountsPatch = Partial<Pick<PlannedMeal, "baseServings" | "servings" | "batches" | "ingredientOverrides">> & {
+  /** A final amount typed for a selected chickpea form belongs to that reviewed dinner. */
+  expectedChickpeaBasis?: string;
+};
 export type KitchenCommandInput =
   | { type: "ChangeDinnerAmounts"; date: string; expectedMealId: string; patch: DinnerAmountsPatch }
+  | { type: "SetDinnerCitrusChoice"; date: string; expectedMealId: string; fruit: CitrusFruit; basis: string; count: number | null | "remove"; today: string }
+  | { type: "SetDinnerChickpeaChoice"; date: string; expectedMealId: string; ingredientIndex: number; expectedBasis: string; form: ChickpeaForm; useSavedAmount?: boolean }
   | { type: "SetDinnerLocked"; date: string; expectedMealId: string; locked: boolean }
   | { type: "PlaceDinner"; meal: PlannedMeal; expectedMealId: string | null }
   | { type: "CompleteDinner"; date: string; expectedMealId: string; expectedFingerprint: string; deductStock: boolean; occurredAt: string; today: string }
@@ -26,15 +32,17 @@ export type KitchenCommandInput =
   | { type: "SetCookingProfile"; profile: CookingProfile }
   | { type: "SetPersonalRecipeAmounts"; recipeId: string; amounts?: PersonalRecipeAmounts }
   | { type: "SetShoppingBought"; key: string; bought: boolean }
+  | { type: "UndoShoppingCheck"; key: string; cycleId: string }
   | { type: "BeginPurchaseCycle"; previous: ShoppingPurchaseSelection; bought: boolean }
   | { type: "UncheckShoppingWeek"; week: string };
 
 export type KitchenCommand = KitchenCommandInput & { commandId: string; expectedRevision: number };
 /** True only when the command advances the local kitchen and enters its save queue. */
-export type KitchenCommandSender = (command: KitchenCommandInput) => boolean;
+export type KitchenCommandSender = (command: KitchenCommandInput, commandId?: string) => boolean;
 
-const amountKeys = new Set(["baseServings", "servings", "batches", "ingredientOverrides"]);
+const amountKeys = new Set(["baseServings", "servings", "batches", "ingredientOverrides", "expectedChickpeaBasis"]);
 const validId = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim()) && value.length <= 200;
+const validShoppingKey = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim()) && value.length <= 500;
 function validTimestamp(value: unknown): value is string {
   return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 }
@@ -72,7 +80,70 @@ function reduceKitchenCommand(state: KitchenState, command: KitchenCommand, cont
       const meal = state.meals[command.date];
       if (!meal || meal.id !== command.expectedMealId || meal.locked || meal.status === "cooked"
         || !command.patch || Array.isArray(command.patch) || Object.keys(command.patch).some(key => !amountKeys.has(key))) return state;
-      return { ...state, meals: { ...state.meals, [command.date]: { ...meal, ...structuredClone(command.patch) } } };
+      const { expectedChickpeaBasis, ...amounts } = structuredClone(command.patch);
+      const next = { ...meal, ...amounts };
+      if (amounts.ingredientOverrides || expectedChickpeaBasis !== undefined) {
+        const reviewed = expectedChickpeaBasis === undefined ? undefined
+          : dinnerChickpeaReviews(meal).find(row => row.form && row.basis === expectedChickpeaBasis);
+        if (expectedChickpeaBasis !== undefined && (!reviewed || !amounts.ingredientOverrides)) return state;
+        if (reviewed?.form && chickpeaAmountInputProblem(reviewed.form, next.ingredientOverrides[reviewed.ingredientIndex] ?? "", reviewed)) return state;
+        if (meal.chickpeaChoices?.some(({ ingredientIndex }) => ingredientIndex !== reviewed?.ingredientIndex
+          && meal.ingredientOverrides[ingredientIndex] !== next.ingredientOverrides[ingredientIndex])) return state;
+        if (reviewed) next.chickpeaChoices = meal.chickpeaChoices!.map(choice => {
+          if (choice.ingredientIndex !== reviewed.ingredientIndex) return choice;
+          const changed = { ...choice };
+          if (next.ingredientOverrides[choice.ingredientIndex]?.trim()) changed.useSavedAmount = true;
+          else delete changed.useSavedAmount;
+          return changed;
+        });
+      }
+      if (meal.citrusChoices?.length) {
+        const before = resolvedMealIngredients(meal), after = resolvedMealIngredients(next);
+        const scaleChanged = mealScale(meal) !== mealScale(next);
+        next.citrusChoices = meal.citrusChoices.filter(({ fruit }) => before.every((line, index) =>
+          citrusPreparation(line.name)?.fruit !== fruit || (line.measure === after[index].measure && line.needsReview === after[index].needsReview
+            && !(scaleChanged && line.needsReview && !Object.hasOwn(next.ingredientOverrides, String(index))))));
+        if (!next.citrusChoices.length) delete next.citrusChoices;
+      }
+      return { ...state, meals: { ...state.meals, [command.date]: next } };
+    }
+    case "SetDinnerChickpeaChoice": {
+      const { date, expectedMealId, ingredientIndex, expectedBasis, form, useSavedAmount } = command;
+      const meal = state.meals[date];
+      if (!meal || meal.id !== expectedMealId || meal.locked || meal.status === "cooked"
+        || !isChickpeaForm(form) || (useSavedAmount !== undefined && typeof useSavedAmount !== "boolean")) return state;
+      const review = dinnerChickpeaReviews(meal).find(row => row.ingredientIndex === ingredientIndex);
+      if (!review || review.basis !== expectedBasis || !chickpeaFormMeasure(review, form)) return state;
+      if (useSavedAmount && (!review.savedAmount || review.cannedMeasure && chickpeaAmountInputProblem(form, review.savedAmount, review))) return state;
+      const choices = (meal.chickpeaChoices ?? []).filter(choice => choice.ingredientIndex !== ingredientIndex);
+      choices.push({ ingredientIndex, sourceName: review.sourceName, form, ...(useSavedAmount ? { useSavedAmount: true } : {}) });
+      choices.sort((a, b) => a.ingredientIndex - b.ingredientIndex);
+      return { ...state, meals: { ...state.meals, [date]: { ...meal, chickpeaChoices: choices } } };
+    }
+    case "SetDinnerCitrusChoice": {
+      const { fruit, basis, count, today } = command;
+      const meal = state.meals[command.date];
+      if (!meal || meal.id !== command.expectedMealId || meal.locked || meal.status === "cooked"
+        || !isCitrusFruit(fruit) || !validDate(today)) return state;
+      const choices = (meal.citrusChoices ?? []).filter(choice => choice.fruit !== fruit);
+      if (count === "remove") {
+        if (!meal.citrusChoices?.some(choice => choice.fruit === fruit && choice.basis === basis)) return state;
+      } else {
+        choices.push({ fruit, basis, count });
+      }
+      const next = { ...meal };
+      if (choices.length) next.citrusChoices = choices.sort((a, b) => a.fruit.localeCompare(b.fruit));
+      else delete next.citrusChoices;
+      const meals = { ...state.meals, [meal.date]: next };
+      if (count !== "remove") {
+        // Recalculate the proposed choice against the same reservations as Shopping.
+        const start = weekStart(meal.date), end = addDateDays(start, 7);
+        const dinners = Object.values(meals).filter(dinner => dinner.date >= start && dinner.date < end);
+        const allocation = allocateStockForMeals(dinners, state.pantry, today).allocations.find(row => row.mealId === meal.id);
+        const review = allocation?.citrusReviews.find(row => row.fruit === fruit);
+        if (!review || review.basis !== basis || review.status !== (count === null ? "buy" : "confirmed")) return state;
+      }
+      return { ...state, meals };
     }
     case "SetDinnerLocked": {
       const meal = state.meals[command.date];
@@ -83,7 +154,7 @@ function reduceKitchenCommand(state: KitchenState, command: KitchenCommand, cont
       const meal = structuredClone(command.meal);
       if (!validId(meal.id) || !validDate(meal.date) || meal.id === command.expectedMealId
         || dinnerSelectionStatus(state.meals, meal.date, command.expectedMealId) !== "available") return state;
-      meal.status = "planned"; meal.locked = false; delete meal.completion;
+      meal.status = "planned"; meal.locked = false; delete meal.completion; delete meal.citrusChoices; delete meal.chickpeaChoices;
       return { ...state, meals: { ...state.meals, [meal.date]: meal } };
     }
     case "CompleteDinner": {
@@ -139,8 +210,11 @@ function reduceKitchenCommand(state: KitchenState, command: KitchenCommand, cont
       return { ...state, personalRecipeAmounts };
     }
     case "SetShoppingBought":
-      if (typeof command.key !== "string" || !command.key.trim() || command.key.length > 500 || typeof command.bought !== "boolean") return state;
+      if (!validShoppingKey(command.key) || typeof command.bought !== "boolean") return state;
       return setShoppingItemBought(state, command.key, command.bought, command.commandId);
+    case "UndoShoppingCheck":
+      if (!validShoppingKey(command.key) || !validId(command.cycleId) || !canUndoShoppingCheck(state, command.key, command.cycleId)) return state;
+      return setShoppingItemBought(state, command.key, false, command.cycleId);
     case "BeginPurchaseCycle":
       if (typeof command.bought !== "boolean") return state;
       return beginShoppingPurchaseCycle(state, command.previous, command.commandId, command.bought);

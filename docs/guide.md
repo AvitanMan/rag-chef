@@ -79,12 +79,23 @@ Shopping was open, the list returns to the whole week.
 
 Recipe search, filters, and list position stay intact during the current session.
 Return links preserve the originating plan or recipe browser, and browser Back
-and Forward restore the section and dinner context. Reloading starts at today’s
+and Forward restore the section and dinner context. Back closes recipe details
+and returns focus to the recipe you opened. Forward reopens those details if the
+recipe or saved dinner is still available. Reloading starts at today’s
 dinner. Browsing and choosing dinner do not require an AI model.
 
 Chef opens with up to three **Pantry picks**, or **Dinner ideas** when your pantry
-is empty, using the loaded catalog without a model call. Saved exclusions and
-dislikes still apply. Use **Find my dinner** for a specific request, or leave it
+is empty. It compares the eligible catalog locally for the selected day and
+portions, using the same priorities as Favorites. After dinner role and dislikes,
+it favors measured use of food due soon, then fewer ingredients to buy or check.
+Each pick shows its shortage or coverage after reservations for other dinners.
+Unknown amounts stay marked for review. Open **Shopping needs** for the quantities
+and **View recipe** to inspect the source. From the opening screen, selecting
+an occupied day opens its saved dinner. While searching for a replacement or
+previewing a serving count, changing the day keeps the picks and portions in view.
+On phones the picks come before **Use soon**.
+
+Use **Find my dinner** for a specific request, or leave it
 blank for the default pantry-dinner question. Weekly filling stays on **Plan**.
 Natural questions such as “What can I cook with eggplant?” request dinner
 choices; questions about a pinned recipe continue to use that source.
@@ -143,26 +154,44 @@ answering path. Factual answers do not add a recommendation shortlist.
 Cooking has **Ask about this step** inside its existing scrolling area. Questions
 use the pinned recipe and original step references, leaving timers and progress
 running. Discovery refinement chips stay with their dinner search and are not
-applied to cooking help; saved profile exclusions still apply. Older sessions are mapped back to source steps where unambiguous;
-otherwise help uses the recipe context. Changed dinner portions, source versions,
+applied to cooking help. Saved profile exclusions still apply. If an older
+session cannot be matched to a source direction, Chef asks which step you mean.
+Changed dinner portions, source versions,
 or source permissions are rechecked before an answer. Saved directions remain
 available when Chef cannot verify a version. Relevant source steps retain their
 original IDs, and an omitted step cannot be cited as supplied evidence.
-Step explanations focus on the active direction (or a numbered step you ask
-about), with the verbatim evidence under **Source for this answer**. Meaning
-questions about boiling or simmering also show a separately attributed Wikibooks
-technique reference. Standalone meaning requests use those reviewed definitions
-directly and need no model call. Those definitions do not supply missing recipe times,
-quantities or doneness tests. A question about an unstated duration must say that
-the recipe gives no exact time. Moving to another step hides the previous answer.
+In Cooking, “step 2” means step 2 of the method on screen. When the direction
+clearly gives the requested time or doneness cue, Chef can answer directly
+with the model offline. Open **Source for this answer** to read the exact
+wording. If a step times the rest and leaves the bake untimed, Chef identifies
+the missing bake time. When a saved dinner changes an ingredient amount, Chef
+labels the saved total separately from the quantity in the original direction.
+
+For questions about boiling or simmering, a relevant Wikibooks technique
+definition follows the recipe instruction. When you ask how to carry out a
+step and the recipe or reviewed guide leaves a gap, Chef may also offer one
+model-generated **Chef tip**. A local check reviews that suggestion against the
+step and your household restrictions. You can still read the source answer
+when the suggestion is unavailable. Moving to another step hides the previous answer.
 If local Ollama verification rejects a focused step answer, Chef makes one
 correction attempt using the same evidence and verifies that replacement too.
 Unsupported replacements remain withheld; this does not add paid-provider calls.
 
 **Finish cooking** opens a final review inside the existing cooking workspace.
-Pantry deductions are optional and off by default. **Back to directions** preserves
-the step and timer; **Mark dinner cooked** removes the meal’s remaining shopping
-needs and returns to its dinner panel, where **Undo cooked** remains available.
+For a saved dinner, **Mark cooked without cooking mode** under **More options** in
+Plan opens the same review. Pantry deductions start off. Select **Deduct pantry
+amounts** to see how much each batch will contribute and how much will be left.
+For example, if a dinner uses 80 g from a 500 g pack, the review shows 80 g to
+use and 420 g left. Match multiple batches to Pantry Details by batch number,
+storage location and entered use-by date. If one of the reviewed batches changes
+while this screen is open, select deductions again to review the new amounts,
+or choose **Keep pantry as entered**. Then mark the dinner cooked.
+
+In cooking mode, **Back to directions** preserves the step and timer. From Plan,
+**Back to Plan** returns to the saved dinner on the schedule. **Mark dinner cooked**
+removes the meal’s remaining shopping needs and returns to its dinner panel,
+where **Pantry changes** shows what the dinner used and how much was left at
+the time. **Undo cooked** remains available there.
 The session is retained until the completion is recoverable in browser storage
 or saved to this Mac. If both fail, keep the review open and use **Retry save**.
 Changed dinner snapshots cannot be completed from an old cooking session.
@@ -188,7 +217,8 @@ Recipe collection cards show **Have**, **Missing**, and **Also check**. Pantry
 dinner options distinguish **Uses your picks** from **Also have**. **Also check**
 keeps missing salt, black pepper, water and common oils visible. No ingredient is
 assumed to be in your pantry. Pantry results and the Everyday dinners collection
-lead with the measured shortage or coverage for the selected day and portions.
+show up to two measured food shortages in recipe order for the selected day and
+portions. When only seasoning is short, its measured deficit leads the card.
 Unknown amounts and relevant frozen-stock preparation stay visible beside the
 choice. Expand **Shopping needs** for the ingredient breakdown and reservations
 for other dinners that week. Comparing choices does not save a dinner.
@@ -198,6 +228,20 @@ more picked foods, and measured coverage. Exact-title search still comes first
 in Everyday dinners. Duplicate ingredient lines cannot inflate the match.
 [Collection contents and cooking feedback](everyday-dinners.md).
 
+**Favorites** and **Cook again** show the same measured estimate before you choose.
+On a cooked dinner, choose **Save favorite** to keep the recipe in your household’s
+Favorites. **Remove favorite** leaves the dinner marked cooked. **Undo cooked**
+keeps your favorite.
+Favorites uses the Everyday dinners ranking, with exact title matches first.
+Cook again shows each dish once, most recently cooked first. Both use the
+current recipe and your selected portions for the new dinner.
+
+In either collection, open **Filters → Pantry covers all amounts** to show dishes
+whose ingredients, including seasonings, are fully covered after reservations.
+Measured freezer stock counts and carries a preparation note. A recipe with an
+unknown yield is checked as one batch. **Clear pantry filter** keeps your search,
+reviewed-dinner choice and time limit. Switching between Favorites and Cook
+again keeps this filter. Opening All recipes or Everyday dinners clears it.
 
 Collected recipes are local database content, **not a checked-in seed dataset**.
 A fresh checkout does not include the recipe collection built on this Mac.
@@ -293,6 +337,37 @@ advanced filling preferences. **Today’s dinner** gives immediate access to ton
 saving a dinner opens its Chef panel. Recipe selection defaults to today;
 choose a historical or future date in the shared dinner context when needed.
 Occupied dates require replacement confirmation.
+
+**Plan with Chef** sits beside the week on desktop. On a phone, open **Chat with
+Chef** from Plan. Ask “Why do I need more rice?”, then try “I bought 100 g of
+rice” and “Make it 75 g instead.” The preview shows the pantry change and the
+weekly shopping difference. **Apply changes** saves the reviewed proposal.
+**Discard** clears it. Before sending a change, Plan chat saves its recovery
+details in this browser. If browser storage is full or unavailable, the proposal
+stays open so you can restore storage and retry. If a submitted save is
+interrupted, **Check save** checks the original request. Each week’s
+conversation resumes in the same browser.
+
+If Chef pauses an edit for clarification or a reply is interrupted, the previous
+proposal stays visible. Answer Chef, resend the interrupted message, or choose
+**Keep previous proposal** to review the earlier version. To compare shopping
+before deciding, ask “If I apply this purchase and make Friday’s dinner for
+three, how much rice will I need?” The answer leaves the proposal in place.
+
+With one purchase in review, you can ask what you still need to buy if you
+apply it or skip it. When the wording leaves that choice open, Chef shows
+both shopping totals. For a 200 g purchase, “How much would a quarter be?”
+answers 50 g and keeps 200 g in review. “Make it a quarter of that” changes
+the preview to 50 g. The pantry updates when you choose **Apply changes**.
+
+With the kitchen server running and the model offline, Chef can explain measured
+shortages, suggest dinners, move or swap them, change portions, adjust pantry
+stock, check off groceries, and review purchases or cooking completion. A
+checkmark records that a shopping item was bought. Recording a purchase adds the
+actual amount as a new pantry batch. If another household member records a
+purchase for the same item while you are reviewing it, Chef asks you to check
+the updated shopping list before proposing a further purchase. Pantry deductions
+when completing a dinner are optional.
 
 In **Settings**, cooking preferences come first. Enter allergies and dislikes as editable chips: Enter,
 comma, or leaving the field saves an ingredient. Select a chip to edit it, or
@@ -508,6 +583,9 @@ finished or past-date batches open an editable preview with optional per-batch
 dates. Ambiguous text, such as `1–2 cups rice`
 or `1 (400 g) can tomatoes`, is kept for review rather than assigned a guessed
 amount. Recognized comma preparation descriptions stay with their ingredient.
+For example, paste `1 bell pepper` and `150 g canned tuna, drained` on separate
+lines. Check that the tuna weight is the amount after draining. A can count
+alone cannot establish that weight.
 
 The preview identifies repeated ingredients and matching existing batches.
 **Confirm new batch** / **Confirm new batches** keeps every row separate; it
@@ -632,8 +710,16 @@ teaspoons 5 ml; volume is never assumed to equal mass. `2 cans` is a known can
 count, not a weight or volume; jars, packets, bottles, and generic pieces are
 not interchangeable. No package contents are inferred.
 
+When you choose an imported recipe, planning can recover a unit stored with
+the ingredient name, such as `lbs collard greens`. It also recognizes agreeing
+measures such as `½ cup (120 ml / 4 fl oz)`. If the source mixes volume and
+weight, Shopping shows the source amounts for review. Already saved dinners
+keep their captured amounts. Use **Adjust amounts** to correct one.
+
 Ingredient matching recognizes reviewed descriptions such as `any small pasta`,
 `medium zucchini, grated`, and `cheese, grated` as their plain pantry ingredients.
+Either `Parmesan` or `Parmesan cheese` counts toward the same dinner requirement.
+Generic cheese and vegan Parmesan stay separate.
 Only specific produce sizes and cutting descriptions are normalized; alternatives,
 preservation, heat treatment and different food products keep separate identities.
 The attributed source text stays unchanged. Matching also keeps cooked and
@@ -645,10 +731,17 @@ their own identities. No cooked-to-dry weight or volume ratio is assumed.
 Shopping flags a preparation mismatch for review instead of subtracting the
 wrong stock. Enter leftovers as `cooked rice: 300 g`, for example.
 
-Checked items move into **Bought** without changing pantry stock. Use **Add bought
-items to pantry** to review actual purchased amounts, editable suggested locations,
-and optional per-batch **Use by** dates, then **Confirm pantry additions**. Location
-changes remain drafts until confirmation; Cancel and Skip item do not add stock.
+Checking a shopping item moves it to **Bought**. With a keyboard, press Space to
+check an item and move to the next checkbox. After the last check, focus moves to
+**Bought**. **Undo** beside the checked ingredient returns it to
+the list while that check is still current and awaiting purchase review.
+Next to **Add bought items to pantry**,
+the count shows how many bought items in this view are ready to put away. In the
+review, **On weekly list** shows the original amount while you edit **Amount bought**.
+Measured amounts start with the list quantity. When the list amount is unknown,
+the field starts blank. Open **Batch details** to change the suggested location
+or enter a **Use by** date. **Skip item** leaves that row for later. **Cancel**
+discards the review. Stock changes when you choose **Confirm pantry additions**.
 If confirmation cannot be applied, the review stays open with its amounts, dates,
 locations, skipped items and batch identities intact for another attempt.
 Leave unknown dates blank;
@@ -661,9 +754,12 @@ the purchased batch snapshot, including any entered date and location.
 
 In **For this dinner**, Copy and Print include the unchecked rows in that view.
 **Add bought items to pantry** opens a review of the visible bought rows eligible
-for addition. Enter what you actually purchased, including a smaller amount if
-needed. Switch to **Whole week** to review purchases across all dinners, uncheck
-all items, or undo a pantry addition from its receipt.
+for addition. After confirmation you stay on the same list and see what went
+into Pantry. For several items, expand the confirmation to see each amount.
+For example, if the week needs 300 g of rice and you buy 150 g, the list shows
+the remaining 150 g. Use **Back to dinner** to return to that meal or **Whole week**
+to review purchases across all dinners, uncheck all items, or undo a pantry
+addition from its receipt.
 
 For a bought item still on the shopping list whose current cycle was already
 added to Pantry, **Need to buy again** returns it to To buy, while **Record another
@@ -682,7 +778,13 @@ Unknown notes must match exactly. Actual quantity, name, date or location change
 and outstanding consumption block the whole receipt's undo. Cooking followed by
 **Undo cooked** can restore an equivalent quantity and make purchase undo
 available again. This is guarded purchase history, not a full inventory journal.
-Shopping review opens dinner amounts in a dialog and returns to the same list.
+
+On a Shopping row, choose **Review** for the dinner date you want. The dialog
+opens that ingredient’s original recipe line and its amount for this dinner.
+Changes update the list as you type. Clearing a dinner override restores the
+baseline. **All dinner amounts** opens the yield and other ingredients.
+**Back to shopping** returns to the updated grocery row. When that ingredient
+is fully covered, focus moves to the next visible row or the list heading.
 
 Completing a
 dinner can deduct confirmed stock; **Undo cooked** restores that deduction.
@@ -690,8 +792,12 @@ Saved meals retain independent recipe snapshots, so catalog updates do not
 silently rewrite existing dinners or historical quantities.
 
 Cooking mode shows the same final amounts and overrides as the dinner details.
-For an already-cooked dinner, **Start cooking again** opens an independent session
-using original recipe quantities. **Finish session** leaves the saved dinner,
+The eight Everyday originals use portion-aware directions, including in saved
+dinners and resumed cooks that contain the previous bundled method. Imported
+recipes keep their attributed directions. A resumed cook keeps its current
+step and timer deadlines.
+On the cooked dinner or in its recipe details, **Start cooking again** opens an
+independent session using original recipe quantities. **Finish session** leaves the saved dinner,
 shopping, and pantry unchanged. Choose **Cook again** from Recipes to plan a new
 dinner with current personal amounts instead.
 
@@ -707,8 +813,12 @@ settings. Running timers show Pause; paused timers show Resume and Reset.
 not depend on background interval ticks. Single explicit source-step durations
 offer shortcuts; ranges and ambiguous durations require a custom timer. Sound is
 optional and requires browser audio support. Timer completion never marks dinner
-cooked. **Exit cooking** preserves progress; **Resume cooking** or **Discard
-cooking session** appears after reopening. Starting another dinner asks before
+cooked. **Exit cooking** saves your place. The resume banner shows your dish and
+step, including after you reopen the app. A finished timer appears first,
+followed in priority by the next timer due, then a paused timer. Open **Timers**
+to see all running, paused and finished timers when there is more than one.
+**Resume cooking** returns to the same instruction. **Discard** asks you to
+confirm before clearing the saved session and its timers. Starting another dinner asks before
 replacing progress. Changed meal identities or quantities require reopening the
 current dinner before completion and pantry deduction.
 
@@ -1061,7 +1171,7 @@ ranges and prepared ingredients; missing amounts are not invented.
 
 In **Recipes**, enable **Reviewed dinners** to narrow results to reviewed mains.
 Its matching count respects the selected collection, search, saved exclusions,
-and time limit before pagination. It also works in **Favorites** and **Cook again**.
+pantry filter and time limit before pagination. It also works in **Favorites** and **Cook again**.
 Main-dish classification does not establish quantified amounts or dietary safety.
 
 **Maximum total minutes** includes only complete, source-backed totals, never
@@ -1130,15 +1240,15 @@ pnpm typecheck
 pnpm lint
 pnpm test
 pnpm exec playwright install chromium webkit
-pnpm test:e2e
-pnpm test:setup
-pnpm test:smoke
+pnpm test:pr
 pnpm recipes:test
 ```
 
-`pnpm test:source` runs source/SQL/hook tests without building. `pnpm test` runs
-those checks followed by `pnpm test:integration`, which builds and renders a
-disposable project. `pnpm test:e2e` builds another isolated copy, migrates a
+`pnpm test:unit` runs deterministic rule tests. `pnpm test:source` also runs
+in-process integration tests, including SQL and hook checks. `pnpm test` runs
+the source tests followed by `pnpm test:integration`, which builds a disposable
+app and checks server rendering and the workers' HTTP responses.
+`pnpm test:e2e` builds another isolated copy, migrates a
 separate D1 database, seeds synthetic recipes, and tests desktop/mobile flows on
 an ephemeral loopback port. AI providers are mocked; personal data and `.env`
 files are not copied. Browser artifacts live in ignored `output/playwright/`.
@@ -1148,17 +1258,18 @@ the production preview stopped.
 For the first compact-browser/stocktake milestone, the pure
 [pantry-review helper](../app/lib/pantry-review.ts) derives review tasks from
 shared quantity allocation, with source regressions in
-[pantry-review.test.mjs](../tests/pantry-review.test.mjs). Browser regressions for
+[pantry-review.test.mjs](../tests/unit/pantry-review.test.mjs). Browser regressions for
 [PantryView](../app/components/PantryView.tsx) are defined in
-[pantry-stocktake.spec.ts](../tests/e2e/pantry-stocktake.spec.ts). See the
+[pantry-stocktake.spec.ts](../tests/browser/e2e/pantry-stocktake.spec.ts). See the
 [behavioral acceptance criteria and test map](pantry-semantics.md#acceptance-criteria-and-validation-status)
 for scope. Run the relevant checks against current changes; test definitions
 alone do not establish a passing result.
 
-GitHub Actions runs type checking, lint, source tests, isolated build/browser
-checks, and the Python collector tests on pushes and pull requests. It installs
-Chromium and its Linux dependencies using the
-[Playwright CI setup](https://playwright.dev/docs/ci-intro).
+Use `pnpm test:pr` for focused local browser verification. GitHub Actions
+exercises the full suite on pushes, pull requests, and manual runs with `pnpm test:e2e`,
+`pnpm test:hosted`, `pnpm test:hosted-dev`, `pnpm test:dev`, `pnpm test:setup`,
+and `pnpm test:smoke`. CI also runs type checking, lint, service contract
+checks, source and HTTP tests, and the Python collector tests.
 The workflow needs no app secrets, Cloudflare account, downloaded AI models, or
 personal database. Local-Ollama evaluation commands below remain separate.
 
@@ -1174,7 +1285,10 @@ app/api/              Chef, recipes, kitchen, and catalog administration
 db/                   Drizzle schema used for migration generation
 drizzle/              Database migrations
 tools/recipes/        Collection, embedding refresh, and evaluation tools
-tests/                App regression tests
+tests/unit/           Deterministic rule tests
+tests/integration/    In-process and built-worker integration tests
+tests/browser/        Playwright specs and configs
+tests/support/        Test fixtures and helpers
 public/kitchen-sw.js  Offline app-shell caching
 ```
 

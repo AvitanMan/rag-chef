@@ -1,0 +1,4 @@
+interface:
+  display_name: "RAG Chef Test Relevance"
+  short_description: "Check which regressions a test catches for a cook"
+  default_prompt: "Use $ragchef-test-relevance to review one test for lost coverage and potential savings before editing."

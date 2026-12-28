@@ -37,7 +37,7 @@ separate migration reconciliation; use a fresh hosted database for this stage.
 | `HOSTED_RECIPE_SOURCE_IDS` | Optional exact source IDs approved for hosted distribution |
 | `CHEF_HOSTED_REQUESTS_PER_MINUTE` / `CHEF_HOSTED_REQUESTS_PER_DAY` | Positive household Chef request limits; defaults 60 / 1,000 |
 | `MODEL_OLLAMA_CONCURRENCY` / `MODEL_OPENAI_CONCURRENCY` | Shared provider pool limits; defaults 2 / 4, hosted model use remains disabled |
-| `SERVICE_RELEASE` | Matching immutable non-secret release label on all three Workers |
+| `SERVICE_RELEASE` | Matching immutable non-secret release label on all four Workers |
 
 Register `https://YOUR_ORIGIN/api/auth/callback/google` as the Google callback.
 Configure secrets outside source control. The repository's Worker/D1 identifiers
@@ -55,11 +55,12 @@ text retrieval and pantry ranking.
 Stage 4 adds a private Catalog Worker, configured in `wrangler.catalog.jsonc`.
 Bind the application Worker's `CATALOG` service to it and `CATALOG_TASKS` to its
 job queue. Stage 5 also binds `CHEF` to the private Chef Worker in
-`wrangler.chef.jsonc`; that Worker has its own `CATALOG` binding. All three Workers
+`wrangler.chef.jsonc`; that Worker has its own `CATALOG` binding. The gateway binds the private Kitchen Worker through `KITCHEN`.
+Chef binds its read-only `KitchenReader` entrypoint. All four Workers
 must use the same hosted `DB` and consistent
 `RAG_CHEF_HOSTED`, `PLATFORM_ADMIN_EMAILS`, `HOSTED_RECIPE_SOURCE_IDS`, admission
 limits and release label settings.
-The Catalog and Chef Workers must not expose public Workers.dev or preview URLs.
+The Catalog, Kitchen and Chef Workers must not expose public Workers.dev or preview URLs.
 The Catalog Worker's
 queue consumer processes accepted work, and its recovery cron finds pending
 jobs if delivery or an earlier worker failed. See
@@ -72,13 +73,13 @@ The allowance is shared by household members, is not token billing, and does not
 enable AI connections. Exhaustion returns 429 with `Retry-After`; invalid limit
 configuration fails closed. Use the protected `/api/admin/services` readiness
 check and the [rollout runbook](service-rollout.md) before routing traffic to a
-release. Readiness checks no model providers and compares all three Workers'
+release. Readiness checks no model providers and compares all four Workers'
 schema, bindings, release label, policy and limits. Deploying a mixed older
 release cannot guarantee these controls.
 
 Chef rechecks the server-derived household/session context before processing and
 before returning an answer. It reads current kitchen state through a read-only
-application port, preserving stale dinner/step checks across the service call.
+Kitchen service binding, preserving stale dinner/step checks across the service call.
 The shared D1 binding is still capable of database writes; the port enforces
 application ownership rather than database-level isolation. Cookies and bearer
 tokens stay at the gateway; Chef receives an internal session identifier.

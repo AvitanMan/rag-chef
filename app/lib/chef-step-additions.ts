@@ -1,6 +1,6 @@
 import type { ChefPlanningFact, ChefRequest } from "./chef-schema";
 import type { PlannedMeal } from "./kitchen-types";
-import { mealAmountBasis, normalizePlanningIngredient, parseMeasure, resolvedMealIngredients } from "./quantities";
+import { ingredientMeasureText, mealAmountBasis, normalizePlanningIngredient, parseMeasure, resolvedMealIngredients } from "./quantities";
 import { cookingStepText, methodDirections, type SourceDirection } from "./recipe-instructions";
 import type { Recipe } from "./recipe-types";
 
@@ -111,7 +111,7 @@ export function focusedStepAdditionAnswer({ recipe, meal, step, query, history }
     const fact = { ...saved, recipeId: meal.recipeId, ingredientIndex: index, sourceEvidenceId: ingredientId, basis: mealAmountBasis(meal, index) };
     planningFacts.push(fact);
     answer += saved.needsReview ? `\n\nThe saved dinner total for ${name} needs review.`
-      : `\n\nSaved dinner total: ${saved.measure} ${saved.name} for the whole dinner. The saved dinner does not assign a separate amount to this step.`;
+      : `\n\nSaved dinner total: ${ingredientMeasureText(saved)} ${saved.name} for the whole dinner. The saved dinner does not assign a separate amount to this step.`;
   }
   return { answer, answerStatus: targetAmount === "measured" ? "answered" : "unsupported", evidenceIds, planningFacts };
 }

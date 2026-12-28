@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 let scrollLocks = 0;
 let previousOverflow = { root: "", body: "" };
@@ -18,13 +18,26 @@ function lockPageScroll() {
   };
 }
 
+function restoreModalFocus(dialog: HTMLDialogElement, trigger: HTMLElement | null, requested?: RefObject<HTMLElement | null>) {
+  if (document.querySelector("dialog:modal")) return;
+  const active = document.activeElement;
+  // A new screen may have already focused its heading or form.
+  if (active instanceof HTMLElement && active !== document.body && active !== trigger && active.isConnected && !dialog.contains(active)) return;
+  const target = requested?.current;
+  if (target?.isConnected) target.focus();
+  else if (trigger?.isConnected && trigger.getClientRects().length) trigger.focus();
+  else [...document.querySelectorAll<HTMLElement>(".nav-button.active")].find(element => element.getClientRects().length)?.focus();
+}
+
 /** Native modality keeps the rest of the page inert, including for screen readers. */
-export function Modal({ children, close, className, label, labelledBy }: {
+export function Modal({ children, close, className, label, labelledBy, initialFocus, returnFocus }: {
   children: ReactNode;
   close: () => void;
   className: string;
   label?: string;
   labelledBy?: string;
+  initialFocus?: RefObject<HTMLElement | null>;
+  returnFocus?: RefObject<HTMLElement | null>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -32,21 +45,13 @@ export function Modal({ children, close, className, label, labelledBy }: {
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const unlock = lockPageScroll();
     dialog.showModal();
+    initialFocus?.current?.focus({ preventScroll: true });
     return () => {
       dialog.close();
       unlock();
-      queueMicrotask(() => {
-        if (document.querySelector("dialog:modal")) return;
-        const active = document.activeElement;
-        // A newly opened screen may have already focused its heading or form.
-        // Do not pull focus back to the drawer's old trigger in that case.
-        if (active instanceof HTMLElement && active !== document.body && active !== trigger && active.isConnected && !dialog.contains(active)) return;
-        const fallback = [...document.querySelectorAll<HTMLElement>(".nav-button.active")].find((element) => element.getClientRects().length > 0);
-        const target = trigger?.isConnected && trigger.getClientRects().length > 0 ? trigger : fallback;
-        target?.focus();
-      });
+      queueMicrotask(() => restoreModalFocus(dialog, trigger, returnFocus));
     };
-  }, []);
+  }, [initialFocus, returnFocus]);
   return <dialog ref={ref} className={`accessible-modal ${className}`} aria-modal="true" aria-label={label} aria-labelledby={labelledBy}
     onCancel={(event) => { event.preventDefault(); close(); }}
     onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}

@@ -1,16 +1,20 @@
-import { canonicalIngredient, normalizePlanningIngredient, pantryStockEligibility, parseMeasure } from "./quantities";
+import { canonicalIngredient, chickpeaCanSize, countedChickpeaCans, countedGarlicBulbs, countedGarlicIngredient, normalizePlanningIngredient, pantryStockEligibility, parseMeasure } from "./quantities";
 import type { PantryLocation, PantryStock } from "./kitchen-types";
 import { EMPTY_KITCHEN } from "./kitchen-types";
 import { validateKitchenWrite } from "./kitchen-validation";
+import { suggestPantryLocation, withPantryLocation, type PantryLocationFilter } from "./pantry-location";
 
 export type PantryInputRow = Pick<PantryStock, "name" | "measure" | "useBy" | "location"> & {
   originalText?: string;
   reviewReasons?: string[];
 };
 
+/** An empty string explicitly selects Unsorted. Missing keys follow the suggested location. */
+export type PantryDraftLocations = Record<string, PantryLocation | "">;
+
 const NUMBER = /[\d¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/;
 const UNCERTAIN_WORDING = /[()[\]–—+~≈<>]|(?:^|\s)[−-]\s*\d|\d\s*-\s*\d|\b(?:to|or|and|plus|about|approximately|approx|roughly|around|nearly|almost|some|several|handfuls?)\b|\b(?:as needed|as required|at least|at most|up to)\b|^(?:a|an|one|two|three|four|five|six|half|quarter|couple|few|dozen)\b/i;
-const COMMA_DESCRIPTION = /^(?:(?:(?:finely|coarsely|roughly|thinly|thickly|freshly|lightly|well)\s+)?(?:chopped|diced|minced|sliced|grated|shredded|crushed|peeled|pitted|seeded|deseeded|drained|rinsed|washed|trimmed|halved|quartered|divided|sifted|softened|melted|beaten|thawed|frozen|canned|roasted|toasted|boiled|steamed|prepared|cut|torn)\b|(?:cooked|uncooked|raw|dry|dried)(?=\s*(?:[:\t,]|[\d¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]|$)|\s+(?:and|or|about|approximately|until|overnight)\b)|(?:to taste|as needed|as required|for serving|for garnish|seeds removed|stems removed)\b)/i;
+const COMMA_DESCRIPTION = /^(?:(?:(?:finely|coarsely|roughly|thinly|thickly|freshly|lightly|well)\s+)?(?:chopped|diced|minced|sliced|grated|shredded|crushed|pressed|smashed|pounded|unshelled|peeled|pitted|seeded|deseeded|drained|rinsed|washed|trimmed|halved|quartered|divided|sifted|softened|melted|beaten|thawed|frozen|canned|roasted|toasted|boiled|steamed|prepared|cut|torn)\b|(?:cooked|uncooked|raw|dry|dried)(?=\s*(?:[:\t,]|[\d¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]|$)|\s+(?:and|or|about|approximately|until|overnight)\b)|(?:to taste|as needed|as required|for serving|for garnish|seeds removed|stems removed|picked through)\b)/i;
 const UNCERTAIN_REASON = "Ingredient or amount is unclear. Text was kept unchanged; check the name and enter an amount only if known.";
 const DESCRIPTION_REASON = "Comma description kept with the ingredient. Check that this is one batch, not separate ingredients.";
 
@@ -36,6 +40,11 @@ function withReview(row: PantryInputRow, originalText: string, reviewReasons: st
   return reviewReasons.length ? { ...row, originalText, reviewReasons } : row;
 }
 
+function countedPantryGarlic(row: PantryInputRow) {
+  if (!/garlic/i.test(row.name)) return null;
+  return countedGarlicIngredient(row) ?? countedGarlicBulbs([row.measure, row.name].filter(Boolean).join(" "));
+}
+
 /** Explicit name:amount entries retain notes; uncertain plain entries never guess amounts. */
 export function parsePantryInput(text: string): PantryInputRow[] {
   return text.split(/[;\n]+/).flatMap(splitPantryLine).map((line) => {
@@ -43,21 +52,38 @@ export function parsePantryInput(text: string): PantryInputRow[] {
     const separator = line.search(/[:\t]/);
     if (separator >= 0) {
       const row = { name: line.slice(0, separator).trim(), measure: line.slice(separator + 1).trim() };
+      const garlic = row.measure && countedPantryGarlic(row);
+      if (garlic) return withReview(garlic, line, reasons);
+      if (parseMeasure(row.measure)?.dimension === "count:can" && chickpeaCanSize(row) === "15 oz") return withReview(row, line, reasons);
+      if (/^(?:canned )?(?:chickpeas?|garbanzo beans?)$/i.test(row.name)) {
+        const cans = countedChickpeaCans(`${row.measure} ${row.name.replace(/^canned /i, "")}`);
+        if (cans) return withReview(cans, line, reasons);
+      }
       if (!row.measure || UNCERTAIN_WORDING.test(row.name) || NUMBER.test(row.name)) reasons.push(UNCERTAIN_REASON);
       return withReview(row, line, reasons);
     }
+    const cans = countedChickpeaCans(line);
+    if (cans) return withReview(cans, line, reasons);
     const original = { name: line, measure: "" };
+    const garlic = countedPantryGarlic(original);
+    if (garlic) return withReview(garlic, line, reasons);
     const onlyMeasure = parseMeasure(line);
     if (UNCERTAIN_WORDING.test(line) || (onlyMeasure && onlyMeasure.dimension !== "count:egg")) {
       return withReview(original, line, [...reasons, UNCERTAIN_REASON]);
     }
-    // A leading amount plus comma prose can be a measure-only note ("2 tbsp, divided").
-    const normalized = line.includes(",") ? original : normalizePlanningIngredient(original);
-    if (normalized.measure && !NUMBER.test(normalized.name)) return withReview(normalized, line, reasons);
+    // Only split known food descriptions. A comma may follow a bare measure
+    // ("2 tbsp, divided"), and drained tuna must keep its preparation.
+    const pickedLentils = /^[^,]*\blentils?,\s*picked through$/i.test(line);
+    const normalized = normalizePlanningIngredient(original);
+    const knownFood = !line.includes(",") || pickedLentils || normalized.name === "canned tuna, drained";
+    if (knownFood && normalized.measure && !NUMBER.test(normalized.name)) return withReview(normalized, line, reasons);
     const words = line.split(/\s+/);
     for (let index = 1; index < words.length; index++) {
       const name = words.slice(0, index).join(" "), measure = words.slice(index).join(" ");
-      if (!NUMBER.test(name) && parseMeasure(measure)) return withReview({ name, measure }, line, reasons);
+      if (!NUMBER.test(name) && parseMeasure(measure)) {
+        const row = { name, measure };
+        return withReview(countedPantryGarlic(row) ?? row, line, reasons);
+      }
     }
     if (NUMBER.test(line)) reasons.push(UNCERTAIN_REASON);
     return withReview(original, line, reasons);
@@ -76,6 +102,14 @@ export function pantryDraftRows(text: string): Array<{ key: string; row: PantryI
 
 type PantryDraftRow = ReturnType<typeof pantryDraftRows>[number];
 
+export function locatedPantryDraft(text: string, locations: PantryDraftLocations, active: PantryLocationFilter = "all"): PantryDraftRow[] {
+  return pantryDraftRows(text).map(({ key, row }) => {
+    const suggested = active === "all" ? suggestPantryLocation(row.name) : active === "unsorted" ? undefined : active;
+    const location = Object.hasOwn(locations, key) ? locations[key] || undefined : suggested;
+    return { key, row: withPantryLocation(row, location) };
+  });
+}
+
 function groupDraftRows(rows: PantryDraftRow[], identify: (row: PantryInputRow) => string): Map<string, PantryDraftRow[]> {
   const groups = new Map<string, PantryDraftRow[]>();
   for (const entry of rows) {
@@ -89,11 +123,11 @@ function groupDraftRows(rows: PantryDraftRow[], identify: (row: PantryInputRow) 
 
 /** Keep placements with retained batches, and forget choices whose row is ambiguous or removed. */
 export function reconcilePantryDraftLocations(
-  previousText: string, nextText: string, locations: Record<string, PantryLocation | "">,
-): Record<string, PantryLocation | ""> {
+  previousText: string, nextText: string, locations: PantryDraftLocations,
+): PantryDraftLocations {
   const previous = groupDraftRows(pantryDraftRows(previousText), row => row.name);
   const next = groupDraftRows(pantryDraftRows(nextText), row => row.name);
-  const result: Record<string, PantryLocation | ""> = {};
+  const result: PantryDraftLocations = {};
   const batchIdentity = (row: PantryInputRow) => JSON.stringify([row.name, row.measure, row.useBy]);
   const copyLocation = (from: PantryDraftRow, to: PantryDraftRow) => {
     if (Object.hasOwn(locations, from.key)) result[to.key] = locations[from.key];

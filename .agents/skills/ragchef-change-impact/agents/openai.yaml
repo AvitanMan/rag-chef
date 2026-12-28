@@ -1,0 +1,4 @@
+interface:
+  display_name: "RAG Chef Change Impact"
+  short_description: "Trace a change across callers and prove the risky case"
+  default_prompt: "Use $ragchef-change-impact to trace what a change could break and verify the highest-risk assumption."

@@ -1,4 +1,4 @@
-import { cookingStepText } from "./recipe-instructions";
+import { cookingStepText, methodDirections, type SourceDirection } from "./recipe-instructions";
 import type { Recipe, RecipeMetadata } from "./recipe-types";
 import { lacksRequestedNutrition, lacksRequestedTotalTime } from "./chef-grounding";
 import type { PlannedMeal } from "./kitchen-types";
@@ -18,15 +18,36 @@ export function recipeQuestionParts(query: string): string[] {
 
 const NUTRITION_GAP = "The approved recipe does not state the requested nutrition information; ingredient amounts do not establish nutrients per serving.";
 const TIME_GAP = "The approved recipe does not establish a total start-to-finish time; durations in individual steps are not a complete recipe time.";
+const panCover = /^(?:(?:loosely|tightly)\s+)?(?:un)?covered(?:\s+with\s+(?:(?:aluminum|aluminium)\s+foil|foil|(?:a |the )?lid))?$/i;
+const foodPosition = /^(?:[\w-]+[ -])?sides?[ -](?:up|down)$/i;
+// A simple prep instruction can precede the bake without contributing a time.
+// Qualifiers, conditions, and additional clauses still need the full source.
+const simplePrep = /^(?:mix|combine|whisk|spread|pour|transfer|grease|line) (?:it|them|the [a-z-]+)(?: (?:in|into|on|onto|with) (?:the|a) [a-z-]+)?\.?$/i;
 
 type Part = { query: string; answer?: string; evidenceIds: string[]; gap: boolean; planningFacts?: ChefPlanningFact[] };
 
-type SourceStep = { evidenceId: string; number: number; text: string };
 type StepFact = { answer: string; answerStatus: "answered" | "unsupported"; missingCue?: boolean };
+
+export function requestedTimedAction(query: string) {
+  const match = query.match(/^(?:please\s+)?how long (?:(?:does|should|will) (?:it|this dish|this recipe|the dish|the recipe) (bake|simmer|boil|roast)|(?:do|should|must) (?:i|we) (bake|simmer|boil|roast) (?:it|this|the dish|the recipe))[?.!\s]*$/i);
+  return (match?.[1] ?? match?.[2])?.toLowerCase();
+}
+
+/** Both clauses must be accounted for before identifying the rest as the only timed action. */
+function untimedBakeWithRest(directions: SourceDirection[]) {
+  if (!directions.length || directions.length > 2) return;
+  const text = directions.map(step => cookingStepText(step.text).replace(/[.;]$/, "")).join(". ");
+  const clauses = text.split(/\s*[.,;]\s*(?:then\s+)?|\s+(?:and\s+)?then\s+/i);
+  if (clauses.length !== 2) return;
+  const [bake, rest] = clauses;
+  if (!/^bake(?: (?:it|them|the [a-z]+))?(?: at \d{2,3}\s*°\s*[cf])?(?: until (?:golden(?: brown)?|set|crisp|browned))?$/i.test(bake)) return;
+  const duration = rest.match(/^(?:rest|let (?:it|them) rest)\s+(?:for\s+)?((?:(?:about|at least|up to)\s+)?\d+(?:\s*(?:[-–]|to)\s*\d+)?\s*(?:seconds?|minutes?|hours?))$/i)?.[1];
+  if (duration) return `No baking time is given in this direction. ${bake}. Rest for ${duration}.`;
+}
 
 /** Only extract details attached to one affirmative instruction. More complex
  * grammar stays on the verified evidence path rather than guessing a duration. */
-export function focusedCookingFact(step: SourceStep, query: string): StepFact | undefined {
+export function focusedCookingFact(step: SourceDirection, query: string): StepFact | undefined {
   const text = cookingStepText(step.text);
   const q = query.toLowerCase().trim().replaceAll("’", "'").replace(/^please\s+/, "").replace(/[?.!\s]+$/, "")
     .replace(/\b(?:step|direction|instruction)\s*#?\s*\d+\b/g, "this step");
@@ -42,6 +63,10 @@ export function focusedCookingFact(step: SourceStep, query: string): StepFact | 
   const timeAction = stepTime ? null : q.match(/^how long (?:do|should|must) (?:i|we) ([a-z]+)(?: (.+?))?$/)
     ?? q.match(/^how long (?:does|should|will) (?:it|this|(?:this|the) (?:dish|recipe)) ([a-z]+)$/);
   const time = Boolean(timeAction) || stepTime;
+  if (requestedTimedAction(q) === "bake") {
+    const gap = untimedBakeWithRest([step]);
+    if (gap) return { answer: gap, answerStatus: "unsupported" };
+  }
   const namedCue = q.match(/^how (?:do|can|should) (?:i|we) (?:know|tell) (?:when|if|whether|that) (the [a-z -]+?) (?:is|are) (?:ready|done|cooked|finished)$/);
   const cue = Boolean(namedCue) || /^(?:how (?:do|can|should) (?:i|we) (?:know|tell)(?: (?:when|if|whether|that))? (?:it(?:'s| is)?|they(?:'re| are)?|this(?: step)?(?: is)?) (?:ready|done|cooked|finished)|what (?:should (?:it|this) look like|(?:is|are) the (?:doneness |visual )?cues?))$/.test(q);
   const heat = /^(?:what (?:heat|temperature|oven setting)(?: (?:do|should) (?:i|we) use)?(?: (?:for|in) this step)?|how hot should the oven be)$/.test(q);
@@ -101,9 +126,9 @@ export function focusedCookingFact(step: SourceStep, query: string): StepFact | 
 }
 
 /** Resolve independent requests separately, preserving known facts alongside gaps. */
-export function partialRecipeAnswer(recipe: Recipe, query: string, metadata?: RecipeMetadata, meal?: PlannedMeal, step?: { evidenceId: string; number: number; text: string } | null) {
+export function partialRecipeAnswer(recipe: Recipe, query: string, metadata?: RecipeMetadata, meal?: PlannedMeal, step?: SourceDirection | null) {
   const requests = recipeQuestionParts(query);
-  if (requests.length < 2) return undefined;
+  if (requests.length < 2 && (step || requestedTimedAction(query) !== "bake")) return undefined;
   const parts: Part[] = requests.map(part => {
     if (lacksRequestedNutrition(part, recipe)) return { query: part, answer: NUTRITION_GAP, evidenceIds: [], gap: true };
     if (lacksRequestedTotalTime(part, recipe, metadata)) return { query: part, answer: TIME_GAP, evidenceIds: [], gap: true };
@@ -119,13 +144,26 @@ export function partialRecipeAnswer(recipe: Recipe, query: string, metadata?: Re
     // never an overall recipe time or a newly requested method.
     // Only a generic action request can use this shortcut. Named objects,
     // conditions and new methods must be checked, not matched by a shared verb.
-    const durationRequest = part.match(/^(?:please\s+)?how long (?:(?:does|should|will) (?:it|this dish|this recipe|the dish|the recipe) (bake|simmer|boil|roast)|(?:do|should|must) (?:i|we) (bake|simmer|boil|roast) (?:it|this|the dish|the recipe))[?.!\s]*$/i);
-    if (!step && durationRequest) {
-      const action = durationRequest[1] ?? durationRequest[2];
+    const action = requestedTimedAction(part);
+    if (!step && action) {
+      if (action === "bake" && !recipe.sourceNotes?.length && !metadata?.provenance.totalMinutes?.evidence) {
+        const method = methodDirections(recipe);
+        const firstCookingStep = method.findIndex(direction => !simplePrep.test(cookingStepText(direction.text)));
+        const cooking = method.slice(firstCookingStep);
+        const gap = untimedBakeWithRest(cooking);
+        if (gap) return { query: part, answer: gap, evidenceIds: cooking.map(direction => direction.evidenceId), gap: true };
+      }
       // A duration must directly modify this positive action, not a later
       // rest, prerequisite, condition or prohibition in the same source step.
       const timedAction = new RegExp(`^${action}\\b(?:(?!\\b(?:and|then|while|before|after|until|not|never)\\b)[^.;!?])*?\\bfor\\s+(?:(?:about|around|approximately|roughly)\\s+)?[\\d¼½¾][^.;!?]{0,30}\\b(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)\\b`, "i");
-      const matches = recipe.instructions.map((text, index) => ({ text, index })).filter(item => item.text.split(/[.;!?]/).some(clause => timedAction.test(clause.trim())));
+      const matches = recipe.instructions.map((text, index) => ({ text, index })).filter(item => item.text.split(/[.;!?]/).some(clause => {
+        const [actionText, ...modifiers] = clause.trim().split(/\s*,\s*/);
+        if (timedAction.test(actionText)) return true;
+        // “Seam side down” and “covered with foil” describe the same action.
+        // Stop at any other clause so its duration cannot time this one.
+        const next = modifiers.find(text => !panCover.test(text) && !foodPosition.test(text));
+        return Boolean(next && /^for\b/i.test(next) && timedAction.test(actionText + " " + next));
+      }));
       if (matches.length === 1) return { query: part, answer: `Source step ${matches[0].index + 1}: ${matches[0].text}`, evidenceIds: [`S${matches[0].index + 1}`], gap: false };
     }
     return { query: part, evidenceIds: [], gap: false };

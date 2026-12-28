@@ -3,20 +3,18 @@
 import { ChefAnswerContent } from "./CookingTechniqueReferences";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { CookingResume } from "./CookingResume";
 import { Modal } from "./Modal";
 import { ThemeToggle } from "./ThemeToggle";
 import { ValidatedInput } from "./ValidatedInput";
 import { mealScale } from "../lib/kitchen-types";
-import { mealAmountLabel, normalizePlanningIngredient, resolvedMealIngredients } from "../lib/quantities";
+import { ingredientMeasureText, mealAmountLabel, resolvedMealIngredients, sourceCookingIngredient } from "../lib/quantities";
 import type { ChefApiResponse } from "../lib/chef-schema";
 import { cookingSourceStep } from "../lib/chef-context";
-import { cookingHasRunningTimer, finishElapsedTimers, MAX_COOKING_TIMERS, parseTimerDuration, remainingTimerMs, stepTimerSeconds, timerAction, type CookingSession } from "../lib/cooking-session";
+import { everydayDirections } from "../lib/everyday-collection";
+import { cookingHasRunningTimer, finishElapsedTimers, MAX_COOKING_TIMERS, namedCookingTimers, parseTimerDuration, remainingTimerMs, stepTimerSeconds, timerAction, timerDisplay, type CookingSession } from "../lib/cooking-session";
 
-function timerDisplay(milliseconds: number): string {
-  const remaining = Math.ceil(milliseconds / 1000);
-  const hours = Math.floor(remaining / 3600);
-  return `${hours ? `${hours}:` : ""}${Math.floor((remaining % 3600) / 60).toString().padStart(2, "0")}:${(remaining % 60).toString().padStart(2, "0")}`;
-}
 const labelProblem = (text: string) => !text.trim() || text.length > 80 || /[\x00-\x1f\x7f]/.test(text) ? "Enter a timer name of 1–80 characters." : "";
 
 function ExtraCookingTimers({ session, now, onChange, sourceSeconds }: { session: CookingSession; now: number; onChange: (session: CookingSession) => void; sourceSeconds: number | null }) {
@@ -63,9 +61,11 @@ function ExtraCookingTimers({ session, now, onChange, sourceSeconds }: { session
   </section>;
 }
 
-export function CookingWorkspace({ session, visible, onChange, close, finish, completionReview, chefBusy = false, chefUnavailable = "", chefError = "", chefReply = null, askChefStep }: {
+export function CookingWorkspace({ session, visible, resume, discard, onChange, close, finish, completionReview, chefBusy = false, chefUnavailable = "", chefError = "", chefReply = null, askChefStep }: {
   session: CookingSession;
   visible: boolean;
+  resume: () => void;
+  discard: () => void;
   chefBusy?: boolean;
   chefUnavailable?: string;
   chefError?: string;
@@ -77,6 +77,7 @@ export function CookingWorkspace({ session, visible, onChange, close, finish, co
   completionReview?: ReactNode;
 }) {
   const [now, setNow] = useState(Date.now);
+  const authoredSteps = useMemo(() => everydayDirections(session.recipe, session.instructions), [session.recipe, session.instructions]);
   const sourceStepId = useMemo(() => visible ? cookingSourceStep(session.recipe, session.instructions, session.step) : undefined,
     [visible, session.recipe, session.instructions, session.step]);
   const [helpQuestion, setHelpQuestion] = useState("");
@@ -88,6 +89,10 @@ export function CookingWorkspace({ session, visible, onChange, close, finish, co
   const [timerError, setTimerError] = useState("");
   const [timerSetupOpen, setTimerSetupOpen] = useState(false);
   const [pendingTimerSeconds, setPendingTimerSeconds] = useState<number | null>(null);
+  const openedFromResume = useRef(false);
+  const resumeButton = useRef<HTMLButtonElement>(null);
+  const stepAction = useRef<HTMLButtonElement>(null);
+  const reviewedSessionId = useRef<string | null>(null);
   const content = useRef<HTMLElement>(null);
   const timerSetup = useRef<HTMLElement>(null);
   const timerDecision = useRef<HTMLDivElement>(null);
@@ -109,7 +114,7 @@ export function CookingWorkspace({ session, visible, onChange, close, finish, co
     return () => window.clearInterval(interval);
   }, [session]);
   useEffect(() => {
-    const timers = [{ ...session.timer, id: "main" }, ...(session.extraTimers ?? [])];
+    const timers = namedCookingTimers(session);
     for (const id of notified.current) if (!timers.some(timer => timer.id === id && timer.status === "finished")) notified.current.delete(id);
     const finished = timers.filter(timer => timer.status === "finished" && !notified.current.has(timer.id));
     if (!finished.length || !session.soundEnabled) return;
@@ -147,6 +152,10 @@ export function CookingWorkspace({ session, visible, onChange, close, finish, co
   useEffect(() => () => { void audio.current?.close(); }, []);
   useEffect(() => {
     if (visible) content.current?.scrollTo({ top: 0, behavior: "instant" });
+    if (visible && !reviewingCompletion && reviewedSessionId.current === session.id) {
+      stepAction.current?.focus({ preventScroll: true });
+    }
+    reviewedSessionId.current = visible && reviewingCompletion ? session.id : null;
   }, [visible, session.id, session.step, reviewingCompletion]);
 
   useEffect(() => {
@@ -155,10 +164,20 @@ export function CookingWorkspace({ session, visible, onChange, close, finish, co
     return () => cancelAnimationFrame(frame);
   }, [visible, timerSetupOpen, pendingTimerSeconds]);
 
-  if (!visible) return null;
+  if (!visible) return <CookingResume session={session} now={now} resumeButton={resumeButton}
+    resume={() => { openedFromResume.current = true; resume(); }} discard={discard} />;
+
+  function exitCooking() {
+    close();
+    if (openedFromResume.current) {
+      // The original Resume button was unmounted when the dialog opened.
+      requestAnimationFrame(() => resumeButton.current?.focus());
+    }
+  }
   const display = timerDisplay(remainingTimerMs(session.timer, now));
-  const sourceSeconds = stepTimerSeconds(session.instructions[session.step]);
-  const ingredients = session.plannedMeal ? resolvedMealIngredients(session.plannedMeal) : session.recipe.ingredients.map((ingredient) => ({ ...normalizePlanningIngredient(ingredient), needsReview: !ingredient.measure }));
+  const stepText = (authoredSteps ?? session.instructions)[session.step];
+  const sourceSeconds = stepTimerSeconds(stepText);
+  const ingredients = session.plannedMeal ? resolvedMealIngredients(session.plannedMeal) : session.recipe.ingredients.map(sourceCookingIngredient);
   const start = (seconds: number, replace = false) => {
     if (!replace && (session.timer.status === "running" || session.timer.status === "paused")) { setPendingTimerSeconds(seconds); return; }
     try {
@@ -167,16 +186,16 @@ export function CookingWorkspace({ session, visible, onChange, close, finish, co
       setNow(time); setMinutesInput(String(Math.floor(seconds / 60))); setSecondsInput(String(seconds % 60)); setTimerError(""); setTimerSetupOpen(false); setPendingTimerSeconds(null); onChange({ ...session, timer });
     } catch (error) { setTimerError(error instanceof Error ? error.message : "Choose a valid duration."); }
   };
-  return <Modal className="cooking-mode" label={`Cooking ${session.recipe.title}`} close={close}>
+  return createPortal(<Modal className="cooking-mode" label={`Cooking ${session.recipe.title}`} close={exitCooking}>
     <header>
-      <button onClick={close}>← Exit cooking</button>
+      <button onClick={exitCooking}>← Exit cooking</button>
       <div className="cook-recipe-title">
         {session.method && session.method !== "Main method" && <span>{session.method}</span>}
         <strong>{session.recipe.title}</strong>
       </div>
       <div className="cook-header-actions"><span>{session.step + 1} / {session.instructions.length}</span><ThemeToggle /></div>
     </header>
-    <div className="cook-progress"><span style={{ width: `${((session.step + 1) / session.instructions.length) * 100}%` }} /></div>
+    <div className="cook-progress" aria-hidden="true"><span style={{ transform: `scaleX(${(session.step + 1) / session.instructions.length})` }} /></div>
     <section className="cook-timer-summary" aria-label="Cooking timer">
       <span>{session.timerLabel ?? "Main timer"}</span>
       <strong role="timer" aria-label="Time remaining">{display}</strong>
@@ -189,11 +208,17 @@ export function CookingWorkspace({ session, visible, onChange, close, finish, co
     </section>
     <main ref={content}>
       {completionReview ?? <>
-      <div className="cook-step-number">Step {session.step + 1}</div><p>{session.instructions[session.step]}</p>
+      <div className="cook-step-number">Step {session.step + 1}</div><p>{stepText}</p>
       <ExtraCookingTimers session={session} now={now} onChange={onChange} sourceSeconds={sourceSeconds} />
       <details className="cook-ingredients"><summary>Ingredients for this dinner</summary><section role="region" aria-label="Ingredients for this dinner">
-        <p className="quantity-note">{session.plannedMeal ? session.plannedMeal.servings ? `${session.plannedMeal.servings} servings` : `${mealScale(session.plannedMeal)} recipe batches` : "Original recipe quantities"}. Source directions retain their original wording.</p>
-        <ul className="ingredient-list">{ingredients.map((ingredient, index) => <li key={index}><strong>{ingredient.name}</strong><small>{ingredient.measure || "Amount needs review"}{ingredient.needsReview && ingredient.measure ? " · review amount" : ""}{session.plannedMeal && <span className="amount-basis">{mealAmountLabel(session.plannedMeal, index)}</span>}</small></li>)}</ul>
+        <p className="quantity-note">{session.plannedMeal ? session.plannedMeal.servings ? `${session.plannedMeal.servings} servings` : `${mealScale(session.plannedMeal)} recipe batches` : "Original recipe quantities"}.{!authoredSteps && " Source directions retain their original wording."}</p>
+        <ul className="ingredient-list">{ingredients.map((ingredient, index) => <li key={index}>
+          <strong>{ingredient.name}</strong><small>{ingredientMeasureText(ingredient) || "Amount needs review"}
+            {ingredient.needsChickpeaChoice ? (session.plannedMeal ? " · Form still open. Chickpeas will stay in Pantry." : " · Choose either form.")
+              : ingredient.needsReview && ingredient.measure ? ", review amount" : ""}
+            {ingredient.preparationNote && <span className="amount-basis">{ingredient.preparationNote}</span>}
+            {session.plannedMeal && <span className="amount-basis">{mealAmountLabel(session.plannedMeal, index)}</span>}
+          </small></li>)}</ul>
       </section></details>
       {askChefStep && <details className="cook-help"><summary>Ask about this step</summary><section aria-label="Cooking step help">
         <p className="quantity-note" id="cooking-question-help">{sourceStepId ? "Ask about this instruction, its ingredients, or timing stated in the recipe. Timers keep running while Chef answers." : "This saved step cannot be matched to one source direction. You can still ask about the original recipe."}</p>
@@ -205,8 +230,8 @@ export function CookingWorkspace({ session, visible, onChange, close, finish, co
           <ChefAnswerContent result={chefReply} />
           {chefReply.answerStatus === "unverified" && <button className="secondary-button" disabled={Boolean(chefUnavailable) || chefBusy} onClick={() => askChefStep(lastHelpRequest.question)}>Retry step answer</button>}
           {chefReply.sourceFacts.length > 0 && <details className="step-source-evidence"><summary>Source for this answer</summary>{chefReply.sourceFacts.map((fact, index) => <blockquote key={index}>{fact.fact}</blockquote>)}</details>}
-          {chefReply.chefChanges.map((change, index) => <div key={index}><b>Suggested change — original recipe unchanged</b><p>{change.change} {change.reason}</p></div>)}
-          {chefReply.citations.map(citation => <a key={citation.recipeId} href={citation.sourceUrl} target="_blank" rel="noreferrer">{citation.sourceName} · Original source</a>)}
+          {chefReply.chefChanges.map((change, index) => <div key={index}><b>Suggested change (original recipe unchanged)</b><p>{change.change} {change.reason}</p></div>)}
+          {chefReply.citations.map(citation => <a key={citation.recipeId} href={citation.sourceUrl} target="_blank" rel="noreferrer">{citation.sourceName} (original source)</a>)}
         </div>}
       </section></details>}
       {timerSetupOpen && <section ref={timerSetup} className="cook-timer timer-setup" aria-label="Timer setup">
@@ -227,6 +252,6 @@ export function CookingWorkspace({ session, visible, onChange, close, finish, co
       </section>}
       </>}
     </main>
-    {!completionReview && <footer><button className="secondary-button" onClick={() => onChange({ ...session, step: Math.max(0, session.step - 1) })} disabled={session.step === 0}>Previous</button><span>Screen stays awake where supported</span><button className="primary-button" onClick={() => session.step === session.instructions.length - 1 ? finish() : onChange({ ...session, step: session.step + 1 })}>{session.step === session.instructions.length - 1 ? "Finish cooking" : "Next step →"}</button></footer>}
-  </Modal>;
+    {!completionReview && <footer><button className="secondary-button" onClick={() => onChange({ ...session, step: Math.max(0, session.step - 1) })} disabled={session.step === 0}>Previous</button><span>Screen stays awake where supported</span><button ref={stepAction} className="primary-button" onClick={() => session.step === session.instructions.length - 1 ? finish() : onChange({ ...session, step: session.step + 1 })}>{session.step === session.instructions.length - 1 ? "Finish cooking" : "Next step →"}</button></footer>}
+  </Modal>, document.body);
 }

@@ -41,7 +41,7 @@ export function PantryImportPreview({ rows, pantry, change, close, confirm, disa
       if (!event.currentTarget.reportValidity() || error || nativeDateErrors.some(Boolean) || disabled) return;
       confirm();
     }}>
-      <header><h2>Review pantry ingredients</h2><p>{rows.length} ingredients · Edit names, locations, optional amounts and use-by dates. Check suggested locations before confirming. Each row adds a separate batch; existing stock stays as it is.</p></header>
+      <header><h2>Review pantry ingredients</h2><p>{rows.length} ingredients. Edit names, locations, optional amounts and use-by dates. Check suggested locations before confirming. Each row adds a separate batch; existing stock stays as it is.</p></header>
       <div className="pantry-import-rows" role="region" aria-label="Ingredients to import" tabIndex={0}>
         {rows.map((row, index) => {
           const rowError = pantryInputProblem([row], []).replace(/^Ingredient 1 /, `Ingredient ${index + 1} `);
@@ -65,7 +65,7 @@ export function PantryImportPreview({ rows, pantry, change, close, confirm, disa
             {repeated.includes(names[index]) && <small role="status">This ingredient appears in more than one preview row. Each row will be added as a separate batch; amounts and dates will not be merged.</small>}
             {matching[index].length > 0 && <small>Already in your pantry. {editExisting && "Correct an existing batch instead if you are updating it. "}Confirming adds a new batch without changing existing stock.</small>}
             {matching[index].map((stock, stockIndex) => <small key={stock.id}>
-              Existing batch {stockIndex + 1}: <strong>{stock.name}</strong> · {stock.measure || "Amount unknown"} · {stock.useBy ? `Use by ${stock.useBy}` : "Use-by date unknown"} · {pantryLocationLabel(stock.location)}
+              Existing batch {stockIndex + 1}: <strong>{stock.name}</strong>, {stock.measure || "Amount unknown"}, {stock.useBy ? `Use by ${stock.useBy}` : "Use-by date unknown"}, {pantryLocationLabel(stock.location)}
               {editExisting && <> <button type="button" className="text-button" disabled={disabled} aria-label={`Correct existing ${stock.name} batch ${stockIndex + 1} for ingredient ${index + 1}`} onClick={() => editExisting(stock.id)}>Correct existing batch</button></>}
             </small>)}
             {rowError ? <small id={`pantry-preview-error-${index}`} className="field-error">{rowError}</small> : row.measure && !parseMeasure(row.measure) && <small>Amount kept as a note; check units before shopping.</small>}

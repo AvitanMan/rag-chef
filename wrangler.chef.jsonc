@@ -6,7 +6,7 @@
   "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
   "workers_dev": false,
   "preview_urls": false,
-  "services": [{ "binding": "CATALOG", "service": "rag-chef-catalog" }],
+  "services": [{ "binding": "CATALOG", "service": "rag-chef-catalog" }, { "binding": "KITCHEN", "service": "rag-chef-kitchen", "entrypoint": "KitchenReader" }],
   "d1_databases": [{
     "binding": "DB",
     "database_name": "site-creator-d1",

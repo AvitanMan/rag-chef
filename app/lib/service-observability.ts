@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-export type ServiceName = "gateway" | "catalog" | "chef";
+export type ServiceName = "gateway" | "catalog" | "chef" | "kitchen";
 export interface ServiceTrace { service: ServiceName; requestId: string; jobId?: string }
 const traces = new AsyncLocalStorage<ServiceTrace>();
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -68,7 +68,7 @@ export function withGatewayTrace<T extends unknown[]>(operation: string, handler
     return tracedResponse(trace, operation, () => handler(request, ...args), false);
   };
 }
-export function withInternalTrace(service: "chef" | "catalog", operation: string, request: Request, callback: () => Promise<Response>): Promise<Response> {
+export function withInternalTrace(service: Exclude<ServiceName, "gateway">, operation: string, request: Request, callback: () => Promise<Response>): Promise<Response> {
   const supplied = request.headers.get("x-rag-chef-request-id");
   return tracedResponse({ service, requestId: supplied && uuid.test(supplied) ? supplied : crypto.randomUUID() }, operation, callback, true);
 }

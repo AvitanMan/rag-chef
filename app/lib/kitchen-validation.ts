@@ -1,6 +1,6 @@
-import { COOKING_PROFILE_LIMITS, DEFAULT_COOKING_PROFILE, PANTRY_LOCATION_VALUES, type CookingProfile, type KitchenState, type PlannedMeal } from "./kitchen-types";
+import { CITRUS_FRUITS, COOKING_PROFILE_LIMITS, DEFAULT_COOKING_PROFILE, isChickpeaForm, PANTRY_LOCATION_VALUES, type ChickpeaForm, type CitrusChoice, type CitrusFruit, type CookingProfile, type KitchenState, type PlannedMeal } from "./kitchen-types";
 import type { Recipe } from "./recipe-types";
-import { personalAmountInputProblem } from "./quantities";
+import { canonicalIngredient, chickpeaFormMeasure, chickpeaFormOptions, parseMeasure, personalAmountInputProblem, type ChickpeaFormOptions } from "./quantities";
 
 export const MAX_KITCHEN_BODY_BYTES = 2_000_000;
 const MAX_MEALS = 2_000;
@@ -91,6 +91,25 @@ function positiveNumber(value: unknown, path: string, maximum: number): void {
   }
 }
 
+export function isCitrusFruit(value: unknown): value is CitrusFruit {
+  return CITRUS_FRUITS.some(fruit => fruit === value);
+}
+
+export function validateCitrusChoice(value: unknown, path: string): asserts value is CitrusChoice {
+  const choice = record(value, path);
+  fields(choice, ["fruit", "basis", "count"], [], path);
+  if (!isCitrusFruit(choice.fruit)) invalid(path, "has an unsupported citrus fruit");
+  string(choice.basis, `${path}.basis`, MAX_KITCHEN_BODY_BYTES);
+  if (choice.count !== null) positiveNumber(choice.count, `${path}.count`, 1_000_000_000);
+}
+
+function validateZestedCount(value: unknown, name: unknown, measure: unknown, path: string): void {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1_000_000_000
+    || typeof name !== "string" || !isCitrusFruit(canonicalIngredient(name))) invalid(path, "requires a valid zested fruit count");
+  const amount = parseMeasure(measure as string);
+  if (amount && (amount.dimension !== "count" || value > amount.quantity)) invalid(path, "must fit the whole fruit count");
+}
+
 function array(value: unknown, path: string, maximum: number): unknown[] {
   if (!Array.isArray(value) || value.length > maximum) {
     invalid(path, `must be an array of at most ${maximum} items`);
@@ -171,6 +190,14 @@ export function measureInputProblem(value: string): string {
   catch (error) { return error instanceof Error ? error.message : "Enter a valid amount."; }
 }
 
+export function chickpeaAmountInputProblem(form: ChickpeaForm, value: string, options: ChickpeaFormOptions): string {
+  const problem = measureInputProblem(value);
+  if (problem || !value.trim() || !options.cannedMeasure) return problem;
+  const cans = parseMeasure(value)?.dimension === "count:can";
+  if (form === "canned" && !cans) return "Enter a count of 15 oz cans, such as 1 can or 0.5 can.";
+  return form === "cooked" && cans ? "Enter an amount of cooked, drained chickpeas, such as 1 cup." : "";
+}
+
 export function validateRecipeSnapshot(value: unknown, path = "recipe"): asserts value is Recipe {
   const item = record(value, path);
   fields(
@@ -219,7 +246,7 @@ function meal(value: unknown, path: string, day: string): asserts value is Plann
   fields(
     item,
     ["id", "date", "recipeId", "recipe", "title", "baseServings", "servings", "batches", "locked", "status", "ingredientOverrides"],
-    ["completion", "planningIngredients", "personalAmountIndices"],
+    ["completion", "planningIngredients", "personalAmountIndices", "citrusChoices", "chickpeaChoices"],
     path,
   );
   string(item.id, `${path}.id`, 200);
@@ -271,6 +298,37 @@ function meal(value: unknown, path: string, day: string): asserts value is Plann
     string(key, `${path}.ingredientOverrides key`, 200);
     measure(value, `${path}.ingredientOverrides.${key}`);
   }
+  if (Object.hasOwn(item, "citrusChoices")) {
+    const fruits = new Set<CitrusFruit>();
+    for (const choice of array(item.citrusChoices, `${path}.citrusChoices`, CITRUS_FRUITS.length)) {
+      validateCitrusChoice(choice, `${path}.citrusChoices item`);
+      if (fruits.has(choice.fruit)) invalid(path, "has duplicate citrus choices");
+      fruits.add(choice.fruit);
+    }
+  }
+  if (Object.hasOwn(item, "chickpeaChoices")) {
+    const indices = new Set<number>();
+    const source = (item.recipe as Recipe | null)?.ingredients;
+    for (const value of array(item.chickpeaChoices, `${path}.chickpeaChoices`, 200)) {
+      const choice = record(value, `${path}.chickpeaChoices item`);
+      fields(choice, ["ingredientIndex", "sourceName", "form"], ["useSavedAmount"], path);
+      const index = choice.ingredientIndex;
+      if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || indices.has(index)) invalid(path, "has an invalid or duplicate chickpea choice index");
+      const line = source?.[index];
+      const options = line && chickpeaFormOptions(`${line.measure} ${line.name}`.trim());
+      if (!options || choice.sourceName !== line.name) invalid(path, "has a chickpea choice that does not match its source ingredient");
+      if (!isChickpeaForm(choice.form) || !chickpeaFormMeasure(options, choice.form)) invalid(path, "has a chickpea form the source does not offer");
+      if (Object.hasOwn(choice, "useSavedAmount")) boolean(choice.useSavedAmount, `${path}.chickpeaChoices.useSavedAmount`);
+      if (choice.useSavedAmount) {
+        const personalAmount = (item.personalAmountIndices as number[] | undefined)?.includes(index)
+          ? (item.planningIngredients as Recipe["ingredients"])[index].measure : undefined;
+        const confirmed = (overrides[index] as string | undefined)?.trim() || personalAmount;
+        if (!confirmed) invalid(path, "has a chickpea choice without its confirmed amount");
+        if (chickpeaAmountInputProblem(choice.form, confirmed, options)) invalid(path, "has an incompatible amount for its chosen chickpea form");
+      }
+      indices.add(index);
+    }
+  }
   if (item.status === "cooked") {
     const completion = record(item.completion, `${path}.completion`);
     fields(completion, ["id", "at", "deductions"], [], `${path}.completion`);
@@ -281,7 +339,7 @@ function meal(value: unknown, path: string, day: string): asserts value is Plann
       .forEach((deduction, index) => {
         const deductionPath = `${path}.completion.deductions[${index}]`;
         const entry = record(deduction, deductionPath);
-        fields(entry, ["pantryId", "before", "after"], ["name", "useBy", "location"], deductionPath);
+        fields(entry, ["pantryId", "before", "after"], ["name", "useBy", "location", "zestedBefore", "zestedAfter", "fruitUsed"], deductionPath);
         string(entry.pantryId, `${deductionPath}.pantryId`, 200);
         if (Object.hasOwn(entry, "name")) string(entry.name, `${deductionPath}.name`, 200);
         if (Object.hasOwn(entry, "useBy")) date(entry.useBy, `${deductionPath}.useBy`);
@@ -290,6 +348,15 @@ function meal(value: unknown, path: string, day: string): asserts value is Plann
         pantryIds.add(entry.pantryId);
         measure(entry.before, `${deductionPath}.before`);
         measure(entry.after, `${deductionPath}.after`);
+        if (Object.hasOwn(entry, "fruitUsed")) {
+          positiveNumber(entry.fruitUsed, `${deductionPath}.fruitUsed`, 1_000_000_000);
+          if (typeof entry.name !== "string" || !isCitrusFruit(canonicalIngredient(entry.name))
+            || parseMeasure(entry.before as string) || entry.before !== entry.after) invalid(deductionPath, "requires an unchanged uncounted fruit batch");
+        }
+        if (Object.hasOwn(entry, "zestedBefore") || Object.hasOwn(entry, "zestedAfter")) {
+          validateZestedCount(entry.zestedBefore, entry.name, entry.before, `${deductionPath}.zestedBefore`);
+          validateZestedCount(entry.zestedAfter, entry.name, entry.after, `${deductionPath}.zestedAfter`);
+        }
       });
   } else if (Object.hasOwn(item, "completion")) {
     invalid(path, "cannot contain a completion before it is cooked");
@@ -358,12 +425,13 @@ export function validateKitchenState(value: unknown): asserts value is KitchenSt
   array(state.pantry, "state.pantry", MAX_PANTRY_ITEMS).forEach((stock, index) => {
     const path = `state.pantry[${index}]`;
     const item = record(stock, path);
-    fields(item, ["id", "name", "measure"], ["useBy", "location"], path);
+    fields(item, ["id", "name", "measure"], ["useBy", "location", "zestedCount"], path);
     string(item.id, `${path}.id`, 200);
     if (pantryIds.has(item.id)) invalid(path, "duplicates a pantry id");
     pantryIds.add(item.id);
     string(item.name, `${path}.name`, 200);
     measure(item.measure, `${path}.measure`);
+    if (Object.hasOwn(item, "zestedCount")) validateZestedCount(item.zestedCount, item.name, item.measure, `${path}.zestedCount`);
     if (Object.hasOwn(item, "useBy")) date(item.useBy, `${path}.useBy`);
     if (Object.hasOwn(item, "location")) location(item.location, `${path}.location`);
   });

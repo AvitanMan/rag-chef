@@ -1,6 +1,6 @@
 import type { KitchenState, PantryStock } from "./kitchen-types";
 import { evaluateDinnerCandidates, type DinnerCandidate } from "./dinner-candidates";
-import { canonicalIngredient, normalizePlanningIngredient, pantryStockEligibility } from "./quantities";
+import { canonicalIngredient, pantryStockEligibility } from "./quantities";
 import { isBasicSeasoning } from "./pantry-recipe-fit";
 import { normalizeConstraints } from "./recipe-constraints";
 import type { Recipe, RecipeConstraints, RecipeMetadataMap } from "./recipe-types";
@@ -85,9 +85,7 @@ export function findPantryDinners(
     shoppingChecked: {}, migratedLegacy: true, personalRecipeAmounts: options.personalRecipeAmounts };
   const matches = evaluateDinnerCandidates({ recipes, kitchen, today, date, portions: options.portions ?? null, metadata, constraints,
     selectedKeys, contentHashesByRecipeId: options.contentHashesByRecipeId }).map(candidate => {
-    const { recipe } = candidate;
-    const ingredients = new Set(recipe.ingredients.map(ingredient => canonicalIngredient(normalizePlanningIngredient(ingredient).name)));
-    const usesPicks = availablePicks.filter(pick => ingredients.has(pick.key)).map(({ key, name }) => ({ key, name }));
+    const usesPicks = availablePicks.filter(pick => candidate.selectedIngredientKeys.includes(pick.key)).map(({ key, name }) => ({ key, name }));
     const frozenPicks = usesPicks.flatMap(pick => frozenByKey.has(pick.key) ? [frozenByKey.get(pick.key)!] : []);
     return { ...candidate, usesPicks, frozenPicks };
   });

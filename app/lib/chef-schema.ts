@@ -134,6 +134,8 @@ export type ChefPlanningFact = {
   sourceEvidenceId: string;
   name: string;
   measure: string;
+  alternativeMeasure?: string;
+  needsChickpeaChoice?: true;
   needsReview: boolean;
   basis: "source_scaled" | "saved_override" | "personal_scaled";
 };

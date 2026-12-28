@@ -4,10 +4,10 @@
 export const JOURNEY_DATE = "2026-10-26";
 export const journeyTitles = { bake: "Zucchini Pasta Bake", soup: "Red Lentil Soup" };
 const pantry = [
-  { id: "pasta", name: "pasta", measure: "500 g" },
+  { id: "pasta", name: "macaroni", measure: "500 g" },
   { id: "zucchini", name: "zucchini", measure: "3" },
   { id: "cheese", name: "cheese", measure: "300 g" },
-  { id: "leftovers", name: "cooked pasta", measure: "900 g" },
+  { id: "leftovers", name: "cooked macaroni", measure: "900 g" },
 ];
 const bake = { first: "bake", only: "bake", minRecommendations: 1, readiness: { coveredCount: 3, partialCount: 0, missingCount: 3, reviewCount: 3 } };
 const oven = { only: "bake", factual: true, evidence: ["S8"], answerPatterns: ["(?:200\\s*°?\\s*(?:c\\b|celsius)|400\\s*°?\\s*(?:f\\b|fahrenheit))", "(?:30|thirty)\\s*(?:minutes?|mins?)"] };
@@ -34,10 +34,9 @@ export const journeyCases = [
     { id: "allergy-beats-adaptation", query: "Make Zucchini Pasta Bake dairy-free.", profile: { allergies: ["milk"], equipment: ["Oven", "Stovetop"] }, expect: excluded },
   ] },
   { id: "uncertain-stock", title: "Unknown amounts and cooked leftovers are not uncooked pantry coverage", pantry: [
-    { id: "pasta", name: "pasta", measure: "some" }, { id: "leftovers", name: "cooked pasta", measure: "900 g" },
+    { id: "pasta", name: "macaroni", measure: "some" }, { id: "leftovers", name: "cooked macaroni", measure: "900 g" },
     { id: "zucchini", name: "zucchini", measure: "0" }, { id: "cheese", name: "cheese", measure: "300 g" },
   ], steps: [
-    // Unmeasured raw pasta needs review alongside the three unquantified recipe ingredients.
     { id: "unknown-is-not-enough", query: "Recommend Zucchini Pasta Bake.", expect: { first: "bake", only: "bake", minRecommendations: 1, readiness: { coveredCount: 1, partialCount: 0, missingCount: 4, reviewCount: 4 }, shopping: [{ name: "any small pasta", measure: "400 g", needsReview: true }] } },
     { id: "measure-stock", action: "pantry", patch: { id: "pasta", measure: "200 g" } },
     { id: "partial-is-not-enough", query: "Recommend Zucchini Pasta Bake again with my updated pantry.", expect: { first: "bake", only: "bake", minRecommendations: 1, readiness: { coveredCount: 1, partialCount: 1, missingCount: 4, reviewCount: 3 }, shopping: [{ name: "any small pasta", measure: "200 g", needsReview: true }] } },

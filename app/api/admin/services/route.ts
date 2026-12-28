@@ -10,7 +10,7 @@ async function readiness(request: Request): Promise<Response> {
   const scope = catalogReadScope();
   const local = await serviceReadiness("gateway");
   const gateway = await local.json() as Record<string, unknown>;
-  const check = async (name: "CATALOG" | "CHEF", service: "catalog" | "chef") => {
+  const check = async (name: "CATALOG" | "CHEF" | "KITCHEN", service: "catalog" | "chef" | "kitchen") => {
     try {
       const { env } = await import("cloudflare:workers");
       const binding = (env as unknown as Record<string, Fetcher>)[name];
@@ -23,8 +23,8 @@ async function readiness(request: Request): Promise<Response> {
       return { ...body, ok: true };
     } catch { return { ok: false, service, error: { code: "service_not_ready", message: "Service binding, release, schema or runtime policy does not match the gateway." } }; }
   };
-  const [catalog, chef] = await Promise.all([check("CATALOG", "catalog"), check("CHEF", "chef")]);
-  const ok = gateway.ok === true && catalog.ok && chef.ok;
-  return Response.json({ ok, services: { gateway, catalog, chef } }, { status: ok ? 200 : 503, headers: { "Cache-Control": "no-store" } });
+  const [catalog, chef, kitchen] = await Promise.all([check("CATALOG", "catalog"), check("CHEF", "chef"), check("KITCHEN", "kitchen")]);
+  const ok = gateway.ok === true && catalog.ok && chef.ok && kitchen.ok;
+  return Response.json({ ok, services: { gateway, catalog, chef, kitchen } }, { status: ok ? 200 : 503, headers: { "Cache-Control": "no-store" } });
 }
 export const GET = withGatewayTrace("services.ready", readiness);

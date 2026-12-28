@@ -9,13 +9,27 @@ import { startModelStub } from "./model-stub.mjs";
 import { parseJourneyOptions } from "../recipes/journey-grading.mjs";
 import { hostedFixtureSql, HOSTED_TEST_SECRET, HOSTED_OWNER_EMAILS, HOSTED_ADMIN_EMAILS } from "./hosted-fixtures.mjs";
 import { catalogOperationResult, submitCatalogOperation } from "../recipes/catalog-jobs.mjs";
+import { prBrowserCases, prTestList, verifyPrBrowserResults } from "./pr-browser-cases.mjs";
 
 const mode = process.argv[2];
+if (mode === "pr") {
+  if (process.argv.length !== 3) throw new Error("test:pr runs the complete PR gate; use test:e2e to filter individual cases.");
+  for (const browserMode of Object.keys(prBrowserCases)) {
+    const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), browserMode, "--pr"], { stdio: "inherit" });
+    if (run.error) throw run.error;
+    if (run.status !== 0) process.exit(run.status ?? 1);
+  }
+  process.exit(0);
+}
 if (!["integration", "e2e", "setup", "smoke", "dev", "chef", "journeys", "hosted", "hosted-dev"].includes(mode)) throw new Error("Choose integration, e2e, setup, smoke, dev, chef, journeys, hosted, or hosted-dev.");
+const prRun = process.argv[3] === "--pr";
+if (prRun && (!Object.hasOwn(prBrowserCases, mode) || process.argv.length !== 4)) throw new Error("The --pr filter requires a single configured PR browser mode.");
 const hostedRun = ["hosted", "hosted-dev"].includes(mode);
 const devRuntime = ["dev", "hosted-dev"].includes(mode);
 const journeyOptions = mode === "journeys" ? parseJourneyOptions(process.argv.slice(3)) : undefined;
 const root = fileURLToPath(new URL("../../", import.meta.url));
+const runtimeTests = join(root, "tests", "integration", "runtime");
+const browserTests = join(root, "tests", "browser");
 const directory = await mkdtemp(join(tmpdir(), "rag-chef-test-"));
 const project = join(directory, "project");
 const state = devRuntime ? join(project, ".wrangler", "state") : join(directory, "d1-state");
@@ -110,12 +124,13 @@ async function waitForServer(baseURL, child) {
 }
 
 try {
-  const directories = ["app", "build", "db", "drizzle", "worker", "public", "tests", "tools", ".openai"];
+  const directories = ["app", "build", "db", "drizzle", "worker", "public", ".openai"];
   const names = new Set((await readdir(root)));
   for (const name of directories) if (names.has(name)) await cp(join(root, name), join(project, name), { recursive: true, filter: (source) => !source.includes("__pycache__") });
-  for (const name of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "service-contracts.json", "vite.config.ts", "next.config.ts", "tsconfig.json", "cloudflare-env.d.ts", "wrangler.jsonc", "wrangler.catalog.jsonc", "wrangler.chef.jsonc", "playwright.config.ts", "playwright.smoke.config.ts", "playwright.dev.config.ts"]) {
+  for (const name of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "service-contracts.json", "vite.config.ts", "next.config.ts", "tsconfig.json", "cloudflare-env.d.ts", "wrangler.jsonc", "wrangler.catalog.jsonc", "wrangler.chef.jsonc", "wrangler.kitchen.jsonc"]) {
     if (names.has(name)) await cp(join(root, name), join(project, name));
   }
+  await cp(join(root, "tools", "deployment"), join(project, "tools", "deployment"), { recursive: true });
   await symlink(join(root, "node_modules"), join(project, "node_modules"), process.platform === "win32" ? "junction" : "dir");
   if (journeyOptions?.catalog === "local") originalSnapshot = localSnapshot("snapshot");
   if (mode === "journeys") env.RAG_CHEF_JOURNEY_ISOLATED = "1";
@@ -138,8 +153,8 @@ try {
   await launch("service-contracts", ["tools/deployment/check-services.mjs"]);
   if (!devRuntime) await launch("build", ["node_modules/vinext/dist/cli.js", "build"]);
   if (!devRuntime) await launch("service-build-contracts", ["tools/deployment/check-services.mjs", "--built"]);
-  if (!devRuntime) for (const name of ["server", "catalog", "chef"]) {
-    // All three isolates must use the same authorization/source policy. These are
+  if (!devRuntime) for (const name of ["server", "catalog", "chef", "kitchen"]) {
+    // All four isolates must use the same authorization/source policy. These are
     // disposable fixture credentials only, never the user's environment.
     const path = join(project, "dist", name, "wrangler.json");
     const config = JSON.parse(await readFile(path, "utf8"));
@@ -158,13 +173,21 @@ try {
   env.RAG_CHEF_TEST_BASE_URL = `http://127.0.0.1:${port}`;
   const previewArgs = devRuntime
     ? ["node_modules/vite/bin/vite.js", "dev", "--host", "127.0.0.1", "--port", String(port)]
-    : [wrangler, "dev", "--local", "--config", "dist/server/wrangler.json", "--config", "dist/catalog/wrangler.json", "--config", "dist/chef/wrangler.json", "--persist-to", state, "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(inspectorPort)];
+    : [wrangler, "dev", "--local", "--config", "dist/server/wrangler.json", "--config", "dist/catalog/wrangler.json", "--config", "dist/chef/wrangler.json", "--config", "dist/kitchen/wrangler.json", "--persist-to", state, "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(inspectorPort)];
+  // Tests run from the checkout with the disposable app as their working directory.
+  if (mode === "dev") await launch("occupied-dev-port", ["--test", join(runtimeTests, "dev-port.test.mjs")]);
   const preview = await launch("preview", previewArgs, { wait: false });
   await waitForServer(env.RAG_CHEF_TEST_BASE_URL, preview);
   if (mode === "integration") {
-    await launch("rendered-html", ["--test", "tests/rendered-html.test.mjs"]);
+    await launch("rendered-html", ["--test", join(runtimeTests, "rendered-html.test.mjs")]);
+    await launch("chef-warnings", ["--test", join(runtimeTests, "chef-warnings.test.mjs")]);
+    await launch("chef-health", ["--test", join(runtimeTests, "chef-health.test.mjs")]);
     console.log("Isolated built-worker checks passed.");
   } else if (["chef", "journeys"].includes(mode)) {
+    // Evaluation loads and fingerprints the sources of this disposable build.
+    for (const name of ["recipes", "testing"]) {
+      await cp(join(root, "tools", name), join(project, "tools", name), { recursive: true, filter: (source) => !source.includes("__pycache__") });
+    }
     const signal = AbortSignal.timeout(15 * 60_000);
     const indexed = await submitCatalogOperation(`${env.RAG_CHEF_TEST_BASE_URL}/api/admin/catalog`, { embeddingsOnly: true }, { signal });
     if (!(await catalogOperationResult(indexed, { base: env.RAG_CHEF_TEST_BASE_URL, signal })).ok) throw new Error("Disposable fixture embedding refresh failed.");
@@ -178,8 +201,22 @@ try {
   } else {
     console.log(`Disposable D1 preview ready at ${env.RAG_CHEF_TEST_BASE_URL}; running browser checks.`);
     if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-    const browserConfig = mode === "smoke" ? "playwright.smoke.config.ts" : mode === "dev" ? "playwright.dev.config.ts" : undefined;
-    await launch("browser", ["node_modules/@playwright/test/cli.js", "test", ...(browserConfig ? ["--config", browserConfig] : []), ...process.argv.slice(3)]);
+    const browserConfig = mode === "smoke" ? "playwright.smoke.config.ts" : mode === "dev" ? "playwright.dev.config.ts" : "playwright.config.ts";
+    const browserDirectories = { e2e: "e2e", "browser-smoke": "smoke", "dev-smoke": "dev" };
+    let browserArgs = process.argv.slice(3).map(arg => arg.replace(
+      /^(?:\.\/)?tests\/(e2e|browser-smoke|dev-smoke)(?=\/|$)/,
+      (_, directory) => `tests/browser/${browserDirectories[directory]}`,
+    ));
+    if (prRun) {
+      const list = join(artifacts, "pr-tests.txt");
+      await writeFile(list, prTestList(prBrowserCases[mode]).join("\n") + "\n");
+      browserArgs = ["--test-list", list, "--forbid-only"];
+    }
+    await launch("browser", ["node_modules/@playwright/test/cli.js", "test", "--config", join(browserTests, browserConfig), ...browserArgs]);
+    if (prRun) {
+      const report = JSON.parse(await readFile(join(artifacts, "results.json"), "utf8"));
+      verifyPrBrowserResults(prBrowserCases[mode], report);
+    }
     console.log("Isolated browser checks passed.");
   }
 } catch (error) {

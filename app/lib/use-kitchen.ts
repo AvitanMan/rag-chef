@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useOfflineShell } from "./use-offline-shell";
 import { useAppSession } from "./app-session";
-import { combineKitchenEdits } from "./kitchen-merge";
+import { checkedDocument, confirmedBase, evaluateCombination, type ConflictReview } from "./kitchen-sync-policy";
 import { applyKitchenCommand, type KitchenCommand, type KitchenCommandInput } from "./kitchen-commands";
 import { parseKitchenCommand } from "./kitchen-command-validation";
 import type { FillEmptyDaysReview, FillEmptyDaysPreviewResponse } from "./fill-empty-days-contract";
@@ -16,25 +17,6 @@ import { parseCachedKitchen, readRecoveryDrafts, writeCachedKitchen, type Cached
 import { parseLegacyCookingProfile, validateKitchenWrite } from "./kitchen-validation";
 
 export type KitchenSaveState = "loading" | "pending" | "saving" | "saved" | "offline" | "error" | "conflict";
-
-function checkedDocument(document: KitchenDocument): KitchenDocument {
-  if (!document || document.state === null && document.revision !== 0) throw new Error("The saved kitchen is invalid.");
-  validateKitchenWrite({ revision: document.revision, state: document.state === null ? EMPTY_KITCHEN : document.state });
-  return document;
-}
-
-function confirmedBase(document: KitchenDocument): KitchenMergeBase {
-  return { revision: document.revision, state: structuredClone(document.state ?? EMPTY_KITCHEN) };
-}
-
-type ConflictReview = { document: KitchenDocument; base: KitchenMergeBase | null; revisionConflict: boolean };
-
-function evaluateCombination(review: ConflictReview | null, draft: KitchenState, canEditProfile: boolean): ReturnType<typeof combineKitchenEdits> {
-  if (!review) return { reason: "" };
-  if (!review.revisionConflict) return { reason: "The server rejected this change. Choose a version to keep." };
-  if (!review.base || review.document.revision <= review.base.revision) return { reason: "The original saved version for this draft is unavailable." };
-  return combineKitchenEdits(review.base.state, draft, review.document.state ?? EMPTY_KITCHEN, canEditProfile, review.document.revision);
-}
 
 export function useKitchen(fallbackRecipes: Recipe[]) {
   const { local: privateStorage, tab: privateTabStorage, storageKey, session, fetch: kitchenFetch } = useAppSession();
@@ -400,18 +382,7 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
     return () => { window.removeEventListener("online", retrySave); window.removeEventListener("storage", refreshRecovery); window.removeEventListener("beforeunload", warnUnsaved); };
   }, [refreshRecovery]);
 
-  useEffect(() => {
-    if (hosted || process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return;
-    let cancelled = false;
-    void navigator.serviceWorker.register("/kitchen-sw.js").then(async registered => {
-      if (cancelled) { await registered.unregister(); return; }
-      const registration = await navigator.serviceWorker.ready;
-      if (cancelled) { await registration.unregister(); return; }
-      const urls = ["/", ...performance.getEntriesByType("resource").map((entry) => entry.name)];
-      registration.active?.postMessage({ type: "CACHE_SHELL", urls });
-    }).catch(() => { /* D1 and browser drafts still work without an offline shell. */ });
-    return () => { cancelled = true; };
-  }, [hosted]);
+  useOfflineShell(hosted);
 
   const update = useCallback((change: (current: KitchenState) => KitchenState) => {
     const next = change(latest.current);
@@ -446,8 +417,8 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
     }
   }, [cache, canEditProfile, ready]);
 
-  const command = useCallback((input: KitchenCommandInput): boolean => {
-    return dispatch({ ...input, commandId: crypto.randomUUID(), expectedRevision: revision.current });
+  const command = useCallback((input: KitchenCommandInput, commandId: string = crypto.randomUUID()): boolean => {
+    return dispatch({ ...input, commandId, expectedRevision: revision.current });
   }, [dispatch]);
 
   const refreshSavedKitchen = useCallback(async (signal?: AbortSignal): Promise<KitchenDocument | null> => {

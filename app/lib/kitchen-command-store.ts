@@ -1,3 +1,5 @@
+import { KitchenCommandReuseError, KitchenReviewStaleError } from "./kitchen-errors";
+export { KitchenCommandReuseError, KitchenReviewStaleError } from "./kitchen-errors";
 import type { KitchenCommandCommit, KitchenCommandResult } from "./kitchen-command-types";
 import { DEFAULT_COOKING_PROFILE, type KitchenDocument } from "./kitchen-types";
 import { validateKitchenState, validateKitchenWrite } from "./kitchen-validation";
@@ -6,22 +8,6 @@ import { householdDb, HouseholdAuthError, validateHouseholdContext, type Househo
 
 type ReceiptRow = { request_hash: string; document_json: string; applied: number; attempt_token: string };
 type SqlGuard = { sql: string; bindings: (string | number)[] };
-
-export class KitchenCommandReuseError extends Error {
-  readonly status = 409;
-  readonly code = "COMMAND_ID_REUSED";
-  constructor() {
-    super("This command ID was already used for a different request. Refresh before continuing.");
-    this.name = "KitchenCommandReuseError";
-  }
-}
-
-export class KitchenReviewStaleError extends Error {
-  constructor() {
-    super("This dinner plan has changed. Review a fresh plan before applying it.");
-    this.name = "KitchenReviewStaleError";
-  }
-}
 
 export async function getPlanningCatalogRevision(): Promise<number> {
   const db = await householdDb();

@@ -1,5 +1,6 @@
 "use client";
 
+import { KitchenIcon } from "./KitchenIcon";
 import { useSyncExternalStore } from "react";
 
 const KEY = "rag-chef-theme";
@@ -22,11 +23,12 @@ function subscribe(notify: () => void) {
 }
 
 export function ThemeToggle() {
-  const theme = useSyncExternalStore(subscribe, () => document.documentElement.dataset.theme ?? systemTheme(), () => "light");
+  // The server has neither the browser's preference nor a click handler yet.
+  const theme = useSyncExternalStore(subscribe, () => document.documentElement.dataset.theme ?? systemTheme(), () => null);
   const dark = theme === "dark";
-  return <button className="secondary-button theme-toggle" aria-label="Dark mode" aria-pressed={dark} title={dark ? "Switch to light mode" : "Switch to dark mode"} onClick={() => {
+  return <button className="secondary-button theme-toggle" disabled={theme === null} aria-label="Dark mode" aria-pressed={dark} title={dark ? "Switch to light mode" : "Switch to dark mode"} onClick={() => {
     const next = dark ? "light" : "dark";
     try { localStorage.setItem(KEY, next); } catch { /* The toggle also works for this visit when storage is unavailable. */ }
     applyTheme(next);
-  }}><span aria-hidden="true">{dark ? "☀" : "☾"}</span><span className="theme-toggle-label">{dark ? "Light" : "Dark"}</span></button>;
+  }}><KitchenIcon name={dark ? "sun" : "moon"} /><span className="theme-toggle-label">{dark ? "Light" : "Dark"}</span></button>;
 }

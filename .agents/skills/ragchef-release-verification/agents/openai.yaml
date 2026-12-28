@@ -1,0 +1,4 @@
+interface:
+  display_name: "RAG Chef Release Verification"
+  short_description: "Match local checks, CI and deployment to the same change"
+  default_prompt: "Use $ragchef-release-verification to verify which revision each release check covers and flag missing evidence."

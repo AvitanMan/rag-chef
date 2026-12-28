@@ -1,7 +1,7 @@
 import type { KitchenState, PantryStock, PlannedMeal } from "./kitchen-types";
 import type { Recipe, RecipeMetadataMap } from "./recipe-types";
 import { addDateDays, createPlannedMeal, localDate } from "./kitchen-state";
-import { allocateMealStock, canonicalIngredient, createPantryIngredientSelector, mealAllocationsInOrder, mealReadiness, savedCoverageGuard, type MealReadiness, type SavedMealReservation } from "./quantities";
+import { allocateMealStock, mealAllocationsInOrder, createPantryIngredientSelector, type MealReadiness, mealPlanningIngredients, mealReadiness, pantryIdentityForMeasure, plannedIngredientMeasure } from "./quantities";
 
 export interface FilledWeeklyPlan {
   meals: KitchenState["meals"];
@@ -29,6 +29,41 @@ interface FillOptions {
   mealIdForDate?: (date: string) => string;
 }
 
+interface Reservation {
+  meal: PlannedMeal;
+  names: string[];
+  covered: Map<string, number>;
+}
+
+function savedCoverageGuard(pantry: PantryStock[], later: Reservation[], today: string) {
+  if (!later.length || !pantry.length) return () => true;
+  const select = createPantryIngredientSelector(pantry);
+  const reservations = later.map(entry => ({ ...entry, stock: select(entry.names) }));
+  const reservedIds = new Set(reservations.flatMap(entry => entry.stock.map(stock => stock.id)));
+  const cache = new Map<string, boolean>();
+  return (meal: PlannedMeal, names: string[]) => {
+    const possible = select(names);
+    if (!possible.some(stock => reservedIds.has(stock.id))) return true;
+    const candidate = allocateMealStock(meal, possible, today);
+    const changed = candidate.deductions.filter(deduction => reservedIds.has(deduction.pantryId));
+    if (!changed.length) return true;
+    // Equal remaining balances give every later dinner the same starting point.
+    // Include the peel count: zesting a lemon can leave its whole count unchanged.
+    const key = JSON.stringify(changed.map(d => [d.pantryId, d.after, d.zestedAfter]));
+    const known = cache.get(key);
+    if (known !== undefined) return known;
+    const balances = new Map(candidate.pantry.map(stock => [stock.id, stock]));
+    const safe = reservations.every(({ meal: saved, stock, covered }) => {
+      const next = allocateMealStock(saved, stock.map(batch => balances.get(batch.id) ?? batch), today);
+      for (const [group, amount] of covered) if ((next.coveredByGroup.get(group) ?? 0) < amount) return false;
+      for (const batch of next.pantry) balances.set(batch.id, batch);
+      return true;
+    });
+    cache.set(key, safe);
+    return safe;
+  };
+}
+
 /** Saved dinners reserve stock before new suggestions; no real state is changed. */
 export function fillEmptyDays(recipes: Recipe[], pantry: PantryStock[], week: string, meals: KitchenState["meals"], today = localDate(), random: () => number = Math.random, options: FillOptions = {}): FilledWeeklyPlan {
   const dates = Array.from({ length: 7 }, (_, index) => addDateDays(week, index));
@@ -37,15 +72,24 @@ export function fillEmptyDays(recipes: Recipe[], pantry: PantryStock[], week: st
   const allSaved = Object.values(meals);
   const saved = allSaved.filter((meal) => dates.includes(meal.date));
   const used = new Set(saved.map((meal) => meal.recipeId));
-  const identities = new Set(saved.flatMap((meal) => (meal.planningIngredients ?? meal.recipe?.ingredients ?? []).map((item) => canonicalIngredient(item.name))));
-  // Keep measured requirements for future reservations, and only the two pantry
-  // snapshots needed to rank candidates and insert them in calendar order.
-  const reservations: SavedMealReservation[] = [];
+  const identities = new Set(saved.flatMap(meal => (mealPlanningIngredients(meal) ?? []).map((item, index) =>
+    pantryIdentityForMeasure(item.name, plannedIngredientMeasure(meal, index, item)?.dimension))));
+  const reservations: Reservation[] = [];
   let beforeDate = pantry, virtualPantry = pantry;
   for (const allocation of mealAllocationsInOrder(allSaved, pantry, today)) {
     virtualPantry = allocation.pantry;
     if (allocation.date < firstOpen) beforeDate = allocation.pantry;
-    else reservations.push({ date: allocation.date, requiredByGroup: allocation.requiredByGroup, coveredByGroup: allocation.coveredByGroup });
+    else {
+      const meal = meals[allocation.date];
+      // Source alternatives include every batch that could affect a saved form
+      // choice, including sized cans and loose chickpeas.
+      const names = (mealPlanningIngredients(meal) ?? []).map(line => line.name);
+      for (const choice of meal.chickpeaChoices ?? []) {
+        const source = meal.recipe?.ingredients[choice.ingredientIndex];
+        if (source) names.push(`${source.measure} ${source.name}`.trim());
+      }
+      reservations.push({ meal, names, covered: allocation.coveredByGroup });
+    }
   }
   const candidates = [...new Map(recipes.map((recipe) => [recipe.id, recipe])).values()].sort((a, b) => a.id.localeCompare(b.id));
   const additions: PlannedMeal[] = [];
@@ -57,14 +101,15 @@ export function fillEmptyDays(recipes: Recipe[], pantry: PantryStock[], week: st
       if (current.status !== "cooked") beforeDate = allocateMealStock(current, beforeDate, today).pantry;
       continue;
     }
-    const later = reservations.filter(allocation => allocation.date > date);
-    const keepsSavedCoverage = savedCoverageGuard(beforeDate, date, later);
+    const later = reservations.filter(entry => entry.meal.date > date);
+    const keepsSavedCoverage = savedCoverageGuard(beforeDate, later, today);
     const mealId = options.mealIdForDate?.(date);
     const relevantStock = createPantryIngredientSelector(virtualPantry);
     const choices = candidates.filter(recipe => !used.has(recipe.id)).flatMap((recipe) => {
       const meal = createPlannedMeal(date, recipe, true, { amounts: options.personalRecipeAmounts?.[recipe.id], contentHash: options.contentHashesByRecipeId?.[recipe.id], id: mealId });
-      const allocation = allocateMealStock(meal, relevantStock(meal.planningIngredients!.map(ingredient => ingredient.name)), today);
-      if (!keepsSavedCoverage(allocation.requiredByGroup)) return [];
+      const names = meal.planningIngredients!.map(ingredient => ingredient.name);
+      if (!keepsSavedCoverage(meal, names)) return [];
+      const allocation = allocateMealStock(meal, relevantStock(names), today);
       const reuse = allocation.ingredientIdentities.filter((identity) => identities.has(identity)).length;
       return [{ recipe, meal, allocation, reuse }];
     });

@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import ts from "typescript";
+import { fileURLToPath } from "node:url";
+import { createSourceLoader } from "../testing/load-source.mjs";
 import { JOURNEY_DATE, journeyCases, journeyTitles } from "./journey-cases.mjs";
 import { gradeJourneyAnswer, parseJourneyOptions, summarizeJourneys } from "./journey-grading.mjs";
 
@@ -21,7 +20,7 @@ const api = async (path, body) => {
 };
 const kitchen = async () => { const result = await api("/api/kitchen"); if (result.status !== 200) throw new Error("Cannot read disposable kitchen."); return result.data; };
 const save = async state => { const current = await kitchen(); const result = await api("/api/kitchen", { revision: current.revision, state }); if (result.status !== 200) throw new Error(`Disposable kitchen save failed: ${result.status}`); const saved = await kitchen(); if (!isDeepStrictEqual(saved.state, state)) throw new Error("Disposable kitchen did not persist the requested state."); return saved; };
-const directory = await mkdtemp(join(tmpdir(), "chef-journey-modules-"));
+const loader = await createSourceLoader({ name: "chef-journeys" });
 let report;
 const reportPath = join(artifacts, "journey-results.json");
 const persist = async () => {
@@ -35,12 +34,8 @@ const persist = async () => {
   await writeFile(join(artifacts, "journey-report.md"), lines.join("\n") + "\n");
 };
 try {
-  for (const name of ["recipe-instructions", "chef-context", "kitchen-types", "kitchen-state", "quantities"]) {
-    const source = await readFile(join(ROOT, "app/lib", name + ".ts"), "utf8");
-    await writeFile(join(directory, name + ".mjs"), ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/"\.\/([\w-]+)"/g, '"./$1.mjs"'));
-  }
-  const { chefRecipeHash, chefMealHash } = await import(pathToFileURL(join(directory, "chef-context.mjs")));
-  const { createPlannedMeal } = await import(pathToFileURL(join(directory, "kitchen-state.mjs")));
+  const { chefRecipeHash, chefMealHash } = await loader.import("app/lib/chef-context.ts");
+  const { createPlannedMeal } = await loader.import("app/lib/kitchen-state.ts");
   const catalogResult = await api("/api/recipes/catalog");
   if (catalogResult.status !== 200) throw new Error("Cannot read evaluation catalog.");
   const catalog = catalogResult.data.recipes;
@@ -59,7 +54,7 @@ try {
   const sourceFiles = [];
   async function walk(folder) { for (const entry of await readdir(folder, { withFileTypes: true })) { const path = join(folder, entry.name); if (entry.isDirectory()) await walk(path); else if (/\.tsx?$/.test(entry.name)) sourceFiles.push(path); } }
   await walk(join(ROOT, "app"));
-  report = { reportVersion: 3, generatedAt: new Date().toISOString(), complete: false, ...options, model: installed.name, modelDigest: installed.digest, ollamaVersion: version.version, embeddingModel: models.models?.find(row => /^nomic-embed-text(?::|$)/.test(row.name)), recipeCount: catalog.length, corpusSha256: hash(JSON.stringify(catalogResult.data)), labelsSha256: hash(await readFile(join(ROOT, "tools/recipes/journey-cases.mjs"))), evaluationSha256: hash((await Promise.all(["tools/recipes/evaluate-journeys.mjs", "tools/recipes/journey-grading.mjs", "tools/testing/run-isolated.mjs", "tools/testing/journey-fixtures.mjs", "tools/testing/fixtures.mjs", "tools/testing/snapshot-local-catalog.py"].map(path => readFile(join(ROOT, path))))).map(data => data.toString()).join("\n")), sourceSha256: hash((await Promise.all(sourceFiles.sort().map(path => readFile(path)))).map(data => data.toString()).join("\n")), selectedRecipeHashes: Object.fromEntries(await Promise.all(Object.entries(aliases).map(async ([key, recipe]) => [key, await chefRecipeHash(recipe)]))), catalogUnchanged: true, journeys: [] };
+  report = { reportVersion: 3, generatedAt: new Date().toISOString(), complete: false, ...options, model: installed.name, modelDigest: installed.digest, ollamaVersion: version.version, embeddingModel: models.models?.find(row => /^nomic-embed-text(?::|$)/.test(row.name)), recipeCount: catalog.length, corpusSha256: hash(JSON.stringify(catalogResult.data)), labelsSha256: hash(await readFile(join(ROOT, "tools/recipes/journey-cases.mjs"))), evaluationSha256: hash((await Promise.all(["tools/recipes/evaluate-journeys.mjs", "tools/recipes/journey-grading.mjs", "tools/testing/load-source.mjs", "tools/testing/run-isolated.mjs", "tools/testing/journey-fixtures.mjs", "tools/testing/fixtures.mjs", "tools/testing/snapshot-local-catalog.py"].map(path => readFile(join(ROOT, path))))).map(data => data.toString()).join("\n")), sourceSha256: hash((await Promise.all(sourceFiles.sort().map(path => readFile(path)))).map(data => data.toString()).join("\n")), selectedRecipeHashes: Object.fromEntries(await Promise.all(Object.entries(aliases).map(async ([key, recipe]) => [key, await chefRecipeHash(recipe)]))), catalogUnchanged: true, journeys: [] };
   const contextFor = async (step, document, checkpoint, previous) => {
     const context = { purpose: step.purpose ?? "planning", today: JOURNEY_DATE, targetDate: step.targetDate ?? JOURNEY_DATE, kitchenRevision: document.revision };
     const meal = step.savedMeal ? document.state.meals[JOURNEY_DATE] : undefined;
@@ -126,4 +121,4 @@ try {
   if (report) { report.error = error.message; await persist(); }
   else await writeFile(reportPath, JSON.stringify({ complete: false, gatesPassed: false, error: error.message }) + "\n");
   console.error(error.message); process.exitCode = 1;
-} finally { await rm(directory, { recursive: true, force: true }); }
+} finally { await loader.dispose(); }
