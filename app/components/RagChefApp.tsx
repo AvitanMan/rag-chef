@@ -212,7 +212,7 @@ export default function RagChefApp() {
   } = catalog;
   const [backupExportError, setBackupExportError] = useState("");
   const chefRequest = useChefRequest({
-    state: kitchen.state, kitchenRef, settings, today, catalogRecipes, cookingRecipe: cookingSession?.recipe,
+    state: kitchen.state, kitchenRef, settings, today, catalogRecipes, cookingSession,
     pinnedRecipe, chefMealDate, selectionDate, chefPortions, mergeChefMetadata,
     onDiscussion: (recipe, mealDate) => setChefFlow(current => ({ ...current, kind: "discussion", recipe, mealDate })),
   });

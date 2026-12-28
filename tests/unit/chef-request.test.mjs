@@ -78,18 +78,35 @@ test("a pinned saved dinner takes precedence over a previous recommendation and 
   assert.deepEqual(body.refinements, []);
 });
 
-test("cooking uses the session recipe outside the catalog and keeps history only for the same recipe and date", async () => {
-  const cookingRecipe = recipes[0];
-  const override = { purpose: "cooking", recipeId: cookingRecipe.id, targetDate: today, stepEvidenceId: "S1" };
-  const request = { ...input, cookingRecipe, catalogRecipes: [], pinnedRecipe: cookingRecipe, override,
-    chefPortions: "4", chefResult: previous("beans") };
-  const { body, continuingDiscussion } = await buildChefRequest(request);
+test("cooking follows a reservation across steps only within the same dinner, method and session", async () => {
+  const recipe = { ...recipes[4], instructions: ["Reserve 1 cup of pasta water.", "Stir ¼ cup of it into the sauce."] };
+  const plannedMeal = createPlannedMeal(today, recipe, true, { id: "original" });
+  const cookingSession = { id: "session-one", method: "Stovetop", recipe, plannedMeal, instructions: recipe.instructions };
+  const request = { ...input, cookingSession, catalogRecipes: [], pinnedRecipe: recipe, chefMealDate: today,
+    meals: { [today]: plannedMeal }, chefPortions: "4", chefResult: previous("beans") };
+  const query = "How much pasta water should I save?";
+  const first = await buildChefRequest({ ...request, query,
+    override: { purpose: "cooking", recipeId: recipe.id, mealDate: today, targetDate: today, stepEvidenceId: "S1" } });
+  assert.equal(first.body.context.recipeHash, await chefRecipeHash(recipe), "use the session recipe outside the catalog");
+  assert.deepEqual(first.body.history, [], "the planning conversation does not identify a cooking ingredient");
+  const followUp = "How much of that goes in now?";
+  const override = await buildCookingContext({ ...cookingSession, step: 1 }, followUp, today);
+  const answer = "Reserve 1 cup of pasta water.";
+  const next = { ...request, query: followUp, override, chefTurns: [{ query, answer, cookingScope: first.cookingScope }] };
+  const { body, continuingDiscussion } = await buildChefRequest(next);
   assert.equal(continuingDiscussion, true);
-  assert.deepEqual(body.context, { kitchenRevision: 7, today, recipeHash: await chefRecipeHash(cookingRecipe), ...override });
-  assert.deepEqual(body.history, [{ role: "user", content: "Something quick?" }, { role: "assistant", content: "Try rice." }]);
+  assert.deepEqual(body.context, { kitchenRevision: 7, today, ...override });
+  assert.deepEqual(body.history, [{ role: "user", content: query }, { role: "assistant", content: answer }]);
+  assert.ok(!JSON.stringify(body).includes(cookingSession.id), "session identity stays on the client");
   assert.deepEqual(body.refinements, []);
-  for (const change of [{ chefMealDate: "2026-12-15" }, { pinnedRecipe: recipes[1] }]) {
-    const result = await buildChefRequest({ ...request, ...change });
+  for (const change of [
+    { chefMealDate: "2026-12-15" }, { pinnedRecipe: recipes[1] },
+    { cookingSession: { ...cookingSession, id: "session-two" } },
+    { cookingSession: { ...cookingSession, method: "Oven" } },
+    { override: { ...override, mealId: "replacement" } },
+    { override: { ...override, recipeHash: "updated" } }, { override: undefined },
+  ]) {
+    const result = await buildChefRequest({ ...next, ...change });
     assert.equal(result.continuingDiscussion, false);
     assert.deepEqual(result.body.history, []);
   }
@@ -102,7 +119,7 @@ test("cooking step help keeps the session hashes and source step when the catalo
   const query = "Explain this step";
   const override = await buildCookingContext({ recipe, instructions: recipe.instructions, step: 1, plannedMeal }, query, today);
   const { body } = await buildChefRequest({
-    ...input, query, override, cookingRecipe: recipe, meals: { [plannedMeal.date]: replacement },
+    ...input, query, override, cookingSession: { id: "a", method: "Main", recipe }, meals: { [plannedMeal.date]: replacement },
   });
   assert.deepEqual(body.context, {
     kitchenRevision: 7, today, purpose: "cooking", targetDate: plannedMeal.date,

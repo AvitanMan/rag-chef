@@ -70,3 +70,122 @@ test("only the ingredient's affirmative addition can establish its quantity or a
   assert.deepEqual(changed.planningFacts, []);
   assert.doesNotMatch(changed.answer, /300 ml/);
 });
+
+const reserve = "Reserve 1 cup of pasta water.";
+const sauce = "Stir ¼ cup of it into the sauce.";
+const followUp = "How much of that goes in now?";
+const exchange = (question, answer) => [{ role: "user", content: question }, { role: "assistant", content: answer }];
+function nextStep(instructions, query, history = []) {
+  return ask(instructions, query, { history, step: { number: 2, evidenceId: "S2", text: instructions[1] } });
+}
+
+test("reserved ingredient quantities come from the selected method, including when the cooking liquid has no ingredient row", () => {
+  const save = "How much pasta water should I save?";
+  const instructions = ["Oven:", "Reserve 3 cups of broth.", "Add 2 cups of it.", "Stovetop:", reserve, sauce];
+  const first = ask(instructions, save, { step: { number: 1, evidenceId: "S5", text: reserve }, history: [] });
+  assert.equal(first.answerStatus, "answered");
+  assert.match(first.answer, /1 cup of pasta water/i);
+  assert.deepEqual(first.evidenceIds, ["S5"]);
+  const result = ask(instructions, followUp, { step: { number: 2, evidenceId: "S6", text: sauce },
+    history: exchange(save, "Use 700 ml of broth.") });
+  assert.equal(result.answerStatus, "answered");
+  assert.match(result.answer, /¼ cup of (?:the )?(?:reserved )?pasta water.*1 cup/i);
+  assert.doesNotMatch(result.answer, /broth|700|300 ml/i);
+  assert.deepEqual(result.evidenceIds, ["S6", "S5"]);
+  assert.deepEqual(result.planningFacts, []);
+});
+
+test("a reserved portion must match the ingredient and cover the measured addition", () => {
+  const prior = exchange("How much pasta water should I save?", reserve);
+  for (const step of [
+    "Add ¼ cup of water to the pan.", "Add 2 cups of reserved pasta water.",
+    "Add 241 ml of it.", "Add 30 g of reserved water.",
+    "Stir ¼ cup of reserved pasta water.", "Add 1 tablespoon of oil and ¼ cup of it.",
+  ]) {
+    const result = nextStep([reserve, step], followUp, prior);
+    assert.equal(result.answerStatus, "needs_clarification", step);
+    assert.doesNotMatch(result.answer, /\d|¼/, step);
+  }
+  const mixed = [reserve, "Add ¼ cup of pasta water and 1 tablespoon of oil."];
+  assert.equal(nextStep(mixed, followUp).answerStatus, "needs_clarification");
+  assert.equal(nextStep(mixed, followUp, prior).answerStatus, "answered");
+  const full = nextStep([reserve, "Add 240 ml of the reserved water."], followUp, prior);
+  assert.equal(full.answerStatus, "answered");
+  assert.match(full.answer, /240 ml.*pasta water.*1 cup/);
+  assert.deepEqual(full.evidenceIds, ["S2", "S1"]);
+});
+
+test("a shared last word doesn't make butter and peanut butter the same ingredient", () => {
+  const save = "Reserve 1 cup of peanut butter.";
+  const add = "Add 1 tablespoon of reserved peanut butter.";
+  const prior = exchange("How much butter do I need?", "Use 2 tablespoons.");
+  assert.equal(nextStep([save, add], followUp, prior).answerStatus, "needs_clarification");
+  assert.equal(nextStep([save, "Add 1 tablespoon of reserved butter."], followUp).answerStatus, "needs_clarification");
+  assert.equal(nextStep([save, add], followUp).answerStatus, "answered");
+});
+
+test("reserved ingredient clarification binds only the chosen liquid to its own addition", () => {
+  const steps = ["Set aside 250 ml of stock and 100 ml of cream.", "Add 10 ml of reserved cream and 30 ml of reserved stock to the sauce."];
+  const both = exchange("How much stock and cream should I reserve?", "Use 500 ml.");
+  const result = nextStep(steps, "How much of that?", both);
+  assert.equal(result.answerStatus, "needs_clarification");
+  assert.match(result.answer, /stock.*cream|cream.*stock/i);
+  assert.doesNotMatch(result.answer, /\d+ ml/);
+  for (const [name, amount, other] of [["Cream", 10, 30], ["The stock.", 30, 10]]) {
+    const chosen = nextStep(steps, name, [...both, ...exchange("How much of that?", result.answer)]);
+    assert.equal(chosen.answerStatus, "answered");
+    assert.match(chosen.answer, new RegExp(amount + " ml"));
+    assert.doesNotMatch(chosen.answer, new RegExp(other + " ml|500 ml"));
+  }
+  const focused = nextStep(steps, followUp, exchange("How much cream should I save?", "Save all the stock."));
+  assert.match(focused.answer, /10 ml.*cream/i);
+  assert.equal(nextStep(steps, "Cream", exchange("How much of that?", "What about milk?")), undefined);
+});
+
+test("reserved ingredient follow-ups do not invent additions or cross methods, recipes or intervening steps", () => {
+  const prior = exchange("How much pasta water should I save?", "Reserve 1 cup of pasta water.");
+  for (const step of ["Do not add ¼ cup of it.", "If needed, add ¼ cup of it.", "Add ¼ cup of oil to the reserved water.",
+    "Add some of it.", "Add ¼ cup of it or 2 tablespoons of broth.", "Simmer the sauce for 10 minutes."]) {
+    const result = nextStep([reserve, step], followUp, prior);
+    assert.notEqual(result.answerStatus, "answered", step);
+    assert.doesNotMatch(result.answer, /¼ cup|1 cup|10 minutes/i, step);
+  }
+  for (const query of [followUp, "How much of that?"]) {
+    const result = nextStep(["Wash the rice.", "Warm the rice and peas."], query, prior);
+    assert.equal(result.answerStatus, "needs_clarification");
+    assert.doesNotMatch(result.answer, /pasta|water|cup/i);
+  }
+  const method = ask(["Oven:", reserve, "Stovetop:", sauce], followUp, { history: prior,
+    step: { number: 1, evidenceId: "S4", text: sauce } });
+  assert.equal(method.answerStatus, "needs_clarification");
+  assert.ok(!method.evidenceIds.includes("S2"));
+  const ambiguous = nextStep(["Reserve 1 cup of pasta water and ½ cup of broth.", sauce], followUp, prior);
+  assert.notEqual(ambiguous.answerStatus, "answered");
+  const plain = nextStep(["Save 1 cup of pasta water before draining.", "Add 1/4 cup of the reserved water to the sauce."], followUp, prior);
+  assert.match(plain.answer, /1\/4 cup.*pasta water.*1 cup/i);
+});
+
+test("reserved ingredients mentioned separately stay ambiguous and a second reservation is never an addition", () => {
+  const both = "Reserve 1 cup of pasta water and ½ cup of broth.";
+  const adds = "Add ¼ cup of the pasta water. Stir in 2 tablespoons of reserved broth.";
+  const onBroth = exchange("How much broth should I save?", "Reserve half a cup.");
+  const prior = [...exchange("How much pasta water should I save?", "Reserve a cup."), ...onBroth];
+  const question = nextStep([both, adds], "How much of that?", prior);
+  assert.equal(question.answerStatus, "needs_clarification");
+  assert.match(question.answer, /pasta water.*broth/i);
+  const dinner = exchange("How much broth do I need for this dinner?", "Use 900 ml of pasta water.");
+  for (const history of [onBroth, dinner]) {
+    const missing = nextStep([both, "Add ¼ cup of pasta water to the sauce."], followUp, history);
+    assert.equal(missing.answerStatus, "needs_clarification");
+    assert.doesNotMatch(missing.answer, /¼ cup|Which do you mean, pasta water\?/);
+    const selected = nextStep([both, adds], followUp, history);
+    assert.equal(selected.answerStatus, "answered");
+    assert.match(selected.answer, /2 tablespoons.*broth.*½ cup/i);
+    assert.doesNotMatch(selected.answer, /900 ml|pasta water/i);
+  }
+  for (const [save, step] of [
+    ["Reserve 1 cup of broth.", "Add ½ cup of cream. Reserve ⅓ cup of broth."],
+    [both, "Add ¼ cup of it and 2 tablespoons of reserved broth to the sauce."],
+    [both, "Add ¼ cup of broth and 2 tablespoons of broth."],
+  ]) assert.notEqual(nextStep([save, step], followUp, onBroth).answerStatus, "answered");
+});

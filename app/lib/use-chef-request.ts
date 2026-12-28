@@ -82,7 +82,7 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
       if (signal.aborted) return;
       const kitchen = kitchenRef.current;
       if (kitchen.saveState !== "saved") throw new Error("Finish saving your kitchen before asking Chef. Resolve any save conflict, then retry.");
-      const { body, continuingDiscussion } = await buildChefRequest({
+      const { body, continuingDiscussion, cookingScope } = await buildChefRequest({
         ...context, query, pantry, profile: cookingProfile ?? DEFAULT_COOKING_PROFILE,
         kitchenRevision: kitchen.getRevision(), meals: kitchen.state.meals,
         chefResult, chefTurns, refinements, override,
@@ -116,7 +116,7 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
         if (recipe) onDiscussion(recipe, resolved.mealDate ?? null);
       }
       if (data.answerStatus !== "unverified") {
-        setTurns(turns => [...(continuingDiscussion ? turns : []), { query, answer: data.answer }].slice(-3));
+        setTurns(turns => [...(continuingDiscussion ? turns : []), { query, answer: data.answer, cookingScope }].slice(-3));
       }
       if (data.metadataByRecipeId) mergeChefMetadata(data.metadataByRecipeId);
     } catch (error) {

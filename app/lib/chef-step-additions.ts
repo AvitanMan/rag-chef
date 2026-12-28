@@ -1,10 +1,11 @@
+import { reservedIngredientAnswer } from "./chef-reserved-ingredients";
 import type { ChefPlanningFact, ChefRequest } from "./chef-schema";
 import type { PlannedMeal } from "./kitchen-types";
 import { ingredientMeasureText, mealAmountBasis, normalizePlanningIngredient, parseMeasure, resolvedMealIngredients } from "./quantities";
 import { cookingStepText, methodDirections, type SourceDirection } from "./recipe-instructions";
 import type { Recipe } from "./recipe-types";
 
-type AdditionAnswer = {
+export type AdditionAnswer = {
   answerStatus: "answered" | "unsupported" | "needs_clarification";
   answer: string;
   evidenceIds: string[];
@@ -70,9 +71,11 @@ export function focusedStepAdditionAnswer({ recipe, meal, step, query, history }
   recipe: Recipe; meal?: PlannedMeal | null; step: SourceDirection; query: string; history?: ChefRequest["history"];
 }): AdditionAnswer | undefined {
   const request = clean(query);
+  const prior = previousSubject(history);
+  const reserved = reservedIngredientAnswer(recipe, step, request, history, prior.name);
+  if (reserved) return reserved;
   const current = request.match(now), later = request.match(rest);
   if (!current && !later) return;
-  const prior = previousSubject(history);
   if (later && !later[1] && !prior.quantityTurn) return;
   const method = methodDirections(recipe, step);
   if (!method.length) return clarify("Which direction in this cooking method do you mean?", []);
