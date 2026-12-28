@@ -804,3 +804,29 @@ test("naming the ingredient after a water-order clarification preserves a genuin
   assert.equal(body.cookingTechniques, undefined);
   assert.equal(h.prompts.length, 0);
 });
+
+test("sauce follow-ups use the active method's increment and the cook's latest observation offline", async t => {
+  const step = "Stir in 2 teaspoons of reserved pasta water at a time until the sauce coats the spoon.";
+  const source = { ...routeRecipe, title: "Pasta sauce", ingredients: [{ name: "reserved pasta water", measure: "100 ml" }],
+    instructions: ["Oven:", "Add 4 tablespoons of cream.", "Stovetop:", step, "Serve the pasta."] };
+  const h = chefHarness(t, kitchenState([]), source);
+  const context = { purpose: "cooking", recipeId: source.id, stepEvidenceId: "S4", methodStep: { number: 1, evidenceId: "S4" }, kitchenRevision: 7, today };
+  const history = [];
+  for (const [query, expected] of [
+    ["My sauce is too thick. What should I do?", /2 teaspoons of reserved pasta water.*coat/i],
+    ["I stirred in one spoonful and it's still too thick.", /spoonful.*2 (?:more )?teaspoons of reserved pasta water.*check/i],
+    ["It coats the spoon now. More?", /stop adding|no more/i],
+  ]) {
+    const { status, body } = await h.ask(context, [], query, history);
+    assert.equal(status, 200);
+    assert.equal(body.answerStatus, "answered", body.answer);
+    assert.match(body.answer, expected);
+    assert.doesNotMatch(body.answer, /tablespoon|cream|100 ml/i);
+    if (query.startsWith("It coats")) assert.doesNotMatch(body.answer, /teaspoon|stir in/i);
+    assert.deepEqual(body.sourceFacts, [{ recipeId: source.id, evidenceId: "S4", fact: step }]);
+    assert.deepEqual(body.chefChanges, []);
+    assert.deepEqual(body.recommendations, []);
+    history.push({ role: "user", content: query }, { role: "assistant", content: body.answer });
+  }
+  assert.equal(h.prompts.length, 0);
+});

@@ -1,7 +1,7 @@
 import { test, expect, type APIRequestContext } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { realpathSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { KitchenState, PlannedMeal } from "../../../app/lib/kitchen-types";
 import type { Recipe } from "../../../app/lib/recipe-types";
@@ -430,3 +430,67 @@ for (const fixture of [
     expect(await read(request)).toEqual(before);
   });
 }
+
+test("Chef adapts sauce advice as the cook adds water and reaches the spoon cue", async ({ page, request }) => {
+  const step = "Stir in 1 tablespoon of reserved water at a time until the sauce coats the spoon.";
+  const source = await importRecipe(request, "Tomato Pasta Sauce", [
+    "Warm the tomato sauce.", step, "Serve over pasta.",
+  ], [{ name: "tomato sauce", measure: "200 ml" }, { name: "reserved water", measure: "60 ml" }, { name: "pasta", measure: "200 g" }]);
+  const dinner = meal(source);
+  const pantry = [{ id: "milk-stock", name: "milk", measure: "300 ml" }];
+  await save(request, { ...empty(), pantry, meals: { [TODAY]: dinner } });
+  const before = await read(request);
+  await page.goto("/");
+  await page.getByRole("region", { name: "Chosen dinner" }).getByRole("button", { name: "Cook dinner" }).click();
+  const cooking = page.getByRole("dialog", { name: "Cooking " + source.title, exact: true });
+  await cooking.getByRole("button", { name: /Next step/ }).click();
+  await expect(cooking.getByText(step, { exact: true })).toBeVisible();
+  const session = () => page.evaluate(() => JSON.parse(localStorage.getItem("rag-chef-cooking-v1") ?? "null"));
+  const active = await session();
+  expect(active).toMatchObject({ recipe: { id: source.id }, plannedMeal: { id: dinner.id }, step: 1 });
+  await cooking.getByText("Ask about this step", { exact: true }).click();
+  const help = cooking.getByRole("region", { name: "Cooking step help" });
+  const reply = help.locator(".step-chef-reply");
+  const turns = [
+    { query: "My sauce is too thick. What should I do?", checks: [/stir/i, /(?:1|one) tablespoon of reserved water/i] },
+    { query: "I stirred in one spoonful and it’s still too thick.", checks: [/spoonful/i, /another|next|one more|1 more/i, /(?:1|one) (?:more )?tablespoon of reserved water/i, /check/i] },
+    { query: "It coats the spoon now. More?", checks: [/\b(?:stop|no more|don['’]t add|do not add)\b/i] },
+  ];
+  for (const [i, { query, checks }] of turns.entries()) {
+    await help.getByRole("textbox").fill(query);
+    const posted = page.waitForResponse(response => response.url().endsWith("/api/chef") && response.request().method() === "POST");
+    await help.getByRole("button", { name: "Ask Chef about step" }).click();
+    const response = await posted;
+    expect(response.ok()).toBeTruthy();
+    const result: ChefApiResponse = await response.json();
+    expect(result.resolvedContext).toMatchObject({ recipeId: source.id, mealId: dinner.id, mealDate: TODAY, purpose: "cooking", stepEvidenceId: "S2" });
+    expect(result.answerStatus).toBe("answered");
+    expect(result.chefChanges).toEqual([]);
+    expect(result.sourceFacts).toEqual([expect.objectContaining({ recipeId: source.id, evidenceId: "S2", fact: step })]);
+    const explanation = reply.locator(".step-explanation");
+    await expect(explanation).toHaveText(result.cookingInstruction ?? result.answer);
+    const answer = await explanation.innerText();
+    for (const check of checks) expect(answer).toMatch(check);
+    expect(answer).toMatch(/coat\w* (?:the |your )?spoon/i);
+    await expect(reply).not.toContainText(/milk|cream|butter|flour|pasta|60 ml/i);
+    if (i === 2) expect(answer).not.toMatch(/tablespoon|stir in/i);
+    const disclosure = reply.getByText("Source for this answer", { exact: true });
+    await disclosure.click();
+    await expect(reply.locator("blockquote")).toHaveText([step]);
+    await expect(cooking.getByText("Step 2", { exact: true })).toBeVisible();
+    await expect(cooking.locator(".cook-step-number + p")).toHaveText(step);
+    expect(await session()).toEqual(active);
+    const after = await read(request);
+    expect(after).toEqual(before);
+    if (process.env.RAG_CHEF_TEST_ARTIFACTS) {
+      const path = resolve(process.env.RAG_CHEF_TEST_ARTIFACTS, `sauce-${test.info().project.name}-${i + 1}`);
+      await reply.screenshot({ path: path + ".png", scale: "css" });
+      writeFileSync(path + ".json", JSON.stringify({
+        query, answer, recipe: source.title, step: active.step + 1, evidence: result.sourceFacts,
+        kitchenRevisionBefore: before.revision, kitchenRevisionAfter: after.revision,
+        pantry: after.state.pantry, kitchenUnchanged: true, cookingSessionUnchanged: true,
+      }, null, 2));
+    }
+    await disclosure.click();
+  }
+});
