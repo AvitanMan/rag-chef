@@ -42,12 +42,12 @@ export function sauceHelp({ step, query }: { step: SourceDirection | null; query
   const texture = report.slice(prior?.[0].length ?? 0);
   if (coated.test(texture)) {
     return { answerStatus: "answered", evidenceIds,
-      answer: `Stop adding water. The sauce ${cue}, so you’ve reached the recipe’s target.` };
+      answer: `Stop adding water and check that the sauce ${cue}.` };
   }
   if (!thick.test(texture)) return;
   const stop = `Stop when the sauce ${cue}.`;
   return { answerStatus: "answered", evidenceIds,
     answer: prior
-      ? `You’ve already ${prior[1]}. For the next addition, ${instruction} and check again. ${stop}`
+      ? `You’ve already ${prior[1]}. If you have enough reserved water left for the next addition, ${instruction} and check again. ${stop}`
       : `${instruction[0].toUpperCase() + instruction.slice(1)}, then check the consistency. ${stop}` };
 }
