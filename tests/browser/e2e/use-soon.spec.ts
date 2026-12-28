@@ -44,6 +44,9 @@ test("ingredient to dinner, cooking, deductions and Undo without AI", async ({ p
   await page.screenshot({ path: `${process.env.RAG_CHEF_TEST_ARTIFACTS}/use-soon-${test.info().project.name}.png`, fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
   await results.getByRole("button", { name: "Choose for tonight: Tomato Rice", exact: true }).click();
+  // A selection receipt arriving during confirmation can invalidate the review's revision.
+  const chosen = (await readAfterSave(page, request)).state.meals[TODAY];
+  expect(chosen).toMatchObject({ recipeId: "fixture-tomato-rice", status: "planned" });
   await page.getByRole("button", { name: "Cook dinner", exact: true }).click();
   const cooking = page.getByRole("dialog", { name: "Cooking Tomato Rice", exact: true });
   await cooking.getByRole("button", { name: /Next step/ }).click();
@@ -52,11 +55,14 @@ test("ingredient to dinner, cooking, deductions and Undo without AI", async ({ p
   await expect(review.getByRole("checkbox")).not.toBeChecked();
   await review.getByRole("checkbox").check();
   await review.getByRole("button", { name: "Mark dinner cooked", exact: true }).click();
-  // Choosing and completing dinner queue separate writes. Read after both have saved.
-  expect((await readAfterSave(page, request)).state.pantry[0].measure).toBe("300 g");
+  const cooked = (await readAfterSave(page, request)).state;
+  expect(cooked.meals[TODAY]).toMatchObject({ id: chosen.id, status: "cooked" });
+  expect(cooked.pantry[0].measure).toBe("300 g");
   await expect(page.getByRole("region", { name: "Use soon", exact: true })).toContainText("300 g");
   await page.getByRole("button", { name: "Undo cooked", exact: true }).click();
-  await expect.poll(async () => (await read(request)).state.pantry[0].measure).toBe("500 g");
+  const restored = (await readAfterSave(page, request)).state;
+  expect(restored.meals[TODAY]).toMatchObject({ id: chosen.id, status: "planned" });
+  expect(restored.pantry[0].measure).toBe("500 g");
   expect(calls).toBe(0);
 });
 

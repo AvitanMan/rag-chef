@@ -19,9 +19,10 @@ test("fresh installation recovers from setup failure and reaches dinner without 
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Load starter recipes", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Load starter recipes", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("Temporary setup failure");
+  const setup = page.getByRole("region", { name: "Set up your recipe collection", exact: true });
+  await expect(setup.getByRole("alert")).toContainText("Temporary setup failure. Retry to finish.");
   const enqueued = page.waitForResponse(response => new URL(response.url()).pathname === "/api/admin/catalog/demo" && response.request().method() === "POST");
-  await page.getByRole("button", { name: "Retry starter recipes", exact: true }).click();
+  await setup.getByRole("button", { name: "Retry starter recipes", exact: true }).click();
   const accepted = await enqueued;
   expect(accepted.status()).toBe(202);
   const acceptedJob = await accepted.json();

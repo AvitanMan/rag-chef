@@ -1,3 +1,4 @@
+import { planChatAlert } from "./app-alerts";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import type { PlanChatTurnResponse } from "../../../app/lib/plan-chat-contract";
 import type { Thread } from "../../../app/lib/plan-chat-thread";
@@ -203,7 +204,7 @@ test("a browser storage failure keeps the proposed purchase editable and sends n
     };
   });
   await apply.click();
-  await expect(page.getByRole("alert")).toContainText("Apply changes again");
+  await expect(planChatAlert(page)).toContainText("Apply changes again");
   expect(applyIds).toHaveLength(0);
   expect(await saved(request)).toEqual(initial);
   await expect(apply).toBeEnabled();
@@ -264,7 +265,7 @@ test("offline rice conversation survives a week change and a lost purchase ackno
       await route.abort("failed");
     });
     await proposal.getByRole("button", { name: "Apply changes" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "unconfirmed" })).toBeVisible();
+    await expect(planChatAlert(page).filter({ hasText: "unconfirmed" })).toBeVisible();
     await page.reload();
     await navigate(page, "Plan");
     await openChat(page);
@@ -343,7 +344,7 @@ test("an interrupted correction returns with its week and requires a fresh reply
     await expect(apply).toBeDisabled();
     await editor.fill(question);
     await page.getByRole("button", { name: "Send", exact: true }).click();
-    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(planChatAlert(page)).toBeVisible();
     await page.reload();
     await navigate(page, "Plan");
     await openChat(page);
@@ -393,7 +394,7 @@ test("adding a dinner move cannot release an interrupted rice correction", async
   await page.route("**/api/kitchen/plan-chat/turn", route => route.abort("failed"), { times: 1 });
   await editor.fill(correction);
   await submit.click();
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(planChatAlert(page)).toBeVisible();
   await expect(apply).toBeDisabled();
 
   const move = "Also move Monday’s dinner to Thursday";

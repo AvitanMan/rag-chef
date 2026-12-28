@@ -1,3 +1,4 @@
+import { chefRetryAlert } from "./app-alerts";
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import type { Recipe, RecipeMetadata } from "../../../app/lib/recipe-types";
 import type { KitchenState } from "../../../app/lib/kitchen-types";
@@ -114,9 +115,11 @@ test.describe("instant dinner picks", () => {
       await expect(page.getByRole("status").filter({ hasText: "Loading your recipe collection…" })).toBeVisible();
       await expect(page.locator(".recipe-card")).toHaveCount(0);
     } finally { release(); }
-    await expect(page.getByRole("alert")).toContainText("The recipe collection could not load.");
+    const catalogError = chefRetryAlert(page, "Retry recipes");
+    await expect(catalogError).toContainText("The recipe collection could not load.");
     await expect(page.locator(".recipe-card")).toHaveCount(0);
-    await page.getByRole("button", { name: "Retry recipes", exact: true }).click();
+    await catalogError.getByRole("button", { name: "Retry recipes", exact: true }).click();
+    await expect(catalogError).toHaveCount(0);
     await expect(page.locator(".recipe-card")).toHaveCount(3);
     expect(reads).toBe(2);
     await expectNoModelCalls();
@@ -186,9 +189,10 @@ test.describe("instant dinner picks", () => {
       });
     }, rice.id);
     await portions.fill("4");
-    await expect(page.getByRole("alert")).toContainText("Dinner estimates could not load.");
+    const estimateError = chefRetryAlert(page, "Retry dinner estimates");
+    await expect(estimateError).toContainText("Dinner estimates could not load.");
     await expect(page.locator(".recipe-card")).toHaveCount(0);
-    await page.getByRole("button", { name: "Retry dinner estimates", exact: true }).click();
+    await estimateError.getByRole("button", { name: "Retry dinner estimates", exact: true }).click();
     await expect(outcome).toHaveText("Needs 200 g more rice");
     await expect(portions).toHaveValue("4");
     await expect(page.getByRole("button", { name: "Retry dinner estimates", exact: true })).toHaveCount(0);
@@ -346,7 +350,8 @@ test.describe("instant dinner picks", () => {
     });
     await page.getByRole("textbox", { name: "Dinner request" }).fill("without beans");
     await page.getByRole("button", { name: "Update dinner ideas", exact: true }).click();
-    await expect(page.getByRole("alert")).toContainText("Chef is unavailable");
+    const outage = chefRetryAlert(page, "Retry Chef");
+    await expect(outage).toContainText("Chef is unavailable");
     await expect(page.locator(".recipe-card .recipe-title-button")).toHaveText(["Garden Soup"]);
     await expect(page.locator(".recipe-card .estimate-outcome")).toContainText("Needs ");
     await saveKitchen(request, { ...emptyKitchen(), migratedLegacy: true, pantry: [
@@ -354,11 +359,11 @@ test.describe("instant dinner picks", () => {
     ] });
     const refreshed = await saved(request);
     await refreshFromKitchen(page);
-    await expect(page.getByRole("alert")).toContainText("Chef is unavailable");
+    await expect(outage).toContainText("Chef is unavailable");
     await expect(page.locator(".recipe-card .recipe-title-button")).toHaveText(["Garden Soup"]);
     await expect(page.locator(".recipe-card .estimate-outcome")).toHaveText("Known quantities are covered.");
-    await page.getByRole("button", { name: "Retry Chef", exact: true }).click();
-    await expect(page.getByRole("alert")).toContainText("Chef is unavailable");
+    await outage.getByRole("button", { name: "Retry Chef", exact: true }).click();
+    await expect(outage).toContainText("Chef is unavailable");
     await expect(page.locator(".recipe-card .recipe-title-button")).toHaveText(["Garden Soup"]);
     expect(failed).toHaveLength(2);
     for (const body of failed) expect(body).toMatchObject({ query, refinements: ["without pasta", "without beans"] });

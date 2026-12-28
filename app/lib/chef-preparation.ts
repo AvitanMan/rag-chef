@@ -1,5 +1,6 @@
 import { boilingOrderHelp } from "./chef-boiling-order";
 import { cuttingHelp } from "./chef-cutting-help";
+import { sauceHelp } from "./chef-sauce-help";
 import type { ChefRequest } from "./chef-schema";
 import { canonicalIngredient } from "./quantities";
 import type { Recipe } from "./recipe-types";
@@ -17,7 +18,7 @@ export type PreparationAnswer = {
  * the question and its answer from the currently selected recipe and method. */
 export function preparationHelp(recipe: Recipe, step: SourceDirection | null, query: string, history?: ChefRequest["history"]): PreparationAnswer | undefined {
   const args = { recipe, step, query };
-  const direct = cuttingHelp(args) ?? boilingOrderHelp(args);
+  const direct = cuttingHelp(args) ?? boilingOrderHelp(args) ?? sauceHelp(args);
   if (direct) return direct;
 
   const previous = history?.at(-2), clarification = history?.at(-1);
