@@ -144,9 +144,16 @@ test("reserved ingredients mentioned separately stay ambiguous and a second rese
   const question = nextStep([both, adds], "How much of that?", prior);
   assert.equal(question.answerStatus, "needs_clarification");
   assert.match(question.answer, /pasta water.*broth/i);
-  const missing = nextStep([both, "Add ¼ cup of pasta water to the sauce."], followUp, onBroth);
-  assert.notEqual(missing.answerStatus, "answered");
-  assert.doesNotMatch(missing.answer, /¼ cup|Which do you mean, pasta water\?/);
+  const dinner = exchange("How much broth do I need for this dinner?", "Use 900 ml of pasta water.");
+  for (const history of [onBroth, dinner]) {
+    const missing = nextStep([both, "Add ¼ cup of pasta water to the sauce."], followUp, history);
+    assert.equal(missing.answerStatus, "needs_clarification");
+    assert.doesNotMatch(missing.answer, /¼ cup|Which do you mean, pasta water\?/);
+    const selected = nextStep([both, adds], followUp, history);
+    assert.equal(selected.answerStatus, "answered");
+    assert.match(selected.answer, /2 tablespoons.*broth.*½ cup/i);
+    assert.doesNotMatch(selected.answer, /900 ml|pasta water/i);
+  }
   for (const [save, step] of [
     ["Reserve 1 cup of broth.", "Add ½ cup of cream. Reserve ⅓ cup of broth."],
     [both, "Add ¼ cup of it and 2 tablespoons of reserved broth to the sauce."],

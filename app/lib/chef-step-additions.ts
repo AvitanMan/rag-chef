@@ -71,11 +71,11 @@ export function focusedStepAdditionAnswer({ recipe, meal, step, query, history }
   recipe: Recipe; meal?: PlannedMeal | null; step: SourceDirection; query: string; history?: ChefRequest["history"];
 }): AdditionAnswer | undefined {
   const request = clean(query);
-  const reserved = reservedIngredientAnswer(recipe, step, request, history);
+  const prior = previousSubject(history);
+  const reserved = reservedIngredientAnswer(recipe, step, request, history, prior.name);
   if (reserved) return reserved;
   const current = request.match(now), later = request.match(rest);
   if (!current && !later) return;
-  const prior = previousSubject(history);
   if (later && !later[1] && !prior.quantityTurn) return;
   const method = methodDirections(recipe, step);
   if (!method.length) return clarify("Which direction in this cooking method do you mean?", []);

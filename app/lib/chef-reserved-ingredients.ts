@@ -52,7 +52,7 @@ function recentTopics(history: ChefRequest["history"]) {
 
 /** A question can identify a food. Only the current method supplies quantities. */
 export function reservedIngredientAnswer(
-  recipe: Recipe, step: SourceDirection, request: string, history: ChefRequest["history"],
+  recipe: Recipe, step: SourceDirection, request: string, history: ChefRequest["history"], priorIngredient?: string,
 ): AdditionAnswer | undefined {
   const save = saveQuestion.exec(request);
   const followUp = reference.test(request);
@@ -109,6 +109,10 @@ export function reservedIngredientAnswer(
     if (!candidates.length) return;
   } else {
     const topics = recentTopics(history);
+    // A question about the dinner total can name a different liquid from the only addition.
+    if (!topics.length && priorIngredient && !/^(?:that|this|it)$/.test(subject(priorIngredient))) {
+      topics.push(...priorIngredient.split(/ and /i).map(subject));
+    }
     if (topics.length) candidates = linked.filter(row => topics.some(name => matches(row.name, name)));
     if (!candidates.length) return uncertain();
   }
