@@ -679,14 +679,21 @@ function stockCreditFactor(requirement: Requirement, parsed: ParsedMeasure, stoc
   return parsed.dimension === requirement.parsed?.dimension ? 1 : null;
 }
 
-export function formatPantryBalance(balance: number, parsed: ParsedMeasure, stockMeasure: string, key: string): string {
+export function formatPantryBalance(balance: number, parsed: ParsedMeasure, stockMeasure: string, key: string, preservePrecision = false): string {
   // Retain an ounce-labelled pasta batch across dinners: recipe authors can
   // give a rounded ounce equivalent alongside a more precise gram amount.
   if (parsed.dimension === "mass" && weightOunces.test(stockMeasure) && (key === "pasta" || pastaFitsShape("pasta", key))) {
-    return `${storedQuantity(balance / GRAMS_PER_OUNCE)} oz`;
+    const ounces = balance / GRAMS_PER_OUNCE;
+    const measure = `${storedQuantity(ounces)} oz`;
+    // Undo adds deltas in grams. Nine decimal places in ounces can still
+    // lose a gram digit and make an unchanged purchase look edited.
+    if (preservePrecision && parseMeasure(measure)?.quantity !== balance) {
+      return `${ounces.toFixed(12).replace(/\.?0+$/, "")} oz`;
+    }
+    return measure;
   }
   if (parsed.dimension === "count" && /^(?:lemon|lime|orange)$/.test(key)) return storedQuantity(balance);
-  return formatMeasure(balance, parsed.unit);
+  return formatMeasure(balance, parsed.unit, preservePrecision ? storedQuantity : displayQuantity);
 }
 
 function pantryComparisonNotes(requirement: Requirement, pantry: PantryStock[], date: string, remainingStock = pantry): string[] {
@@ -1504,14 +1511,17 @@ function previewMealUndo(state: KitchenState, date: string): { state: KitchenSta
       && chickpeaBatchForm(currentStock.name) === chickpeaBatchForm(name)
       && (current && quantified && current.dimension === before.dimension || !current && !quantified)) {
       const next = { ...currentStock };
-      if (current && quantity > 0) {
+      if (current && before && quantity > 0) {
         const key = canonicalIngredient(name);
         const dryPasta = key === "pasta" || pastaFitsShape("pasta", key);
         // A pasta batch's entered unit can determine which source equivalent
         // it uses. Restore that reading exactly when the balance is untouched.
         const keepEnteredUnit = dryPasta || key === "garlic" || Boolean(chickpeaBatchForm(name) || chickpeaCanSize(currentStock));
-        next.measure = keepEnteredUnit && currentStock.measure === deduction.after ? deduction.before
-          : formatPantryBalance(cleanNumber(current.quantity + quantity), current, currentStock.measure, key);
+        // Keep an untouched fraction verbatim. When another dinner or edit has
+        // changed the balance, preserve the full delta for any later Undo.
+        const losesPrecision = Number(displayQuantity(before.quantity)) !== before.quantity;
+        next.measure = (keepEnteredUnit || losesPrecision) && currentStock.measure === deduction.after ? deduction.before
+          : formatPantryBalance(cleanNumber(current.quantity + quantity), current, currentStock.measure, key, true);
       }
       if (zestedDelta) setZested(next, Math.max(0, Math.min(current?.dimension === "count" ? current.quantity + quantity : Infinity,
         (next.zestedCount ?? 0) + zestedDelta)));
