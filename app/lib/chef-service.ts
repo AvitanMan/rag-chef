@@ -1,5 +1,6 @@
 import { RuntimeAdmissionError } from "./runtime-admission-types";
 import { focusedCookingFact, partialRecipeAnswer, requestedTimedAction } from "./chef-question-plan";
+import { cookingObservation, resolveObservation } from "./chef-observation";
 import { preparationHelp } from "./chef-preparation";
 import { focusedStepAdditionAnswer } from "./chef-step-additions";
 import { generateCookingTip } from "./chef-cooking-tip";
@@ -357,6 +358,12 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
     selections.set(item.recipe.id, selectRecipeEvidence(item.recipe, input.query, { stepId: stepFocus?.evidenceId ?? dinner?.stepEvidenceId, stepResolved: Boolean(stepFocus), vectors, queryVector, budget: Math.floor(16_000 / Math.max(ranked.length, 1)), full: !question || Boolean(partialAnswer) || Boolean(originalAnswer) || missingTotalTime || missingNutrition }));
   }
   const selectedEvidence = new Map([...selections].map(([id, selection]) => [id, selection.items]));
+  const previousStep = input.history?.at(-1)?.stepEvidenceId;
+  const observation = household.mode === "local" && input.provider === "ollama" && factualQuestion
+    && selectedRecipe && stepFocus && stepFocus.evidenceId === dinner?.stepEvidenceId && !partialAnswer && !adjustedDirection
+    && (!previousStep || previousStep === stepFocus.evidenceId)
+    && selectedEvidence.get(selectedRecipe.id)?.some(item => item.evidenceId === stepFocus.evidenceId && item.text === stepFocus.text)
+    ? cookingObservation(sourceDirection, input.query, input.history) : undefined;
   const retrievedAt = performance.now();
   const references = new Map(ranked.map((item, index) => [`R${index + 1}`, { ...item.recipe, allowedEvidenceIds: new Set(selectedEvidence.get(item.recipe.id)!.map((evidence) => evidence.evidenceId)) }]));
 
@@ -414,6 +421,15 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
   } else if (missingTotalTime) {
     generation = "catalog_fallback";
     generated = { answerStatus: "unsupported", answer: "The approved recipe record does not establish a total recipe time. Durations in individual steps are not a complete start-to-finish time.", sourceFacts: [], chefChanges: [], citations: [], warnings: [], recommendations: [] };
+  } else if (observation && stepFocus && cookingRecipe) {
+    const result = await resolveObservation(observation, models, model, signal);
+    generation = "catalog_fallback";
+    generationMs = result.generationMs;
+    verificationMs = result.verificationMs;
+    promptBytes = result.promptBytes;
+    generated = { answer: result.answer, answerStatus: result.answerStatus,
+      sourceFacts: [{ recipeId: cookingRecipe.id, evidenceId: stepFocus.evidenceId, fact: stepFocus.text }],
+      recommendations: [], chefChanges: [], citations: [], warnings: [] };
   } else {
     try {
       // Stage 1 adds shared household access, not shared model credentials.
