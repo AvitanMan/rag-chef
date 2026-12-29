@@ -62,7 +62,7 @@ export type ChefRequest = {
   provider: ChefProvider;
   model?: string;
   context?: ChefDinnerContext;
-  history?: Array<{ role: "user" | "assistant"; content: string }>;
+  history?: Array<{ role: "user" | "assistant"; content: string; stepEvidenceId?: string }>;
   refinements?: string[];
 };
 
@@ -330,7 +330,12 @@ export function parseChefRequest(value: unknown): ChefRequest {
     if (!Array.isArray(value.history) || value.history.length > 6) throw new ChefValidationError("Keep at most three discussion turns.");
     history = value.history.map((item) => {
       if (!isRecord(item) || item.role !== "user" && item.role !== "assistant") throw new ChefValidationError("Invalid discussion turn.");
-      return { role: item.role, content: requiredString(item.content, "discussion text", 1000) };
+      const content = requiredString(item.content, "discussion text", 1000);
+      if (item.stepEvidenceId === undefined) return { role: item.role, content };
+      if (item.role !== "assistant" || typeof item.stepEvidenceId !== "string" || !/^S[1-9]\d{0,2}$/.test(item.stepEvidenceId)) {
+        throw new ChefValidationError("Invalid discussion source step.");
+      }
+      return { role: item.role, content, stepEvidenceId: item.stepEvidenceId };
     });
   }
   const refinements = value.refinements === undefined ? undefined : stringArray(value.refinements, "refinements", 6, MAX_CHEF_REFINEMENT_LENGTH);

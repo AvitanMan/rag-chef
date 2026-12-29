@@ -535,6 +535,49 @@ for (const fixture of [
   });
 }
 
+test("step history keeps the clarification's source ID and only the checked answer after a Chef tip", async ({ page, request }) => {
+  const source = await importRecipe(request, "Green Rice Probe", ["Warm the rice and peas.", "Stir for 45 seconds.", "Serve the rice."],
+    [{ name: "rice", measure: "200 g" }, { name: "peas", measure: "80 g" }]);
+  await save(request, { ...empty(), meals: { [TODAY]: meal(source) } });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Cook dinner", exact: true }).click();
+  const cooking = page.getByRole("dialog", { name: "Cooking " + source.title });
+  await cooking.getByText("Ask about this step", { exact: true }).click();
+  const help = cooking.getByRole("region", { name: "Cooking step help" });
+  const explanation = help.locator(".step-chef-reply .step-explanation");
+  const control = process.env.RAG_CHEF_TEST_MODEL_URL + "/__test/control";
+  const history: NonNullable<ChefRequest["history"]> = [];
+
+  async function ask(query: string, stepEvidenceId: string, answer: string) {
+    await help.getByRole("textbox").fill(query);
+    const pending = page.waitForResponse(response => response.url().endsWith("/api/chef") && response.request().method() === "POST");
+    await help.getByRole("button", { name: "Ask Chef about step" }).click();
+    const response = await pending;
+    expect(response.ok()).toBeTruthy();
+    const body: ChefRequest = response.request().postDataJSON();
+    expect(body.context?.stepEvidenceId).toBe(stepEvidenceId);
+    expect(body.history).toEqual(history);
+    await expect(explanation).toHaveText(answer);
+    history.push({ role: "user", content: query }, { role: "assistant", content: answer });
+    return response.headers()["content-type"];
+  }
+
+  try {
+    expect((await request.post(control, { data: { mode: "tip_approve" } })).ok()).toBeTruthy();
+    await ask("How much of that goes in now?", "S1", "Which ingredient in step 1 do you mean?");
+    history[1].stepEvidenceId = "S1";
+    await cooking.getByRole("button", { name: /Next step/ }).click();
+    const format = await ask("What should it look like?", "S2", "Stir for 45 seconds. This step does not specify a more detailed doneness cue.");
+    // The tip-enabled server streams the checked answer before delivering the optional tip.
+    if (format.startsWith("application/x-ndjson")) {
+      await expect(help.getByRole("region", { name: "Chef tip" })).toContainText("Sweep the spoon around the edge of the pan.");
+    }
+    await ask("How long does this step take?", "S2", "Stir for 45 seconds.");
+  } finally {
+    await request.post(control, { data: { mode: "valid", resetCalls: true } });
+  }
+});
+
 test("Chef adapts sauce advice as the cook adds water and reaches the spoon cue", async ({ page, request }) => {
   const step = "Stir in 1 tablespoon of reserved water at a time until the sauce coats the spoon.";
   const source = await importRecipe(request, "Tomato Pasta Sauce", [
