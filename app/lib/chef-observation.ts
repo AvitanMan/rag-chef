@@ -18,6 +18,19 @@ const instructions = [
 type Branch = { cue: string; instruction: string };
 type Observation = { question: string; report: string; branches: [Branch, Branch] };
 
+// Removing a lid or draining liquid can precede more cooking. Look for a
+// continuation without treating a trailing rest or serving step as one.
+function endsCooking(direction: string) {
+  const finish = /^(?:stop\b|remove\b|drain\b|take\b.*\b(?:off|out)\b|turn off\b|serve\b)/i;
+  if (!finish.test(direction)) return false;
+  if (/\b(?:continues?|resume|longer|again)\b|\b(?:seconds?|minutes?|hours?) more\b/i.test(direction)) return false;
+  // Match verbs in subsequent actions, not nouns like "the roast" or "the grill".
+  const cook = /^(?:cook|heat|bake|boil|simmer|steam|roast|toast|grill|broil|fry|brown|reduce|recheck)\b/i;
+  const followUps = direction.split(/\s*(?:,|\b(?:and|then|to)\b)\s*/i).slice(1);
+  return !followUps.some(action => cook.test(action.replace(/^let (?:it|them|the [\w-]+) /i, ""))
+    || /^(?:keep|finish) \w+ing\b/i.test(action));
+}
+
 // Only handle a single test with two explicit alternatives. Keep the entire
 // conditional intact, including qualifiers and any limit on repeating a test.
 export function cookingObservation(step: string, query: string, history: ChefRequest["history"]): Observation | undefined {
@@ -37,9 +50,7 @@ export function cookingObservation(step: string, query: string, history: ChefReq
   function branch(text: string): Branch | undefined {
     const match = /^if ([^,.!?;]{2,100}),\s+([^.!?;]+)\.?$/i.exec(text);
     if (!match || /\b(?:if|otherwise|else)\b/i.test(match[2])) return;
-    // Even a single timed action can be subject to a cumulative limit.
-    const finishes = /^(?:stop\b|remove\b|drain\b|take\b.*\b(?:off|out)\b|turn off\b|serve\b)/i.test(match[2]);
-    return { cue: match[1], instruction: limit && !finishes ? text + " " + limit : text };
+    return { cue: match[1], instruction: limit && !endsCooking(match[2]) ? text + " " + limit : text };
   }
   const a = branch(left), b = branch(right);
   if (!a || !b || a.cue.toLowerCase() === b.cue.toLowerCase()) return;
