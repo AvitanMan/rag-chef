@@ -20,6 +20,10 @@ function tipText(draft: unknown): string | undefined {
   return text;
 }
 
+export function allowsCookingTip(step: string): boolean {
+  return !/\b(?:not|never|avoid|without|refrain from)\b|n['’]t\b/i.test(step);
+}
+
 /** A rejected or unavailable optional tip leaves the source answer usable. */
 export async function generateCookingTip({ models, provider, model, verifierModel, query, step, profile, signal }: {
   models: Pick<ChefModelTransport, "generate" | "checkVerifier">;
@@ -29,7 +33,7 @@ export async function generateCookingTip({ models, provider, model, verifierMode
   const timings = { generationMs: 0, verificationMs: 0 };
   // A tip adds a new action. In a step with an explicit prohibition the cook
   // gets the full instruction and any reviewed definition already available.
-  if (/\b(?:not|never|avoid|without|refrain from)\b|n['’]t\b/i.test(step)) return timings;
+  if (!allowsCookingTip(step)) return timings;
   const deadline = AbortSignal.timeout(20_000);
   const tipSignal = AbortSignal.any([signal, deadline]);
   const constraints = constraintsForRecipeQuery(query, normalizeConstraints({ ...profile, excludedIngredients: profile.dislikes }), true);

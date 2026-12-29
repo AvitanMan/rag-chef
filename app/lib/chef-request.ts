@@ -14,7 +14,7 @@ export type ChefResponse = ChefStructuredAnswer & Pick<ChefApiResponse, "recipes
     "answerKind" | "planningFacts" | "cookingTechniques" | "cookingInstruction" | "cookingTip" |
     "verification" | "evidenceRetrieval" | "resolvedContext" | "readinessByRecipeId" |
     "selectedEvidenceByRecipeId" | "retrieval" | "metadataByRecipeId" | "outcome"
-  >> & { requestQuery?: string };
+  >> & { requestQuery?: string; checkingTip?: boolean };
 
 // The server normalizes the saved cooking profile and supplies its own candidates.
 type ChefRequestBody = Omit<ChefRequest, "candidates" | "profile"> & { profile: CookingProfile };
@@ -23,7 +23,7 @@ export interface ChefRequestContext {
   settings: AISettings;
   today: string;
   catalogRecipes: Recipe[];
-  cookingSession?: Pick<CookingSession, "id" | "method" | "recipe"> | null;
+  cookingSession?: Pick<CookingSession, "id" | "method" | "recipe" | "step"> | null;
   pinnedRecipe: Recipe | null;
   chefMealDate: string | null;
   selectionDate: string | null;

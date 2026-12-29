@@ -2,7 +2,7 @@ import { RuntimeAdmissionError } from "./runtime-admission-types";
 import { focusedCookingFact, partialRecipeAnswer, requestedTimedAction } from "./chef-question-plan";
 import { preparationHelp } from "./chef-preparation";
 import { focusedStepAdditionAnswer } from "./chef-step-additions";
-import { generateCookingTip } from "./chef-cooking-tip";
+import { allowsCookingTip, generateCookingTip } from "./chef-cooking-tip";
 import { ChefServiceError } from "./chef-errors";
 export { ChefServiceError } from "./chef-errors";
 import { householdDate, HouseholdAuthError, type HouseholdContext } from "./household";
@@ -97,6 +97,7 @@ type ChefReferences = ReadonlyMap<string, Recipe & { allowedEvidenceIds?: Set<st
 export interface ChefServiceContext {
   household: HouseholdContext;
   signal?: AbortSignal;
+  onCheckedAnswer?: (answer: ChefApiResponse) => Promise<void>;
 }
 
 export interface ChefService {
@@ -376,6 +377,7 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
   let verificationMs = 0;
   let generationMs = 0;
   let cookingTip: string | undefined;
+  let tipStep: string | undefined;
   let answerValidation: ChefApiResponse["answerValidation"];
   let generation: ChefApiResponse["generation"] = "ai";
   let generated: ChefStructuredAnswer;
@@ -399,11 +401,10 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
     generated = { answer: showStepTotals ? adjustedDirection! : focusedAnswer.answer, answerStatus: focusedAnswer.answerStatus,
       sourceFacts: [{ recipeId: cookingRecipe.id, evidenceId: stepFocus.evidenceId, fact: stepFocus.text }, ...amountFacts.map(item => ({ recipeId: cookingRecipe.id, evidenceId: item.evidenceId, fact: item.text }))],
       recommendations: [], chefChanges: [], citations: [], warnings: [] };
-    if (!adjustedDirection && household.mode === "local" && !techniqueGuides.length && (genericMeaning || stepFact?.missingCue)) {
-      const tip = await generateCookingTip({ models, provider: input.provider, model, verifierModel: input.provider === "ollama" ? model : env("OLLAMA_CHAT_MODEL", DEFAULT_OLLAMA_CHAT_MODEL), query: input.query, step: stepFocus.text, profile: input.profile, signal });
-      cookingTip = tip.cookingTip;
-      generationMs += tip.generationMs;
-      verificationMs += tip.verificationMs;
+    if (!adjustedDirection && household.mode === "local" && !techniqueGuides.length
+      && (stepFact?.missingCue || (genericMeaning && focusedAnswer.answerStatus === "answered"))
+      && allowsCookingTip(stepFocus.text)) {
+      tipStep = stepFocus.text;
     }
   } else if (partialAnswer && !partialAnswer.remainingQuery && partialAnswer.evidenceIds.every(id => selectedEvidence.get(ranked[0].recipe.id)?.some(item => item.evidenceId === id))) {
     generation = "catalog_fallback";
@@ -575,13 +576,13 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
   }
   if (generated.answerStatus === "unsupported" || factualQuestion || cookingHelp) generated.recommendations = [];
   if (generated.answerStatus === "unsupported") generated.chefChanges = [];
-  await recheckContext([...selections.values()].some((selection) => selection.method === "semantic_steps"), techniqueGuides.length > 0);
+  const checkSources = () => recheckContext([...selections.values()].some(selection => selection.method === "semantic_steps"), techniqueGuides.length > 0);
+  if (!tipStep || context.onCheckedAnswer) await checkSources();
   const answer = sanitizeGeneratedAnswer(generated, ranked, preWarnings);
   if (!answer.citations.length && (verification.status === "checked" || ["unsupported", "needs_clarification", "unverified"].includes(generated.answerStatus ?? ""))) {
     answer.citations = ranked.slice(0, 3).map(item => ({ recipeId: item.recipe.id, title: item.recipe.title, sourceName: item.recipe.source.name, sourceUrl: item.recipe.sourceUrl }));
   }
-  const finished = performance.now();
-  return { ...answer, answerStatus: generated.answerStatus ?? (ranked.length && (!dinner?.recipeId || generation === "ai" && (generated.sourceFacts.length > 0 || generated.chefChanges.length > 0)) ? "answered" : "unsupported"), resolvedContext: dinner,
+  const result = { ...answer, answerStatus: generated.answerStatus ?? (ranked.length && (!dinner?.recipeId || generation === "ai" && (generated.sourceFacts.length > 0 || generated.chefChanges.length > 0)) ? "answered" : "unsupported"), resolvedContext: dinner,
     ...(techniqueGuides.length ? { cookingTechniques: techniqueGuides } : {}),
     readinessByRecipeId: Object.fromEntries(ranked.flatMap((item) => item.readiness ? [[item.recipe.id, item.readiness]] : [])),
     selectedEvidenceByRecipeId: Object.fromEntries([...selectedEvidence].map(([id, evidence]) => [id, evidence.map((item) => item.evidenceId)])), promptBytes,
@@ -593,7 +594,23 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
     ...(showStepTotals ? { planningFacts: savedStepTotals } : {}),
     evidenceRetrieval: Object.fromEntries([...selections].map(([id, selection]) => [id, { method: selection.method, complete: selection.complete, coreStepIds: selection.coreStepIds, indexedSteps: selection.indexedSteps, totalSteps: selection.totalSteps }])),
     ...(answerValidation ? { answerValidation } : {}),
-    recipes: catalogRecipes, metadataByRecipeId: retrieval.metadataByRecipeId, outcome: retrieval.outcome, generation, provider: input.provider, model, retrieval: retrievalMetadata(retrieval, embedModel), timings: { retrievalMs: Math.round(retrievedAt - started), generationMs, verificationMs, totalMs: Math.round(finished - started) } } satisfies ChefApiResponse;
+    recipes: catalogRecipes, metadataByRecipeId: retrieval.metadataByRecipeId, outcome: retrieval.outcome, generation, provider: input.provider, model, retrieval: retrievalMetadata(retrieval, embedModel), timings: { retrievalMs: Math.round(retrievedAt - started), generationMs, verificationMs, totalMs: Math.round(performance.now() - started) } } satisfies ChefApiResponse;
+  if (!tipStep) return result;
+
+  // Publish only the finalized source answer. A proposed tip stays private until
+  // review succeeds and the recipe, permissions and kitchen are still current.
+  await context.onCheckedAnswer?.(result);
+  signal.throwIfAborted();
+  const tip = await generateCookingTip({
+    models, provider: input.provider, model, verifierModel: input.provider === "ollama" ? model : env("OLLAMA_CHAT_MODEL", DEFAULT_OLLAMA_CHAT_MODEL),
+    query: input.query, step: tipStep, profile: input.profile, signal,
+  });
+  if (!context.onCheckedAnswer || tip.cookingTip) await checkSources();
+  return {
+    ...result,
+    ...(tip.cookingTip ? { cookingTip: tip.cookingTip } : {}),
+    timings: { ...result.timings, generationMs: tip.generationMs, verificationMs: tip.verificationMs, totalMs: Math.round(performance.now() - started) },
+  };
 }
 
 function buildUserPrompt(input: ChefRequest, ranked: RankedCandidate[], allowChanges: boolean, metadataByRecipeId: RecipeMetadataMap, savedDinnerAmounts?: ReturnType<typeof resolvedMealIngredients>, selectedEvidence?: Map<string, ReturnType<typeof recipeEvidence>>, factualQuestion = false, recommendationLimit = 3, techniqueGuides: ReturnType<typeof cookingTechniqueGuides> = [], rejectedAnswer?: string, pantryContextWarning?: string, stepFocus: ReturnType<typeof focusedCookingStep> = null, walkthrough = false): string {

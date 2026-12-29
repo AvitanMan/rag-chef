@@ -128,3 +128,28 @@ test("cooking step help keeps the session hashes and source step when the catalo
     stepEvidenceId: "S2", methodStep: { number: 2, evidenceId: "S2" },
   });
 });
+
+test("the cooking reply accepts split UTF-8 and ignores incomplete, malformed or extra tip frames", async () => {
+  const { readChefStream } = await loader.import("app/lib/chef-reply.ts");
+  const checked = { answer: "Stir for ½ minute.", sourceFacts: [{ evidenceId: "S1", fact: "Stir for ½ minute." }] };
+  const tip = { cookingTip: "Sweep the edges of the pan." };
+  const frame = JSON.stringify(checked) + "\n";
+  const tail = JSON.stringify(tip) + "\n";
+  const signal = new AbortController().signal;
+  for (const suffix of [tail, "", tail.trim(), "{bad}\n", tail + tail, '{"tip":"draft"}\n']) {
+    const data = new TextEncoder().encode(frame + suffix);
+    const body = new ReadableStream({
+      start(controller) {
+        const half = data.indexOf(0xc2) + 1;
+        controller.enqueue(data.slice(0, half));
+        controller.enqueue(data.slice(half));
+        controller.close();
+      },
+    });
+    const seen = [];
+    const result = await readChefStream(new Response(body), signal, answer => seen.push(answer));
+    assert.deepEqual(seen, [checked]);
+    assert.deepEqual(result, suffix === tail ? tip : {});
+  }
+  await assert.rejects(readChefStream(new Response(JSON.stringify({ ...checked, ...tip }) + "\n"), signal, assert.fail), /Invalid Chef answer/);
+});

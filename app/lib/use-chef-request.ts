@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useAppSession } from "./app-session";
-import { buildChefRequest, DEFAULT_CHEF_PROMPT, type ChefRequestContext, type ChefResponse, type ChefTurn } from "./chef-request";
-import type { ChefDinnerContext } from "./chef-schema";
+import { buildChefRequest, buildCookingContext, DEFAULT_CHEF_PROMPT, type ChefRequestContext, type ChefResponse, type ChefTurn } from "./chef-request";
+import { CHEF_STREAM_TYPE, readChefStream } from "./chef-reply";
+import type { CookingSession } from "./cooking-session";
 import { DEFAULT_COOKING_PROFILE, EMPTY_KITCHEN, type KitchenState } from "./kitchen-types";
 import type { Recipe, RecipeMetadataMap } from "./recipe-types";
 import type { useKitchen } from "./use-kitchen";
@@ -41,11 +42,16 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
   const [storedResult, setResult] = useState<(ChefResponse & { contextKey: string }) | null>(null);
   const [chefTurns, setTurns] = useState<ChefTurn[]>([]);
   const lastPrompt = useRef("");
-  const activeRequest = useRef<AbortController | null>(null);
+  const activeRequest = useRef<{ controller: AbortController; cooking: boolean } | null>(null);
+  const session = context.cookingSession;
+  // Changing steps can also race the initial recipe lookup. Timer ticks leave it alone.
+  useEffect(() => () => {
+    if (activeRequest.current?.cooking) activeRequest.current.controller.abort();
+  }, [session?.id, session?.method, session?.step]);
   const chefResult = storedResult?.contextKey === contextKey ? storedResult : null;
 
   const abortRequest = useCallback(() => {
-    activeRequest.current?.abort();
+    activeRequest.current?.controller.abort();
     activeRequest.current = null;
   }, []);
   useEffect(() => abortRequest, [abortRequest, contextKey]);
@@ -63,17 +69,18 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
     lastPrompt.current = "";
   }, []);
 
-  async function askChef(prompt: string, { override, refinements = [] }: { override?: ChefDinnerContext; refinements?: string[] } = {}) {
+  async function askChef(prompt: string, { cooking, refinements = [] }: { cooking?: CookingSession; refinements?: string[] } = {}) {
     abortRequest();
     const controller = new AbortController();
-    activeRequest.current = controller;
+    activeRequest.current = { controller, cooking: Boolean(cooking) };
     const { signal } = controller;
     const query = prompt.trim() || DEFAULT_CHEF_PROMPT;
-    const localDiscovery = !pinnedRecipe && !override;
+    const localDiscovery = !pinnedRecipe && !cooking;
     lastPrompt.current = query;
     setBusyContext(contextKey);
     setError(null);
     try {
+      const override = cooking ? await buildCookingContext(cooking, query, today) : undefined;
       // A pending save can change the revision and saved meal while we wait.
       const deadline = Date.now() + 6000;
       while (["saving", "pending", "loading"].includes(kitchenRef.current.saveState) && Date.now() < deadline && !signal.aborted) {
@@ -90,10 +97,35 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
       if (signal.aborted) return;
       const response = await kitchenFetch("/api/chef", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(cookingScope ? { accept: CHEF_STREAM_TYPE } : {}) },
         signal,
         body: JSON.stringify(body),
       });
+      function publish(data: ChefResponse, checkingTip = false) {
+        const result = { ...data, contextKey, requestQuery: query, checkingTip };
+        setResult(result);
+        const resolved = data.resolvedContext;
+        if (!pinnedRecipe && resolved?.recipeId) {
+          const recipe = data.recipes.find(item => item.id === resolved.recipeId);
+          if (recipe) onDiscussion(recipe, resolved.mealDate ?? null);
+        }
+        if (data.answerStatus !== "unverified") {
+          setTurns(turns => [...(continuingDiscussion ? turns : []), { query, answer: data.answer, cookingScope }].slice(-3));
+        }
+        if (data.metadataByRecipeId) mergeChefMetadata(data.metadataByRecipeId);
+        return result;
+      }
+      if (cookingScope && response.ok && response.headers.get("content-type") === CHEF_STREAM_TYPE) {
+        let first: ReturnType<typeof publish> | undefined;
+        const tip = await readChefStream(response, signal, data => {
+          first = publish(data, true);
+          setBusyContext(null);
+        });
+        // A follow-up can replace this answer before the review finishes.
+        setResult(current => current && current === first
+          ? { ...current, checkingTip: false, ...(!signal.aborted ? tip : {}) } : current);
+        return;
+      }
       const data = await response.json() as ChefResponse & { error?: { code?: string; message?: string } };
       if (signal.aborted) return;
       if (response.status === 409 && data.error?.code === "kitchen_changed") {
@@ -109,22 +141,13 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
         return;
       }
       if (!response.ok) throw new Error(data.error?.message || "Chef could not load the approved catalog. Please retry.");
-      setResult({ ...data, contextKey, requestQuery: query });
-      const resolved = data.resolvedContext;
-      if (!pinnedRecipe && resolved?.recipeId) {
-        const recipe = data.recipes.find(item => item.id === resolved.recipeId);
-        if (recipe) onDiscussion(recipe, resolved.mealDate ?? null);
-      }
-      if (data.answerStatus !== "unverified") {
-        setTurns(turns => [...(continuingDiscussion ? turns : []), { query, answer: data.answer, cookingScope }].slice(-3));
-      }
-      if (data.metadataByRecipeId) mergeChefMetadata(data.metadataByRecipeId);
+      publish(data);
     } catch (error) {
       if (signal.aborted) return;
       setResult(null);
       setError({ contextKey, prompt: query, localDiscovery, message: error instanceof Error ? error.message : "Chef could not load suggestions. Please retry." });
     } finally {
-      if (activeRequest.current === controller) {
+      if (activeRequest.current?.controller === controller) {
         activeRequest.current = null;
         setBusyContext(null);
       }
