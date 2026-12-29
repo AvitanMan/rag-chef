@@ -6,7 +6,7 @@ import type { Recipe } from "../../../app/lib/recipe-types";
 import { shoppingForWeek } from "../../../app/lib/shopping-purchases";
 import { isKitchenWrite } from "./kitchen-requests";
 import { navigate, readAfterSave, saved } from "./pending-kitchen-outbox";
-import { openPantryAdd } from "./pantry-helpers";
+import { openPantry, openPantryAdd } from "./pantry-helpers";
 
 const TODAY = "2026-10-22";
 const FRIDAY = "2026-10-23";
@@ -470,8 +470,7 @@ test("Pad Thai uses counted scallions from Pantry and Shopping and restores them
     { id: "herbs", name: "chives", measure: "4" }, { id: "powder", name: "onion powder", measure: "4 tsp" },
   ];
   await save(request, { ...empty(), meals: { [TODAY]: dinner }, pantry: otherStock });
-  await page.goto("/");
-  await navigate(page, "Pantry");
+  await openPantry(page);
   await openPantryAdd(page);
   await page.getByRole("textbox", { name: "New pantry ingredient" }).fill("3 green onions");
   await button(page, "Add to pantry").click();
