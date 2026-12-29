@@ -48,6 +48,9 @@ test("a reported duration before a question counts toward a total, a proposed du
     ["It’s been 10 minutes. I waited another 10 minutes. Ready?", "Stop after 20 minutes total. How long has it cooked in total?"],
     ["Have I reached the time limit?", more],
     ["It has been 20 minutes. Ready?", "Stop after 20 minutes total."],
+    ["The first 15 minutes are up. Ready?", more],
+    ["The initial 16 minutes have elapsed. Ready?", "Stop after 20 minutes total."],
+    ["The first 12 minutes are up and another 5 minutes have passed. Ready?", "Stop after 20 minutes total. How long has it cooked in total?"],
     ["It’s been 10 minutes. Ready?", more],
   ]) {
     const choices = ["B", "A"];

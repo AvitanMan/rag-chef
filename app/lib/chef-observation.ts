@@ -101,7 +101,8 @@ function checkReportedLimit(limit: string, instruction: string, report: string, 
   const latest = (elapsed.test(report) ? report : prior).replace(/\?$/, "");
   const durations = latest.match(new RegExp(elapsed, "gi"));
   const spent = seconds(latest.match(/\b(?:after|for) (\d+) (seconds?|minutes?|hours?) total(?:[.!]|$)/i)
-    ?? latest.match(/\b(?:it['’]s|it has) been (\d+) (seconds?|minutes?|hours?)(?: total)?(?:[.!]|$)/i));
+    ?? latest.match(/\b(?:it['’]s|it has) been (\d+) (seconds?|minutes?|hours?)(?: total)?(?:[.!]|$)/i)
+    ?? latest.match(/\b(?:first|initial) (\d+) (seconds?|minutes?|hours?) (?:is up|are up|(?:has|have) (?:elapsed|passed))(?:[.!]|$)/i));
   if (cap && spent !== undefined && durations?.length === 1) {
     if (spent >= cap) return stop;
     const action = instruction.slice(0, -limit.length);
