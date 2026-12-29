@@ -716,6 +716,32 @@ test("disagreement or uncertainty asks about the two cues without directing eith
   }
 });
 
+test("a matching cue cannot extend cooking past the step's total limit", async t => {
+  const limit = "Stop after 90 seconds total.";
+  const step = observationRecipe.instructions[1] + " " + limit;
+  const source = { ...observationRecipe, instructions: [observationRecipe.instructions[0], step] };
+  const meal = createPlannedMeal(today, source);
+  const h = chefHarness(t, kitchenState([], [meal]), source, (_document, call) => ({ choice: call % 2 ? "B" : "A" }));
+  const context = await savedContext(meal, { stepEvidenceId: "S2", methodStep: { number: 2, evidenceId: "S2" } });
+  for (const [query, expected, prior = observationHistory[0].content] of [
+    ["Still glossy after 90 seconds total.", "answered"],
+    ["Still glossy.", "answered", "I cooked it for 90 seconds total. Is it done?"],
+    ["It's shiny and I've reached the time limit.", "answered"],
+    ["Still glossy after 15 more seconds.", "needs_clarification"],
+    ["Still glossy after a minute and a half.", "needs_clarification"],
+    ["It hasn't reached the time limit but is shiny.", "needs_clarification"],
+  ]) {
+    const { status, body } = await h.ask(context, [], query, [{ role: "user", content: prior }, observationHistory[1]]);
+    assert.equal(status, 200);
+    assert.equal(body.answerStatus, expected);
+    assert.ok(body.answer.startsWith(limit), body.answer);
+    if (expected === "answered") assert.equal(body.answer, limit);
+    else assert.match(body.answer, /total\?$/);
+    assert.doesNotMatch(body.answer, /cook for|15 seconds|check again/i);
+    assert.deepEqual(body.sourceFacts, [{ recipeId: source.id, evidenceId: "S2", fact: step }]);
+  }
+});
+
 test("a question from a different step cannot trigger the observation matcher", async t => {
   const meal = createPlannedMeal(today, observationRecipe);
   const h = chefHarness(t, kitchenState([], [meal]), observationRecipe);

@@ -28,6 +28,28 @@ test("a timed direction retains its total limit even without the word 'again'", 
   assert.doesNotMatch(JSON.stringify(prompts), /remove the pie|bake for|20 minutes|choice/);
 });
 
+test("asking about the limit does not mean the cook reached it", async () => {
+  const turns = [{ role: "user", content: "How many minutes should it bake?" }, history[1]];
+  const choices = ["B", "A"];
+  const result = await resolveObservation(cookingObservation(step, report, turns),
+    { async generate() { return { choice: choices.shift() }; } }, "test", new AbortController().signal);
+  assert.equal(result.answer, "If the filling is still, bake for 5 minutes. Stop after 20 minutes.");
+});
+
+test("the initial bake and extra baking time are separate periods", async () => {
+  const turns = [{ role: "user", content: "It baked for 25 minutes. Ready?" }, history[1]];
+  const bounded = step.replace("20 minutes.", "10 extra minutes.");
+  for (const [query, expected] of [
+    [report, "If the filling is still, bake for 5 minutes. Stop after 10 extra minutes."],
+    ["Still not bubbling after another 5 minutes.", "Stop after 10 extra minutes. How much extra time has passed?"],
+  ]) {
+    const choices = ["B", "A"];
+    const result = await resolveObservation(cookingObservation(bounded, query, turns),
+      { async generate() { return { choice: choices.shift() }; } }, "test", new AbortController().signal);
+    assert.equal(result.answer, expected);
+  }
+});
+
 test("removing a lid to keep cooking preserves the total limit, removing the pot ends the step", async () => {
   const wet = "If the surface is wet, remove the lid and cook 2 minutes more.";
   const dry = "If the surface is dry, remove the pot from the heat.";
@@ -53,6 +75,15 @@ test("a total limit follows continued cooking but not cooling or serving", () =>
   const limit = "Remove the pie after 20 minutes total.";
   for (const [action, continues] of [
     ["remove the foil and bake until golden", true],
+    ["remove the foil and return to the oven for 2 minutes", true],
+    ["remove the lid and gently simmer for 3 minutes", true],
+    ["remove the lid and give it 2 more minutes", true],
+    ["stop stirring and let it bubble for a minute", true],
+    ["remove the cover", true],
+    ["drain the beans and gently simmer in stock", true],
+    ["remove the pan from the heat and toss with herbs and lemon", false],
+    ["remove the tart and let it cool for 10 minutes", false],
+    ["turn off the heat, then serve", false],
     ["stop stirring, then simmer for 1 minute", true],
     ["remove the parchment to continue baking", true],
     ["remove the pie from the oven and let it cool", false],
@@ -107,4 +138,18 @@ test("cancellation between readings aborts instead of asking for more detail", a
   } };
   await assert.rejects(resolveObservation(observation, models, "test", controller.signal), { name: "AbortError" });
   assert.equal(calls, 1);
+});
+
+test("only suggest another interval when it fits before the stated total limit", async () => {
+  const bounded = step.replace("20 minutes.", "20 minutes total.");
+  for (const [time, fits] of [
+    ["12 minutes", true], ["900 seconds", true], ["16 minutes", false], ["21 minutes", false],
+  ]) {
+    const choices = ["B", "A"];
+    const current = cookingObservation(bounded, "It's motionless after " + time + " total.", history);
+    const result = await resolveObservation(current,
+      { async generate() { return { choice: choices.shift() }; } }, "test", new AbortController().signal);
+    assert.equal(result.answerStatus, "answered");
+    assert.equal(result.answer, fits ? "If the filling is still, bake for 5 minutes. Stop after 20 minutes total." : "Stop after 20 minutes total.");
+  }
 });
