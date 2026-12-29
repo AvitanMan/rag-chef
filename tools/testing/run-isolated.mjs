@@ -21,7 +21,10 @@ if (mode === "pr") {
   }
   process.exit(0);
 }
-if (!["integration", "e2e", "setup", "smoke", "dev", "chef", "journeys", "hosted", "hosted-dev"].includes(mode)) throw new Error("Choose integration, e2e, setup, smoke, dev, chef, journeys, hosted, or hosted-dev.");
+const benchmark = mode === "catalog-check";
+const size = Number(process.argv[3]);
+if (benchmark && ![20, 500].includes(size)) throw new Error("Choose 20 or 500 recipes.");
+if (!["catalog-check", "integration", "e2e", "setup", "smoke", "dev", "chef", "journeys", "hosted", "hosted-dev"].includes(mode)) throw new Error("Choose catalog-check, integration, e2e, setup, smoke, dev, chef, journeys, hosted, or hosted-dev.");
 const prRun = process.argv[3] === "--pr";
 if (prRun && (!Object.hasOwn(prBrowserCases, mode) || process.argv.length !== 4)) throw new Error("The --pr filter requires a single configured PR browser mode.");
 const hostedRun = ["hosted", "hosted-dev"].includes(mode);
@@ -132,6 +135,10 @@ try {
   }
   await cp(join(root, "tools", "deployment"), join(project, "tools", "deployment"), { recursive: true });
   await symlink(join(root, "node_modules"), join(project, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  if (benchmark) {
+    const { installProbe } = await import("./catalog-check.mjs");
+    await installProbe(project);
+  }
   if (journeyOptions?.catalog === "local") originalSnapshot = localSnapshot("snapshot");
   if (mode === "journeys") env.RAG_CHEF_JOURNEY_ISOLATED = "1";
   stub = ["chef", "journeys"].includes(mode) ? undefined : await startModelStub();
@@ -165,7 +172,7 @@ try {
   await launch("migrations", [wrangler, "d1", "migrations", "apply", "DB", "--local", "--config", "wrangler.jsonc", "--persist-to", state]);
   if (mode !== "setup" && journeyOptions?.catalog !== "local") {
     const seedFile = join(directory, "fixtures.sql");
-    await writeFile(seedFile, fixtureSql({ grounding: mode === "chef", journeys: mode === "journeys" }) + (hostedRun ? "\n" + hostedFixtureSql() : ""));
+    await writeFile(seedFile, fixtureSql({ size: benchmark ? size : undefined, grounding: mode === "chef", journeys: mode === "journeys" }) + (hostedRun ? "\n" + hostedFixtureSql() : ""));
     await launch("seed", [wrangler, "d1", "execute", "DB", "--local", "--config", "wrangler.jsonc", "--persist-to", state, "--file", seedFile]);
   }
   const port = hostedPort ?? await freePort();
@@ -178,7 +185,10 @@ try {
   if (mode === "dev") await launch("occupied-dev-port", ["--test", join(runtimeTests, "dev-port.test.mjs")]);
   const preview = await launch("preview", previewArgs, { wait: false });
   await waitForServer(env.RAG_CHEF_TEST_BASE_URL, preview);
-  if (mode === "integration") {
+  if (benchmark) {
+    await launch("catalog-check", [join(root, "tools/testing/catalog-check.mjs"), String(size)]);
+    console.log("Catalog check report written.");
+  } else if (mode === "integration") {
     await launch("rendered-html", ["--test", join(runtimeTests, "rendered-html.test.mjs")]);
     await launch("chef-warnings", ["--test", join(runtimeTests, "chef-warnings.test.mjs")]);
     await launch("chef-health", ["--test", join(runtimeTests, "chef-health.test.mjs")]);

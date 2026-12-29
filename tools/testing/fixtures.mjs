@@ -14,7 +14,7 @@ export const fixtureRecipes = [
 ];
 
 const quote = (value) => value === null || value === undefined ? "NULL" : typeof value === "number" ? String(value) : `'${String(value).replaceAll("'", "''")}'`;
-export function fixtureSql({ grounding = false, journeys = false } = {}) {
+export function fixtureSql({ grounding = false, journeys = false, size = fixtureRecipes.length } = {}) {
   const statements = [
     `INSERT INTO recipe_sources (id,name,url,license_id,license_url,attribution_text,permission_basis,approval_status,approved_by,allow_display,allow_cache,allow_index_text,allow_embed,allow_derive,created_at,updated_at) VALUES ('test-fixtures','Original test fixtures','https://example.invalid/fixtures','CC0-1.0','https://creativecommons.org/publicdomain/zero/1.0/','Original synthetic recipes created for automated tests.','Original test content','approved','test-runner',1,1,1,1,1,1,1);`,
   ];
@@ -24,7 +24,12 @@ export function fixtureSql({ grounding = false, journeys = false } = {}) {
       instructions: ["Boil the carrot and onion in stock until cooked.", "Put the bread in a bowl, then pour the soup over it."] },
     { id: "fixture-beans-rice", title: "Baked Beans and Rice", ingredients: [{ name: "rice", measure: "1 cup" }, { name: "stock", measure: "2 cups" }, { name: "beans", measure: "1 cup" }], tags: ["vegan"], servings: 2,
       instructions: ["Simmer the rice for 11 minutes until the liquid is absorbed.", "Cook the beans until ready.", "Fold the beans into the rice.", "Bake until golden. Rest for 9 minutes.", "Do not stir the beans. Simmer gently."] }] : [];
-  for (const recipe of [...fixtureRecipes, ...groundingRecipes, ...(journeys ? journeyRecipes : [])]) {
+  const recipes = [...fixtureRecipes, ...groundingRecipes, ...(journeys ? journeyRecipes : [])];
+  const beans = fixtureRecipes.find(recipe => recipe.id === "fixture-vegan-beans");
+  const extra = Array.from({ length: size - fixtureRecipes.length }, (_, index) => ({
+    ...beans, id: `fixture-bowl-${index}`, title: `Bean bowl ${index}`,
+  }));
+  for (const recipe of [...recipes, ...extra]) {
     const contentHash = createHash("sha256").update(JSON.stringify(recipe)).digest("hex");
     const values = [recipe.id, "test-fixtures", recipe.id, `https://example.invalid/fixtures/${recipe.id}`, recipe.title, "Test", "Test", JSON.stringify(recipe.tags), `${recipe.title} ${recipe.ingredients.map((row) => row.name).join(" ")} ${recipe.instructions.join(" ")}`, contentHash, recipe.servings, 1, 1, 1];
     statements.push(`INSERT INTO recipes (id,source_id,source_record_id,source_url,title,category,cuisine,tags_json,search_text,normalized_content_sha256,servings,created_at,updated_at,last_seen_at) VALUES (${values.map(quote).join(",")});`);

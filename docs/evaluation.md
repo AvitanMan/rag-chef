@@ -190,3 +190,40 @@ Use the synthetic tracks for shareable evidence. Personal kitchen snapshots,
 configuration, local-catalog copies, and provider keys remain private and ignored.
 No result here certifies culinary correctness, nutrition, allergy safety, or
 performance on a different machine.
+
+## Final catalog check for a cooking answer
+
+Run both commands sequentially on one idle device with the same Node version,
+installed dependencies and Chromium executable.
+
+```sh
+node tools/testing/run-isolated.mjs catalog-check 20
+node tools/testing/run-isolated.mjs catalog-check 500
+```
+
+Each command builds an isolated local Worker preview with a disposable D1
+database, the eight standard fixtures and enough synthetic bean bowls to reach
+the requested size. Each fresh browser context opens Cheese Pasta, step one,
+and asks for its duration. One warm-up precedes 20 measured attempts. The
+local model stub counts chat and embedding requests after page setup. This
+direct source question should make zero model calls.
+
+The disposable build measures the private Catalog binding from fetch through
+body decoding and JSON parsing. It counts the UTF-8 bytes of the received
+JSON before any reserialization. The gateway request ID must match exactly
+one initial search and one subsequent full list of the expected size. For
+this fixed question the latter is the final list in Chef's context recheck.
+Its duration excludes the subsequent comparison of recipe hashes and metadata.
+
+Browser timing starts on form submission and ends at the first animation
+frame after the explanation and citation enter the DOM. Each successful
+sample requires the correct recipe and step in the request and response,
+the answered status, the visible eight-minute instruction, the original
+source link and the matching source direction after expanding the evidence.
+
+Read `catalog-check.json` in each printed `output/playwright/catalog-check-*`
+run directory. It contains request IDs, counts,
+timings in milliseconds and byte counts without questions or model inputs.
+The nearest-rank p50 and p95 use successful measured attempts only.
+Any failure, including a failed warm-up, produces a nonzero exit. These
+measurements describe this local deterministic path with synthetic records.
