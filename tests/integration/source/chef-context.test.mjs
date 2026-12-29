@@ -677,6 +677,29 @@ test("focused cooking answers the action's time and cue even when generation is 
   }
 });
 
+test("short timing follow-ups cite only the current simmer and never borrow the rest time", async t => {
+  for (const timed of [true, false]) {
+    const step = `Simmer the sauce${timed ? " for 8–10 minutes" : ""}. Rest for 5 minutes.`;
+    const source = { ...routeRecipe, instructions: [step] };
+    const h = chefHarness(t, kitchenState([], []), source);
+    const context = { purpose: "cooking", recipeId: source.id, stepEvidenceId: "S1", kitchenRevision: 7, today };
+    const question = "What do I do with the sauce?";
+    const first = await h.ask(context, [], question);
+    assert.equal(first.body.answer, step);
+    const history = [{ role: "user", content: question }, { role: "assistant", content: first.body.answer }];
+    for (const query of ["And for how long?", "How many minutes do I give it?"]) {
+      const { body } = await h.ask(context, [], query, history);
+      assert.equal(body.answerStatus, timed ? "answered" : "unsupported", query);
+      assert.match(body.answer, timed ? /simmer for 8–10 minutes/i : /does not specify how long to simmer the sauce/i);
+      assert.doesNotMatch(body.answer, /5 minutes/);
+      assert.deepEqual(body.sourceFacts.map(({ evidenceId, fact }) => [evidenceId, fact]), [["S1", step]]);
+      assert.equal(body.timings.generationMs, 0);
+      assert.equal(body.timings.verificationMs, 0);
+      assert.equal(h.prompts.length, 0);
+    }
+  }
+});
+
 test("focused cooking states a missing bake duration and never borrows the rest time", async t => {
   const source = { ...routeRecipe, instructions: ["Bake until golden. Rest for 10 minutes."] };
   const h = chefHarness(t, kitchenState([], []), source);
