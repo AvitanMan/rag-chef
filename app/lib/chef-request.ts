@@ -7,7 +7,8 @@ import type { Recipe } from "./recipe-types";
 import type { AISettings } from "./use-chef-connection";
 
 export const DEFAULT_CHEF_PROMPT = "What can I cook with what I have?";
-export type ChefTurn = { query: string; answer: string; cookingScope?: string; stepEvidenceId?: string };
+type CookingScope = { sessionKey: string; stepEvidenceId?: string };
+export type ChefTurn = { query: string; answer: string; cookingScope?: CookingScope };
 
 export type ChefResponse = ChefStructuredAnswer & Pick<ChefApiResponse, "recipes" | "generation"> &
   Partial<Pick<ChefApiResponse,
@@ -87,16 +88,20 @@ export async function buildChefRequest({
     }),
   };
   // A reservation can carry into the next step, but not a different cooking session.
-  // Keep this key local. The API receives only the matching question/answer pairs.
+  // Match on the local session key and keep the original step for clarifying questions.
   const cookingScope = context.purpose === "cooking"
-    ? JSON.stringify([cookingSession?.id, cookingSession?.method, context.recipeId, context.recipeHash, context.mealId, context.mealHash])
+    ? {
+      sessionKey: JSON.stringify([cookingSession?.id, cookingSession?.method, context.recipeId, context.recipeHash, context.mealId, context.mealHash]),
+      stepEvidenceId: context.methodStep?.evidenceId ?? context.stepEvidenceId,
+    }
     : undefined;
   const continuingDiscussion = (!override || (target?.id === pinnedRecipe?.id && (mealDate ?? null) === chefMealDate))
-    && chefTurns.every(turn => turn.cookingScope === cookingScope);
+    && chefTurns.every(turn => turn.cookingScope?.sessionKey === cookingScope?.sessionKey);
   const history = continuingDiscussion ? chefTurns.flatMap(turn => [
     { role: "user" as const, content: turn.query },
     { role: "assistant" as const, content: turn.answer,
-      ...(turn.stepEvidenceId && turn.answer.trimEnd().endsWith("?") ? { stepEvidenceId: turn.stepEvidenceId } : {}) },
+      ...(turn.cookingScope?.stepEvidenceId && turn.answer.trimEnd().endsWith("?")
+        ? { stepEvidenceId: turn.cookingScope.stepEvidenceId } : {}) },
   ]).slice(-6) : [];
   const body: ChefRequestBody = {
     query,

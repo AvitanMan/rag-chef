@@ -119,10 +119,12 @@ test("only assistant questions carry their original source step across a cooking
   const query = "It looks clear.";
   const request = { ...input, cookingSession, pinnedRecipe: recipe, query,
     override: await buildCookingContext(cookingSession, query, today) };
-  const { cookingScope } = await buildChefRequest(request);
+  const { cookingScope } = await buildChefRequest({
+    ...request, query: "How long?", override: await buildCookingContext({ ...cookingSession, step: 0 }, "How long?", today),
+  });
   const { body } = await buildChefRequest({ ...request, chefTurns: [
-    { cookingScope, query: "What first?", answer: "Rinse the rice.", stepEvidenceId: "S1" },
-    { cookingScope, query: "How long?", answer: "Is the water clear?", stepEvidenceId: "S1" },
+    { cookingScope, query: "What first?", answer: "Rinse the rice." },
+    { cookingScope, query: "How long?", answer: "Is the water clear?" },
   ] });
   assert.equal(body.context.stepEvidenceId, "S2");
   const history = [

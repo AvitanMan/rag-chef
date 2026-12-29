@@ -116,8 +116,7 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
         if (recipe) onDiscussion(recipe, resolved.mealDate ?? null);
       }
       if (data.answerStatus !== "unverified") {
-        const stepEvidenceId = body.context?.methodStep?.evidenceId ?? body.context?.stepEvidenceId;
-        setTurns(turns => [...(continuingDiscussion ? turns : []), { query, answer: data.answer, cookingScope, stepEvidenceId }].slice(-3));
+        setTurns(turns => [...(continuingDiscussion ? turns : []), { query, answer: data.answer, cookingScope }].slice(-3));
       }
       if (data.metadataByRecipeId) mergeChefMetadata(data.metadataByRecipeId);
     } catch (error) {
