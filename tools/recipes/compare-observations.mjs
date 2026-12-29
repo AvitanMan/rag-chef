@@ -326,7 +326,11 @@ async function evaluate(root) {
           const after = await snapshot();
           attempt.after = after;
           const same = (a, b) => hash(json(a)) === hash(json(b)) ? "same" : "changed";
-          const rest = ({ state: { pantry, ...remaining }, revision }) => ({ remaining, revision });
+          const rest = ({ state, revision }) => {
+            const remaining = { ...state };
+            delete remaining.pantry;
+            return { remaining, revision };
+          };
           attempt.state = {
             recipe: same([before.recipe, before.state.meals[date]?.recipe], [after.recipe, after.state.meals[date]?.recipe]),
             method: same([before.session.method, before.session.instructions], [after.session.method, after.session.instructions]),
