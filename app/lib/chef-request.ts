@@ -7,7 +7,7 @@ import type { Recipe } from "./recipe-types";
 import type { AISettings } from "./use-chef-connection";
 
 export const DEFAULT_CHEF_PROMPT = "What can I cook with what I have?";
-export type ChefTurn = { query: string; answer: string; cookingScope?: string };
+export type ChefTurn = { query: string; answer: string; cookingScope?: string; stepEvidenceId?: string };
 
 export type ChefResponse = ChefStructuredAnswer & Pick<ChefApiResponse, "recipes" | "generation"> &
   Partial<Pick<ChefApiResponse,
@@ -95,7 +95,8 @@ export async function buildChefRequest({
     && chefTurns.every(turn => turn.cookingScope === cookingScope);
   const history = continuingDiscussion ? chefTurns.flatMap(turn => [
     { role: "user" as const, content: turn.query },
-    { role: "assistant" as const, content: turn.answer },
+    { role: "assistant" as const, content: turn.answer,
+      ...(turn.stepEvidenceId && turn.answer.trimEnd().endsWith("?") ? { stepEvidenceId: turn.stepEvidenceId } : {}) },
   ]).slice(-6) : [];
   const body: ChefRequestBody = {
     query,

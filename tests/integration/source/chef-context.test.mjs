@@ -396,9 +396,9 @@ function chefHarness(t, state, source = routeRecipe, onGeneration) {
   t.mock.method(globalThis, "fetch", async (_url, request) => {
     const body = JSON.parse(request.body), text = body.messages.find(item => item.role === "user").content;
     const offset = text.indexOf("\n\n{");
-    assert.notEqual(offset, -1);
-    prompts.push({ text, data: JSON.parse(text.slice(offset + 2)) });
-    onGeneration?.(document);
+    prompts.push({ text, data: JSON.parse(offset === -1 ? text : text.slice(offset + 2)), schema: body.format });
+    const reply = onGeneration?.(document, prompts.length);
+    if (reply) return Response.json({ message: { content: JSON.stringify(reply) } });
     return Response.json({ error: "Provider deliberately offline in context tests" }, { status: 503 });
   });
   return { document, prompts, async ask(context, pantry = [{ name: "client-only", quantity: "999 kg" }], query = "Can I cook this dinner with my pantry?", history) {
@@ -649,11 +649,88 @@ test("stale kitchen revisions and meal hashes still reject before generation", a
 
 test("a kitchen revision change during the answer still rejects the result", async t => {
   const saved = savedDinner("2026-11-03"), state = kitchenState([{ id: "rice", name: "rice", measure: "500 g" }], [saved]);
-  const before = structuredClone(state), harness = chefHarness(t, state, routeRecipe, document => document.revision++);
+  const before = structuredClone(state), harness = chefHarness(t, state, routeRecipe, document => { document.revision++; });
   const result = await harness.ask(await savedContext(saved));
   assert.equal(result.status, 409); assert.equal(result.body.error.code, "context_changed");
   assert.equal(harness.prompts.length, 1); assert.equal(kitchenFixture.reads, 2);
   assert.deepEqual(state, before);
+});
+
+const observationRecipe = {
+  ...routeRecipe, id: "test:crepe", title: "Buckwheat crepe",
+  ingredients: [{ name: "buckwheat batter", measure: "60 ml" }],
+  instructions: [
+    "Spread the batter in a warm skillet.",
+    "Check the surface. If it is matte, lift the crepe onto a plate. If it is glossy, cook for 15 seconds and check again.",
+  ],
+};
+const observationHistory = [
+  { role: "user", content: "Can I take the crepe out yet?" },
+  { role: "assistant", content: "Check the surface. What does it look like?" },
+];
+
+async function askObservation(t, query, choices, changeDuringReview = false) {
+  const meal = createPlannedMeal(today, observationRecipe);
+  const h = chefHarness(t, kitchenState([], [meal]), observationRecipe, (document, call) => {
+    if (changeDuringReview && call === 2) document.revision++;
+    return { choice: choices[call - 1] };
+  });
+  const context = await savedContext(meal, { stepEvidenceId: "S2", methodStep: { number: 2, evidenceId: "S2" } });
+  const result = await h.ask(context, [], query, observationHistory);
+  assert.deepEqual(h.prompts.map(prompt => prompt.data.task), ["match_cooking_observation", "verify_cooking_observation"]);
+  const [draft, review] = h.prompts;
+  assert.deepEqual(review.schema, draft.schema);
+  for (const prompt of h.prompts) {
+    assert.ok(prompt.text.includes(query));
+    assert.ok(prompt.text.includes(observationHistory[1].content));
+  }
+  return result;
+}
+
+test("a short observation selects one action only when both readings agree despite reversed options", async t => {
+  for (const [query, choices, expected, contrary] of [
+    ["It looks dull.", ["A", "B"], /lift the crepe onto a plate/i, /cook|15 seconds/i],
+    ["It looks shiny.", ["B", "A"], /cook for 15 seconds and check again/i, /lift|plate/i],
+  ]) {
+    const { status, body } = await askObservation(t, query, choices);
+    assert.equal(status, 200);
+    assert.equal(body.answerStatus, "answered");
+    assert.match(body.answer, expected);
+    assert.doesNotMatch(body.answer, contrary);
+    assert.deepEqual(body.sourceFacts, [{ recipeId: observationRecipe.id, evidenceId: "S2", fact: observationRecipe.instructions[1] }]);
+    assert.deepEqual(body.chefChanges, []);
+    assert.deepEqual(body.recommendations, []);
+  }
+});
+
+test("disagreement or uncertainty asks about the two cues without directing either action", async t => {
+  for (const choices of [["A", "A"], ["A", "unclear"]]) {
+    const { status, body } = await askObservation(t, "It looks different.", choices);
+    assert.equal(status, 200);
+    assert.equal(body.answerStatus, "needs_clarification");
+    assert.match(body.answer, /matte/i);
+    assert.match(body.answer, /glossy/i);
+    assert.match(body.answer, /\?$/);
+    assert.doesNotMatch(body.answer, /lift|cook|15 seconds/i);
+    assert.deepEqual(body.chefChanges, []);
+  }
+});
+
+test("a question from a different step cannot trigger the observation matcher", async t => {
+  const meal = createPlannedMeal(today, observationRecipe);
+  const h = chefHarness(t, kitchenState([], [meal]), observationRecipe);
+  const context = await savedContext(meal, { stepEvidenceId: "S2", methodStep: { number: 2, evidenceId: "S2" } });
+  const history = [observationHistory[0], { ...observationHistory[1], stepEvidenceId: "S1" }];
+  const result = await h.ask(context, [], "It looks glossy.", history);
+  assert.equal(result.status, 200);
+  assert.ok(h.prompts.length > 0);
+  assert.ok(h.prompts.every(prompt => prompt.data.task !== "match_cooking_observation"));
+});
+
+test("a kitchen change during observation review invalidates the selected action", async t => {
+  const { status, body } = await askObservation(t, "It looks dull.", ["A", "B"], true);
+  assert.equal(status, 409);
+  assert.equal(body.error.code, "context_changed");
 });
 
 test("focused cooking answers the action's time and cue even when generation is offline", async t => {
