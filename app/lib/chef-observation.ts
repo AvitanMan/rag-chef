@@ -72,18 +72,24 @@ export function cookingObservation(step: string, query: string, history: ChefReq
 // bounded step is left. Check elapsed time separately, outside the prompts.
 function checkReportedLimit(limit: string, instruction: string, report: string, previous: string) {
   const elapsed = /\b(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|rounds?|limit)\b|\d\s*(?:s|m|h|secs?|mins?|hrs?)\b/i;
-  // A question about duration is not itself a report of elapsed time.
-  const prior = previous.split(/(?<=[.!?])\s+/).filter(sentence => !sentence.trimEnd().endsWith("?")).join(" ");
-  // The earlier turn can describe the initial cooking period. Only carry
-  // forward explicit limits or elapsed time in the same period as the cap.
+  // Keep reports before a follow-up question ("I hit the limit, should I stop?").
+  // A question on its own, e.g. "Should I bake it for 20 minutes?", isn't elapsed time.
+  const prior = previous.trim().split(/(?<=[.!?])\s+/).map(sentence => {
+    if (!sentence.endsWith("?")) return sentence;
+    if (!/^(?:i|we|it|they|the|after)\b/i.test(sentence)) return "";
+    return sentence.split(/[,;—]|\s+(?:so |and )?(?:should|can|could|do|does|is|are|what|how)\b/i, 1)[0].trim();
+  }).join(" ");
+  // An initial cook doesn't count against a separate allowance for extra time.
   const extra = /\bextra\b/i.test(limit);
-  const samePeriod = extra ? /\b(?:extra|more|additional)\b/i : /\b(?:total|altogether|in all)\b/i;
-  if (!elapsed.test(report) && !/\blimit\b/i.test(prior) && !(elapsed.test(prior) && samePeriod.test(prior))) return;
+  const rounds = /\brounds?\b/i.test(limit);
+  const samePeriod = extra ? /\b(?:extra|more|additional|another|longer)\b/i.test(prior) || (rounds && /\brounds?\b/i.test(prior))
+    : /\btotal\b/i.test(limit) || /\b(?:total|altogether|in all)\b/i.test(prior);
+  if (!elapsed.test(report) && !/\blimit\b/i.test(prior) && !(elapsed.test(prior) && samePeriod)) return;
   const reached = /\b(?:i|we)(?: have|['’]ve)? (?:reached|hit) the (?:time )?limit\b/i;
   const stop = { answer: limit, answerStatus: "answered" as const };
   if (reached.test(report) || reached.test(prior)) return stop;
 
-  // Compare only explicit totals with one unambiguous source interval.
+  // Compare a single elapsed time with one unambiguous source interval.
   // Do not invent a shorter interval if the next one would overrun the cap.
   function seconds(match: RegExpMatchArray | null) {
     if (!match) return;
@@ -91,16 +97,19 @@ function checkReportedLimit(limit: string, instruction: string, report: string, 
     return Number(match[1]) * (unit.startsWith("hour") ? 3600 : unit.startsWith("minute") ? 60 : 1);
   }
   const cap = seconds(limit.match(/\bafter (\d+) (seconds?|minutes?|hours?) total\b/i));
-  const latest = elapsed.test(report) ? report : prior;
-  const spent = seconds(latest.match(/\b(?:after|for) (\d+) (seconds?|minutes?|hours?) total(?:[.!]|$)/i));
-  if (cap && spent !== undefined) {
+  // Several durations can describe overlapping intervals. Ask for one total.
+  const latest = (elapsed.test(report) ? report : prior).replace(/\?$/, "");
+  const durations = latest.match(new RegExp(elapsed, "gi"));
+  const spent = seconds(latest.match(/\b(?:after|for) (\d+) (seconds?|minutes?|hours?) total(?:[.!]|$)/i)
+    ?? latest.match(/\b(?:it['’]s|it has) been (\d+) (seconds?|minutes?|hours?)(?: total)?(?:[.!]|$)/i));
+  if (cap && spent !== undefined && durations?.length === 1) {
     if (spent >= cap) return stop;
     const action = instruction.slice(0, -limit.length);
-    const intervals = [...action.matchAll(/\b(?:for |another )(\d+) (seconds?|minutes?|hours?)\b/gi)];
+    const intervals = [...action.matchAll(/\b(?:for |another |wait )(\d+) (seconds?|minutes?|hours?)\b/gi)];
     const increment = intervals.length === 1 && seconds(intervals[0]);
     if (increment) return spent + increment <= cap ? undefined : stop;
   }
-  const question = /\brounds?\b/i.test(limit) ? "How many rounds have you done?"
+  const question = rounds ? "How many rounds have you done?"
     : extra ? "How much extra time has passed?" : "How long has it cooked in total?";
   return { answer: limit + " " + question, answerStatus: "needs_clarification" as const };
 }

@@ -726,6 +726,9 @@ test("a matching cue cannot extend cooking past the step's total limit", async t
   for (const [query, expected, prior = observationHistory[0].content] of [
     ["Still glossy after 90 seconds total.", "answered"],
     ["Still glossy.", "answered", "I cooked it for 90 seconds total. Is it done?"],
+    ["Still glossy.", "answered", "I cooked it for 90 seconds total, is it done?"],
+    ["Still glossy.", "answered", "I've hit the time limit, should I stop?"],
+    ["Still glossy.", "needs_clarification", "I cooked it for 90 seconds. Is it done?"],
     ["It's shiny and I've reached the time limit.", "answered"],
     ["Still glossy after 15 more seconds.", "needs_clarification"],
     ["Still glossy after a minute and a half.", "needs_clarification"],

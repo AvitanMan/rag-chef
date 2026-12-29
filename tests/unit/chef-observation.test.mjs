@@ -36,6 +36,28 @@ test("asking about the limit does not mean the cook reached it", async () => {
   assert.equal(result.answer, "If the filling is still, bake for 5 minutes. Stop after 20 minutes.");
 });
 
+test("a reported duration before a question counts toward a total, a proposed duration does not", async () => {
+  const bounded = step.replace("20 minutes.", "20 minutes total.");
+  const more = "If the filling is still, bake for 5 minutes. Stop after 20 minutes total.";
+  for (const [prior, expected] of [
+    ["I baked it for 15 minutes total, should I stop?", more],
+    ["I baked it for 16 minutes total, should I stop?", "Stop after 20 minutes total."],
+    ["Should I bake it for 20 minutes total?", more],
+    ["Should I wait for 20 minutes total, or is 15 minutes long enough?", more],
+    ["It’s been 20 minutes so can I take it out now?", "Stop after 20 minutes total."],
+    ["It’s been 10 minutes. I waited another 10 minutes. Ready?", "Stop after 20 minutes total. How long has it cooked in total?"],
+    ["Have I reached the time limit?", more],
+    ["It has been 20 minutes. Ready?", "Stop after 20 minutes total."],
+    ["It’s been 10 minutes. Ready?", more],
+  ]) {
+    const choices = ["B", "A"];
+    const current = cookingObservation(bounded, report, [{ role: "user", content: prior }, history[1]]);
+    const result = await resolveObservation(current,
+      { async generate() { return { choice: choices.shift() }; } }, "test", new AbortController().signal);
+    assert.equal(result.answer, expected, prior);
+  }
+});
+
 test("the initial bake and extra baking time are separate periods", async () => {
   const turns = [{ role: "user", content: "It baked for 25 minutes. Ready?" }, history[1]];
   const bounded = step.replace("20 minutes.", "10 extra minutes.");
@@ -47,6 +69,21 @@ test("the initial bake and extra baking time are separate periods", async () => 
     const result = await resolveObservation(cookingObservation(bounded, query, turns),
       { async generate() { return { choice: choices.shift() }; } }, "test", new AbortController().signal);
     assert.equal(result.answer, expected);
+  }
+});
+
+test("reported rounds and extensions count toward the extra allowance", async () => {
+  for (const [cap, prior, question] of [
+    ["two extra rounds", "I did two rounds. Should I keep going?", "How many rounds have you done?"],
+    ["2 extra minutes", "I baked it two minutes longer. Is it done?", "How much extra time has passed?"],
+  ]) {
+    const choices = ["B", "A"];
+    const turns = [{ role: "user", content: prior }, history[1]];
+    const current = cookingObservation(step.replace("20 minutes", cap), report, turns);
+    const result = await resolveObservation(current,
+      { async generate() { return { choice: choices.shift() }; } }, "test", new AbortController().signal);
+    assert.equal(result.answer, "Stop after " + cap + ". " + question);
+    assert.equal(result.answerStatus, "needs_clarification");
   }
 });
 
