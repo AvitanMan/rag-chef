@@ -310,7 +310,7 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
   ]);
   // A numbered step has already been mapped from the visible cooking method.
   const stepQuestion = stepFocus ? input.query.replace(/\b(?:step|direction|instruction)\s*#?\s*\d+\b/gi, "this step") : input.query;
-  const stepFact = stepFocus && factualQuestion && !directAnswer ? focusedCookingFact(stepFocus, stepQuestion) : undefined;
+  const stepFact = stepFocus && factualQuestion && !directAnswer ? focusedCookingFact(stepFocus, stepQuestion, input.history) : undefined;
   let techniqueGuides: ReturnType<typeof cookingTechniqueGuides> = [];
   const candidates = preparation?.technique ? namedTechniqueGuides(preparation.technique)
     : stepFocus && factualQuestion && !directAnswer && !stepFact ? cookingTechniqueGuides(stepFocus.text, stepQuestion) : [];
