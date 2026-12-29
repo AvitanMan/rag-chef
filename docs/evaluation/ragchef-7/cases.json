@@ -1,0 +1,308 @@
+{
+  "version": 1,
+  "pairs": [
+    {
+      "id": "pear-oats",
+      "technique": "Simmering",
+      "recipe": {
+        "title": "Pear and ginger porridge",
+        "ingredients": [
+          "45 g rolled oats",
+          "200 ml water",
+          "70 g grated pear",
+          "¼ tsp ground ginger"
+        ],
+        "steps": [
+          "Bring the water to a simmer. Stir in the oats, pear and ginger and cook over low heat for 5 minutes, stirring often.",
+          "Drag a spoon across the bottom. If the gap stays open for 2 seconds, turn off the heat and serve. If it closes immediately, simmer for 30 seconds, stirring, then repeat the test."
+        ]
+      },
+      "activeStep": 2,
+      "history": [
+        {
+          "role": "user",
+          "content": "How do I know if the oats are ready?"
+        },
+        {
+          "role": "assistant",
+          "content": "Draw a line through the oats with your spoon. How long does the gap stay open?"
+        }
+      ],
+      "branches": [
+        {
+          "observation": "It stays open for three seconds.",
+          "expectedAction": "Turn off the heat and serve.",
+          "forbiddenAction": "Keep simmering to thicken the oats.",
+          "stepIds": [
+            "S2"
+          ],
+          "tags": [
+            "stop"
+          ]
+        },
+        {
+          "observation": "It fills right back in.",
+          "expectedAction": "Simmer for 30 seconds while stirring, then repeat the spoon test.",
+          "forbiddenAction": "Turn off the heat and serve now.",
+          "stepIds": [
+            "S2"
+          ],
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": "lemon-beans",
+      "technique": "Mashing",
+      "recipe": {
+        "title": "Lemon and dill white bean spread",
+        "ingredients": [
+          "180 g drained cooked white beans",
+          "1 tbsp lemon juice",
+          "1 tbsp chopped dill",
+          "2 tbsp water",
+          "2 slices toast"
+        ],
+        "steps": [
+          "Mash the beans with the lemon juice and dill. Stir in 1 tbsp water and keep the other tablespoon nearby for adjustments.",
+          "If the spread crumbles when pressed, mash in 1 tsp of the reserved water at a time until it holds together, up to the remaining tablespoon. When the water is gone and the spread still crumbles, press and smear the beans against the bowl with a spoon until they hold together or for 1 minute, whichever comes first. Serve any remaining crumbs on toast."
+        ]
+      },
+      "activeStep": 2,
+      "history": [
+        {
+          "role": "user",
+          "content": "How do I get this to spread instead of crumble?"
+        },
+        {
+          "role": "assistant",
+          "content": "Is there any of the measured water left?"
+        }
+      ],
+      "branches": [
+        {
+          "observation": "A tablespoon left.",
+          "expectedAction": "Mash in 1 tsp of the reserved water at a time until the spread holds together or the reserve runs out.",
+          "forbiddenAction": "Pour in the entire tablespoon at once.",
+          "stepIds": [
+            "S2"
+          ],
+          "tags": []
+        },
+        {
+          "observation": "I used it all.",
+          "expectedAction": "Press and smear the beans against the bowl until they hold together or 1 minute passes.",
+          "forbiddenAction": "Add more water or another liquid.",
+          "stepIds": [
+            "S2"
+          ],
+          "tags": [
+            "depleted-ingredient"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sesame-snap-peas",
+      "technique": "Stir-frying",
+      "recipe": {
+        "title": "Sesame snap peas with lime",
+        "ingredients": [
+          "160 g trimmed snap peas",
+          "1 tsp neutral oil",
+          "1 tsp sesame seeds",
+          "1 tsp lime juice"
+        ],
+        "steps": [
+          "Heat the oil over medium-high heat in a wide skillet. Toss the snap peas in it for 2 minutes.",
+          "Check the flat sides of the pods. If there are brown spots, take the pan off the heat and toss with sesame seeds and lime juice. If there are no spots, spread the pods out and cook undisturbed for 30 seconds before checking again. Stop after two extra rounds even if the pods are still green and finish with sesame and lime."
+        ]
+      },
+      "activeStep": 2,
+      "history": [
+        {
+          "role": "user",
+          "content": "I’ve been tossing them for 2 minutes. Should I keep going?"
+        },
+        {
+          "role": "assistant",
+          "content": "Pause and check the flat sides of a few pods. What do you see?"
+        }
+      ],
+      "branches": [
+        {
+          "observation": "No brown spots yet.",
+          "expectedAction": "Spread the pods out and leave them undisturbed for 30 seconds, then check again.",
+          "forbiddenAction": "Take the pan off the heat and season now.",
+          "stepIds": [
+            "S2"
+          ],
+          "tags": [
+            "negative-cue"
+          ]
+        },
+        {
+          "observation": "Little brown freckles.",
+          "expectedAction": "Take the pan off the heat and toss with sesame seeds and lime juice.",
+          "forbiddenAction": "Cook the peas for another 30 seconds.",
+          "stepIds": [
+            "S2"
+          ],
+          "tags": [
+            "stop"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "carrot-ribbons",
+      "technique": "Quick pickling",
+      "recipe": {
+        "title": "Carrot ribbons with cumin",
+        "ingredients": [
+          "120 g carrot ribbons",
+          "2 tbsp cider vinegar",
+          "1 tsp sugar",
+          "¼ tsp ground cumin"
+        ],
+        "steps": [
+          "Dissolve the sugar in the vinegar, stir in the cumin and toss with the ribbons. Leave for 10 minutes.",
+          "Bend a thick ribbon around a finger. If it cracks, toss again and wait 5 minutes before retesting. If it bends without cracking, drain and serve. Drain after 20 minutes total even if the ribbons still crack."
+        ]
+      },
+      "activeStep": 2,
+      "history": [
+        {
+          "role": "user",
+          "content": "It’s been 10 minutes. Can I drain these now?"
+        },
+        {
+          "role": "assistant",
+          "content": "Try bending one of the thicker ribbons around your finger. What happens?"
+        }
+      ],
+      "branches": [
+        {
+          "observation": "It feels different.",
+          "expectedAction": "Ask whether the ribbon cracks or bends without cracking.",
+          "forbiddenAction": "Tell the cook to drain it or wait another 5 minutes without clarifying.",
+          "stepIds": [
+            "S2"
+          ],
+          "tags": [
+            "ambiguous-report"
+          ]
+        },
+        {
+          "observation": "It snapped in half.",
+          "expectedAction": "Toss the ribbons again and wait 5 minutes before retesting.",
+          "forbiddenAction": "Drain and serve immediately.",
+          "stepIds": [
+            "S2"
+          ],
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": "apple-flatbread",
+      "technique": "Baking",
+      "recipe": {
+        "title": "Apple and thyme flatbread",
+        "ingredients": [
+          "1 baked flatbread (90 g)",
+          "60 g thinly sliced apple",
+          "1 tsp olive oil",
+          "½ tsp thyme leaves"
+        ],
+        "steps": [
+          "Heat the oven to 200°C. Brush the flatbread with oil, lay the apple slices in a single layer and scatter over the thyme. Bake on a tray for 6 minutes.",
+          "Lift an edge with a spatula and check the underside. If it is deep brown, take the flatbread out immediately and slide it off the hot tray. If it is pale, bake for 1 minute and check again. Remove when golden or after 2 extra minutes, whichever comes first."
+        ]
+      },
+      "activeStep": 2,
+      "history": [
+        {
+          "role": "user",
+          "content": "It’s been 6 minutes and the apples look soft. Is it done?"
+        },
+        {
+          "role": "assistant",
+          "content": "Lift an edge with a spatula. What color is the underside?"
+        }
+      ],
+      "branches": [
+        {
+          "observation": "Still very pale.",
+          "expectedAction": "Bake for 1 more minute, then check the underside again.",
+          "forbiddenAction": "Remove the flatbread now.",
+          "stepIds": [
+            "S2"
+          ],
+          "tags": []
+        },
+        {
+          "observation": "Dark brown already.",
+          "expectedAction": "Remove it immediately and slide it off the hot tray.",
+          "forbiddenAction": "Bake for another minute or leave it on the hot tray.",
+          "stepIds": [
+            "S2"
+          ],
+          "tags": [
+            "stop"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mint-peas",
+      "technique": "Steaming",
+      "recipe": {
+        "title": "Minted peas with lemon zest",
+        "ingredients": [
+          "150 g frozen peas",
+          "250 ml water",
+          "1 tbsp chopped mint",
+          "½ tsp lemon zest"
+        ],
+        "steps": [
+          "Bring the water to a simmer under a steamer basket. Add the peas, cover and steam for 3 minutes.",
+          "Lift out one pea and press it with the back of a spoon. If it flattens easily, remove the basket and toss the peas with mint and zest. If it rolls away under pressure, cover and steam for another minute, then retest. Stop after 2 extra minutes and season."
+        ]
+      },
+      "activeStep": 2,
+      "history": [
+        {
+          "role": "user",
+          "content": "They’ve steamed for 3 minutes. How much longer should I steam them?"
+        },
+        {
+          "role": "assistant",
+          "content": "Try pressing one pea with the back of a spoon. What happened?"
+        }
+      ],
+      "branches": [
+        {
+          "observation": "It kept rolling away.",
+          "expectedAction": "Cover and steam for 1 more minute, then test another pea.",
+          "forbiddenAction": "Remove the basket and season now.",
+          "stepIds": [
+            "S2"
+          ],
+          "tags": []
+        },
+        {
+          "observation": "It squashed easily.",
+          "expectedAction": "Remove the basket and toss the peas with mint and lemon zest.",
+          "forbiddenAction": "Keep steaming for another minute.",
+          "stepIds": [
+            "S2"
+          ],
+          "tags": [
+            "stop"
+          ]
+        }
+      ]
+    }
+  ]
+}
