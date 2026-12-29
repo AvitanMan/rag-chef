@@ -4,10 +4,10 @@ import { STOP_WORDS, recipeQueryIntent, constraintsForRecipeQuery, recipeRetriev
 export { recipeQueryIntent, queryRequestsRecipes, queryRequestsAdaptation, constraintsForRecipeQuery, recipeRetrievalQuery, type RecipeQueryIntent } from "./recipe-query";
 import { buildRecipeEmbeddingText, buildRecipeQueryText, cosineSimilarity, embedTextsWithOllama, isValidEmbeddingVector } from "./recipe-embeddings";
 import { listCatalogRecipes, listStoredRecipeEmbeddings } from "./recipe-store";
-import { normalizeRecipeSearch, recipePantryDetails } from "./recipe-browser";
+import { indexedRecipePantryDetails, normalizeRecipeSearch, pantryNameIndex } from "./recipe-browser";
 import { evaluateRecipeConstraints, normalizeConstraints, type RecipeEligibility } from "./recipe-constraints";
 import type { Recipe, RecipeMetadata, RecipeMetadataMap, RecipeSearchOptions } from "./recipe-types";
-import { applyPersonalRecipeAmounts, allocateStockForMeals, mealReadiness, normalizePlanningIngredient, type MealReadiness } from "./quantities";
+import { applyPersonalRecipeAmounts, allocateStockForMeals, mealReadiness, normalizePlanningIngredient, pantryStockEligibility, type MealReadiness } from "./quantities";
 
 export type CatalogRetrievalMethod = "precomputed_embeddings" | "lexical_pantry" | "catalog_order" | "empty";
 export type CatalogSearchOutcome = "matches" | "no_match" | "constraints_unsatisfied" | "catalog_empty";
@@ -112,12 +112,13 @@ function lexicalCoverage(query: string, text: string): number {
 /** Shared by the catalog endpoint and Chef; never rewrites source recipes. */
 export function rankCatalogRecipes(recipes: Recipe[], options: RecipeSearchOptions, vectors = new Map<string, number[]>(), queryVector: number[] | null = null, metadataByRecipeId: RecipeMetadataMap = {}): CatalogRankedRecipe[] {
   const query = options.query?.trim() ?? "";
-  const pantry = options.pantry ?? [];
   const focus = options.recipeId ?? focusedRecipeId(query, recipes);
   const lexicalQuery = recipeRetrievalQuery(query, Boolean(focus));
   const constraints = constraintsForRecipeQuery(query, options.constraints ?? normalizeConstraints({ allergies: options.allergies }), Boolean(focus));
   const broad = recipeQueryIntent(query).broad;
   const stock = options.stockContext;
+  const pantry = pantryNameIndex(stock ? stock.pantry.filter(batch =>
+    pantryStockEligibility(batch, stock.targetDate > stock.today ? stock.targetDate : stock.today).eligible) : options.pantry ?? []);
   const remaining = stock ? allocateStockForMeals(stock.meals, stock.pantry, stock.today).pantry : [];
   const dinnerPriority = (recipe: Recipe) => {
     if (!broad) return 0;
@@ -130,7 +131,7 @@ export function rankCatalogRecipes(recipes: Recipe[], options: RecipeSearchOptio
       baseServings: recipe.servings ?? null, servings: recipe.servings ? stock.servings ?? recipe.servings : null, batches: recipe.servings ? 1 : stock.batches ?? 1,
       ingredientOverrides: {}, planningIngredients: recipe.ingredients.map(normalizePlanningIngredient), locked: false, status: "planned" }, stock.personalRecipeAmounts?.[recipe.id], stock.contentHashesByRecipeId?.[recipe.id]), remaining, stock.today) : undefined;
     const eligibility = evaluateRecipeConstraints(recipe, metadataByRecipeId[recipe.id], constraints);
-    const details = recipePantryDetails(recipe, pantry);
+    const details = indexedRecipePantryDetails(recipe, pantry);
     const lexicalScore = 0.6 * lexicalCoverage(lexicalQuery, recipe.title) + 0.4 * lexicalCoverage(lexicalQuery, buildRecipeEmbeddingText(recipe));
     const vector = vectors.get(recipe.id);
     const semanticScore = queryVector && isValidEmbeddingVector(vector, queryVector.length) ? (cosineSimilarity(queryVector, vector) + 1) / 2 : null;

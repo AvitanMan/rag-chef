@@ -77,11 +77,12 @@ function ingredientTermIdentity(text: string): string {
 
 /** Request exclusions are separate from saved allergies and never certify suitability. */
 export function matchedRecipeIngredientExclusions(recipe: { ingredients: RecipeIngredient[]; title?: string }, exclusions: string[]): string[] {
+  if (!exclusions.length) return [];
   const names = recipe.ingredients.map((ingredient) => ingredientTermIdentity(ingredient.name));
   return exclusions.filter((raw) => {
     const identity = ingredientTermIdentity(raw);
     if (identity && recipe.title && ingredientTermIdentity(recipe.title) === identity) return true;
-    const terms = EXCLUSION_FAMILIES[identity] ?? [identity];
+    const terms = Object.hasOwn(EXCLUSION_FAMILIES, identity) ? EXCLUSION_FAMILIES[identity] : [identity];
     const checkedNames = identity === "dairy" ? names.map((name) => name
       .replace(/\b(?:coconut|soy|soya|oat|almond|rice|cashew|plant based) (?:milk|cream)\b/g, "")
       .replace(/\b(?:peanut|almond|cashew|apple|cocoa|vegan|plant based) butter\b/g, "")

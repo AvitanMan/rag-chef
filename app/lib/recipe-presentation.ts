@@ -1,3 +1,4 @@
+import type { Recipe } from "./recipe-types";
 import { formatMeasure, parseMeasure } from "./quantities";
 
 /** Convert a complete, unambiguous measure using the shared culinary units. */
@@ -12,3 +13,9 @@ export function metricMeasure(measure: string, metric: boolean): string {
   const rounded = Number(parsed.quantity.toFixed(2));
   return rounded === 0 && parsed.quantity > 0 ? measure : formatMeasure(rounded, parsed.unit);
 }
+
+export function sourceLabel(recipe: Recipe) {
+  return recipe.source?.name || "Recipe source";
+}
+
+export { instructionSections } from "./recipe-instructions";

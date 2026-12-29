@@ -2,16 +2,19 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
+// Public request handlers and Chef cross Kitchen ownership through its private binding.
+const kitchenInternals = ["**/kitchen-store", "**/kitchen-command-store", "**/kitchen-service", "**/fill-empty-days-service", "**/plan-chat-kitchen"];
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   {
-    files: ["app/api/**/*.ts"],
+    files: ["app/api/**/*.ts", "app/lib/plan-chat-service.ts", "worker/chef.ts"],
     rules: {
       "no-restricted-imports": ["error", {
         patterns: [{
-          group: ["**/kitchen-store", "**/recipe-store"],
-          message: "HTTP routes use the Kitchen or Catalog service; persistence belongs behind its repository port.",
+          group: [...kitchenInternals, "**/recipe-store"],
+          message: "Use the Kitchen or Catalog service binding to access its state.",
         }],
       }],
     },
@@ -21,7 +24,7 @@ const eslintConfig = defineConfig([
     rules: {
       "no-restricted-imports": ["error", {
         patterns: [{
-          group: ["**/chef-service", "**/chef-provider", "**/chef-health", "**/chef-verification", "**/provider-readiness", "**/kitchen-store", "**/recipe-store"],
+          group: ["**/chef-service", "**/chef-provider", "**/chef-health", "**/chef-verification", "**/provider-readiness", ...kitchenInternals, "**/recipe-store"],
           message: "Chef orchestration and model I/O belong to the private Chef Worker; gateway routes use chef-client.",
         }],
       }],

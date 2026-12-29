@@ -12,19 +12,25 @@ them. The default chat model is `qwen3.5:9b`; reports record its installed diges
 
 | Check | Scope | Passing result means |
 | --- | --- | --- |
-| `pnpm test` | Source, SQL, hooks, and a disposable built app | Deterministic contracts and rendering pass |
+| `pnpm test` | Source, SQL, hooks, rendering, and HTTP requests against the built workers | Includes Chef warning verification, health, and provider capacity |
+| `pnpm test:pr` | 19 selected browser executions across desktop and mobile Chromium, WebKit, hosted preview and development, and fresh setup | Covers pantry to dinner, shopping and purchases, cooking, Chef evidence, offline recovery, and household isolation |
 | `pnpm test:e2e` | Desktop/mobile Chromium with synthetic recipes and a model stub | Browser journeys and failure/recovery behavior pass |
 | `pnpm test:setup` | Empty disposable databases on desktop/mobile | Starter setup, retry, and dinner selection need no AI |
 | `pnpm test:smoke` | Chromium and WebKit with actual service workers | Offline reload/timer recovery and shopping copy/print behavior |
+| `pnpm test:hosted` and `pnpm test:hosted-dev` | Hosted preview and development with disposable household identities | Household access, sharing, and private browser state follow the active account |
+| `pnpm test:dev` | Development server with connected and disconnected hot reload | Theme switches persist and development errors remain recoverable |
 | `pnpm recipes:test` | Python recipe collector | Parsing and import contracts pass |
 | `pnpm recipes:grounding-eval` | Eight original grounding checks and six focused cooking checks | All expected answer, uncertainty, and guard contracts pass; useful answers and withholding are reported separately |
 | `pnpm recipes:rag-eval` | Forty synthetic retrieval/claim cases | Complete development and held-out splits independently meet retrieval and verification thresholds |
 | `pnpm recipes:journey-eval` | Nine fixed API journeys, 24 Chef turns | Full journey expectations, latency budget, and unchanged-data checks pass |
 | `pnpm recipes:relevance-eval` | Frozen 166-recipe corpus; 40 calibration and 40 held-out queries, plus 20 retrieval regressions | Deployed ranking and abstention behavior meet the fixed labels in both semantic and forced-lexical modes |
 
-GitHub Actions runs the first three categories, type checking, and lint. It uses
-no downloaded model or personal database. Run the real-model checks against the
-release candidate separately and attach their reports to release evidence.
+`pnpm test:pr` is available for focused local verification. GitHub Actions runs
+the full desktop/mobile, hosted, setup, development, and smoke suites on pushes,
+pull requests, and manual runs. It also runs type checking, lint, service
+contract checks, source and HTTP tests, and the Python collector tests. CI uses
+a local model stub. Run the real-model checks against the release candidate
+separately and attach their reports to release evidence.
 
 ## Source answering and safe withholding
 
@@ -184,3 +190,40 @@ Use the synthetic tracks for shareable evidence. Personal kitchen snapshots,
 configuration, local-catalog copies, and provider keys remain private and ignored.
 No result here certifies culinary correctness, nutrition, allergy safety, or
 performance on a different machine.
+
+## Final catalog check for a cooking answer
+
+Run both commands sequentially on one idle device with the same Node version,
+installed dependencies and Chromium executable.
+
+```sh
+node tools/testing/run-isolated.mjs catalog-check 20
+node tools/testing/run-isolated.mjs catalog-check 500
+```
+
+Each command builds an isolated local Worker preview with a disposable D1
+database, the eight standard fixtures and enough synthetic bean bowls to reach
+the requested size. Each fresh browser context opens Cheese Pasta, step one,
+and asks for its duration. One warm-up precedes 20 measured attempts. The
+local model stub counts chat and embedding requests after page setup. This
+direct source question should make zero model calls.
+
+The disposable build measures the private Catalog binding from fetch through
+body decoding and JSON parsing. It counts the UTF-8 bytes of the received
+JSON before any reserialization. The gateway request ID must match exactly
+one initial search and one subsequent full list of the expected size. For
+this fixed question the latter is the final list in Chef's context recheck.
+Its duration excludes the subsequent comparison of recipe hashes and metadata.
+
+Browser timing starts on form submission and ends at the first animation
+frame after the explanation and citation enter the DOM. Each successful
+sample requires the correct recipe and step in the request and response,
+the answered status, the visible eight-minute instruction, the original
+source link and the matching source direction after expanding the evidence.
+
+Read `catalog-check.json` in each printed `output/playwright/catalog-check-*`
+run directory. It contains request IDs, counts,
+timings in milliseconds and byte counts without questions or model inputs.
+The nearest-rank p50 and p95 use successful measured attempts only.
+Any failure, including a failed warm-up, produces a nonzero exit. These
+measurements describe this local deterministic path with synthetic records.

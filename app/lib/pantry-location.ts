@@ -26,7 +26,7 @@ const SUGGESTIONS: Record<string, PantryLocation> = {
   chicken: "fridge", "chicken breast": "fridge", "chicken breasts": "fridge", "chicken thighs": "fridge",
   mushroom: "fridge", mushrooms: "fridge", carrot: "fridge", carrots: "fridge", spinach: "fridge",
   "bell pepper": "fridge", "bell peppers": "fridge", cream: "fridge", "heavy cream": "fridge",
-  "parmesan cheese": "fridge", "cooked rice": "fridge",
+  parmesan: "fridge", "parmesan cheese": "fridge", "cooked rice": "fridge",
   "frozen peas": "freezer", "frozen spinach": "freezer", "frozen broccoli": "freezer",
   "frozen berries": "freezer", "ice cream": "freezer",
   rice: "cupboard", pasta: "cupboard", spaghetti: "cupboard", oats: "cupboard",

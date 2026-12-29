@@ -32,8 +32,7 @@ values are `fridge`, `freezer`, `cupboard`, and `spice-rack`. Missing location m
 **Unsorted**; it is not a fifth saved value. Existing kitchen and backup records
 without location remain valid and are not automatically classified on load.
 Purchase batch snapshots and completion deductions preserve optional location.
-No database migration, ingredient-alias change, persisted grouping field, or
-review-progress field is introduced.
+Grouping and matching use existing records without a database migration.
 
 `groupPantryBatches` groups rows visually using the existing
 `canonicalIngredient` key. It does not combine or replace stored rows: every
@@ -42,9 +41,9 @@ and `uncooked rice` can share a group, while `cooked rice`, `rice noodles`, and
 `rice vinegar` remain distinct. Correcting a name can move a batch to another
 group without merging it into another batch or converting its amount.
 
-Recipe pantry-name coverage now uses that same exact canonical identity. It no
-longer strips accents as an extra inventory-matching step. The alias table and
-reviewed preparation rules themselves are unchanged. Recipe and pantry **search**
+Recipe pantry-name coverage uses that same canonical identity. `Parmesan`
+and `Parmesan cheese` share a match. Generic cheese, Parmesan rind and vegan
+Parmesan remain distinct. Matching preserves accents. Recipe and pantry **search**
 remain case-, accent-, and punctuation-insensitive for discovery only:
 `creme fraiche` can find `crème fraîche`, but those two spellings do not establish
 a stock match. Equivalent Unicode spellings of the accented name still normalize.
@@ -768,22 +767,22 @@ build, and recovery checks below; real-model evaluation remains separate.
 ### Implementation and regression-test map
 
 The implementation and regression-test files below map this contract to code.
-The `tests/e2e/pantry-stocktake.spec.ts` suite defines browser regressions for
+The `tests/browser/e2e/pantry-stocktake.spec.ts` suite defines browser regressions for
 guided review, optional amount passes, and keyboard and pointer disclosure. References describe
 test definitions, not test-run or CI results; test presence is not evidence that
 every test has passed.
 
 | Area | Implementation | Regression tests |
 | --- | --- | --- |
-| Shared amounts, filters, eligibility, identity and allocation | [quantities.ts](../app/lib/quantities.ts), [kitchen-stock.ts](../app/lib/kitchen-stock.ts), [recipe-browser.ts](../app/lib/recipe-browser.ts), [use-soon.ts](../app/lib/use-soon.ts) | [pantry-semantics](../tests/pantry-semantics.test.mjs), [quantities](../tests/quantities.test.mjs), [recipe-browser](../tests/recipe-browser.test.mjs), [recipe-presentation](../tests/recipe-presentation.test.mjs), [use-soon](../tests/use-soon.test.mjs) |
-| Compact grouped browser, reservation details and guarded edits/undo | [PantryView.tsx](../app/components/PantryView.tsx), [pantry-browser.ts](../app/lib/pantry-browser.ts), [RagChefApp.tsx](../app/components/RagChefApp.tsx), [UseSoon.tsx](../app/components/UseSoon.tsx) | [pantry-browser](../tests/pantry-browser.test.mjs), [pantry-stocktake browser tests](../tests/e2e/pantry-stocktake.spec.ts) |
-| Pure full-pantry review reasons and structured unit mismatches | [pantry-review.ts](../app/lib/pantry-review.ts), [quantities.ts](../app/lib/quantities.ts) | [pantry-review](../tests/pantry-review.test.mjs) |
-| Guided stocktake, no-write drafts and stable-pass lifecycle | [PantryView.tsx](../app/components/PantryView.tsx), [pantry-review.ts](../app/lib/pantry-review.ts), [pantry-browser.ts](../app/lib/pantry-browser.ts) | [pantry-stocktake browser tests](../tests/e2e/pantry-stocktake.spec.ts) |
-| Browser editing, native dates and purchase previews | [PantryView.tsx](../app/components/PantryView.tsx), [PantryImportPreview.tsx](../app/components/PantryImportPreview.tsx), [PurchasePreview.tsx](../app/components/PurchasePreview.tsx) | [pantry-semantics browser tests](../tests/e2e/pantry-semantics.spec.ts) |
-| Parsing and duplicate preview | [pantry-input.ts](../app/lib/pantry-input.ts), [PantryImportPreview.tsx](../app/components/PantryImportPreview.tsx) | [pantry-input](../tests/pantry-input.test.mjs) |
-| Purchases and repeat cycles | [shopping-purchases.ts](../app/lib/shopping-purchases.ts), [PurchasePreview.tsx](../app/components/PurchasePreview.tsx), [WeeklyKitchenViews.tsx](../app/components/WeeklyKitchenViews.tsx) | [shopping-purchases](../tests/shopping-purchases.test.mjs) |
-| Chef availability and limits | [chef-context.ts](../app/lib/chef-context.ts), [chef-schema.ts](../app/lib/chef-schema.ts), [Chef route](../app/api/chef/route.ts) | [chef-context](../tests/chef-context.test.mjs) |
-| History differences | [kitchen-recovery.ts](../app/lib/kitchen-recovery.ts), [RagChefApp.tsx](../app/components/RagChefApp.tsx) | [kitchen-recovery](../tests/kitchen-recovery.test.mjs) |
+| Shared amounts, filters, eligibility, identity and allocation | [quantities.ts](../app/lib/quantities.ts), [kitchen-stock.ts](../app/lib/kitchen-stock.ts), [recipe-browser.ts](../app/lib/recipe-browser.ts), [use-soon.ts](../app/lib/use-soon.ts) | [pantry-semantics](../tests/unit/pantry-semantics.test.mjs), [quantities](../tests/unit/quantities.test.mjs), [recipe-browser](../tests/unit/recipe-browser.test.mjs), [recipe-presentation](../tests/integration/source/recipe-presentation.test.mjs), [use-soon](../tests/unit/use-soon.test.mjs) |
+| Compact grouped browser, reservation details and guarded edits/undo | [PantryView.tsx](../app/components/PantryView.tsx), [pantry-browser.ts](../app/lib/pantry-browser.ts), [RagChefApp.tsx](../app/components/RagChefApp.tsx), [UseSoon.tsx](../app/components/UseSoon.tsx) | [pantry-browser](../tests/unit/pantry-browser.test.mjs), [pantry-stocktake browser tests](../tests/browser/e2e/pantry-stocktake.spec.ts) |
+| Pure full-pantry review reasons and structured unit mismatches | [pantry-review.ts](../app/lib/pantry-review.ts), [quantities.ts](../app/lib/quantities.ts) | [pantry-review](../tests/unit/pantry-review.test.mjs) |
+| Guided stocktake, no-write drafts and stable-pass lifecycle | [PantryView.tsx](../app/components/PantryView.tsx), [pantry-review.ts](../app/lib/pantry-review.ts), [pantry-browser.ts](../app/lib/pantry-browser.ts) | [pantry-stocktake browser tests](../tests/browser/e2e/pantry-stocktake.spec.ts) |
+| Browser editing, native dates and purchase previews | [PantryView.tsx](../app/components/PantryView.tsx), [PantryImportPreview.tsx](../app/components/PantryImportPreview.tsx), [PurchasePreview.tsx](../app/components/PurchasePreview.tsx) | [pantry-semantics browser tests](../tests/browser/e2e/pantry-semantics.spec.ts) |
+| Parsing and duplicate preview | [pantry-input.ts](../app/lib/pantry-input.ts), [PantryImportPreview.tsx](../app/components/PantryImportPreview.tsx) | [pantry-input](../tests/integration/source/pantry-input.test.mjs) |
+| Purchases and repeat cycles | [shopping-purchases.ts](../app/lib/shopping-purchases.ts), [PurchasePreview.tsx](../app/components/PurchasePreview.tsx), [WeeklyKitchenViews.tsx](../app/components/WeeklyKitchenViews.tsx) | [shopping-purchases](../tests/integration/source/shopping-purchases.test.mjs) |
+| Chef availability and limits | [chef-context.ts](../app/lib/chef-context.ts), [chef-schema.ts](../app/lib/chef-schema.ts), [Chef route](../app/api/chef/route.ts) | [chef-context](../tests/integration/source/chef-context.test.mjs) |
+| History differences | [kitchen-recovery.ts](../app/lib/kitchen-recovery.ts), [RagChefApp.tsx](../app/components/RagChefApp.tsx) | [kitchen-recovery](../tests/unit/kitchen-recovery.test.mjs) |
 
 The pure review tests cover independent unknown/past reasons, zero and missing-date
 exclusions, real IDs and order, selected-week/locked/cooked boundaries, canonical

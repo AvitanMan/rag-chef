@@ -5,7 +5,7 @@ import type { PantryStock } from "../lib/kitchen-types";
 import { pantryLocationLabel } from "../lib/pantry-location";
 import { pantryAmountDetails } from "../lib/quantities";
 import { Modal } from "./Modal";
-import { dateLabel } from "./WeeklyKitchenViews";
+import { dateLabel } from "../lib/date-label";
 
 export function PantryIngredientDetails({ name, stocks, today, notice, undo, close, action, manage, focusStockId, focusRequest = 0 }: {
   name: string;
@@ -45,7 +45,7 @@ export function PantryIngredientDetails({ name, stocks, today, notice, undo, clo
       {notice && <p className="pantry-details-notice" role="status">{notice}</p>}
       {stocks.length ? <div className="pantry-details-batches">
         {stocks.map((stock, index) => {
-          const amount = pantryAmountDetails(stock.measure);
+          const amount = pantryAmountDetails(stock.measure, stock.name);
           const past = Boolean(stock.useBy && stock.useBy < today);
           const canUse = amount.kind === "known" && Boolean(amount.parsed && amount.parsed.quantity > 0);
           return <section className="pantry-details-batch" role="region" aria-label={`Batch ${index + 1}: ${stock.name}`} key={stock.id}>
@@ -61,6 +61,7 @@ export function PantryIngredientDetails({ name, stocks, today, notice, undo, clo
               <div><dt>Location</dt><dd>{pantryLocationLabel(stock.location)}</dd></div>
               <div><dt>Amount on hand</dt><dd>{stock.measure || "Amount unknown"}
                 {amount.kind === "unknown" && stock.measure && <small>Amount unknown · saved as a note</small>}</dd></div>
+              {Boolean(stock.zestedCount) && <div><dt>Already zested</dt><dd>{stock.zestedCount} · available for juice</dd></div>}
               <div><dt>Use by · entered date</dt><dd>{stock.useBy ? <time dateTime={stock.useBy}>{dateLabel(stock.useBy, { month: "short", day: "numeric", year: "numeric" })}</time> : "No date entered"}</dd></div>
             </dl>
             <div className="pantry-details-actions">

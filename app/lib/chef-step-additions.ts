@@ -1,10 +1,11 @@
+import { reservedIngredientAnswer } from "./chef-reserved-ingredients";
 import type { ChefPlanningFact, ChefRequest } from "./chef-schema";
 import type { PlannedMeal } from "./kitchen-types";
-import { mealAmountBasis, normalizePlanningIngredient, parseMeasure, resolvedMealIngredients } from "./quantities";
+import { ingredientMeasureText, mealAmountBasis, normalizePlanningIngredient, parseMeasure, resolvedMealIngredients } from "./quantities";
 import { cookingStepText, methodDirections, type SourceDirection } from "./recipe-instructions";
 import type { Recipe } from "./recipe-types";
 
-type AdditionAnswer = {
+export type AdditionAnswer = {
   answerStatus: "answered" | "unsupported" | "needs_clarification";
   answer: string;
   evidenceIds: string[];
@@ -82,9 +83,11 @@ export function focusedStepAdditionAnswer({ recipe, meal, step, query, history }
 }): AdditionAnswer | undefined {
   const request = clean(query);
   const names = recipe.ingredients.map(ingredient => normalizePlanningIngredient(ingredient).name.trim().toLowerCase());
+  const prior = previousSubject(history, names);
+  const reserved = reservedIngredientAnswer(recipe, step, request, history, prior.name);
+  if (reserved) return reserved;
   const current = currentQuantity(request, names), later = request.match(rest);
   if (!current && !later) return;
-  const prior = previousSubject(history, names);
   if (later && !later[1] && !prior.quantityTurn) return;
   const method = methodDirections(recipe, step);
   if (!method.length) return clarify("Which direction in this cooking method do you mean?", []);
@@ -122,7 +125,7 @@ export function focusedStepAdditionAnswer({ recipe, meal, step, query, history }
     const fact = { ...saved, recipeId: meal.recipeId, ingredientIndex: index, sourceEvidenceId: ingredientId, basis: mealAmountBasis(meal, index) };
     planningFacts.push(fact);
     answer += saved.needsReview ? `\n\nThe saved dinner total for ${name} needs review.`
-      : `\n\nSaved dinner total: ${saved.measure} ${saved.name} for the whole dinner. The saved dinner does not assign a separate amount to this step.`;
+      : `\n\nSaved dinner total: ${ingredientMeasureText(saved)} ${saved.name} for the whole dinner. The saved dinner does not assign a separate amount to this step.`;
   }
   return { answer, answerStatus: targetAmount === "measured" ? "answered" : "unsupported", evidenceIds, planningFacts };
 }

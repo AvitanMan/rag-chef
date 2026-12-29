@@ -1,0 +1,4 @@
+interface:
+  display_name: "RAG Chef Evaluation Comparison"
+  short_description: "Compare Chef results, regressions and latency by case"
+  default_prompt: "Use $ragchef-eval-comparison to compare two Chef evaluations and identify regressions and unstable cases."

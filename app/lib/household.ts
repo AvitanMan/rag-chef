@@ -44,6 +44,22 @@ export async function householdDb(): Promise<D1Database> {
 export function localHousehold(): HouseholdContext {
   return { mode: "local", userId: "local-user", householdId: "local-household", role: "owner", timezone: "UTC", assistantEnabled: true };
 }
+/** Check the service envelope before accepting its actor and household. */
+export function isPrivateHousehold(value: unknown, hosted: boolean): value is HouseholdContext {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const household = value as Record<string, unknown>;
+  const identifier = (id: unknown) => typeof id === "string" && id.length > 0 && id.length <= 200 && !/[\u0000-\u001f\u007f]/.test(id);
+  if (Object.keys(household).some(key => !["mode", "userId", "householdId", "role", "timezone", "assistantEnabled", "sessionId"].includes(key))
+    || household.mode !== (hosted ? "hosted" : "local")
+    || !["owner", "member"].includes(String(household.role)) || typeof household.assistantEnabled !== "boolean"
+    || ![household.userId, household.householdId, household.timezone].every(identifier)
+    || (hosted ? !identifier(household.sessionId) : household.sessionId !== undefined)) return false;
+  if (!hosted) {
+    const local = localHousehold();
+    if (Object.entries(local).some(([key, expected]) => household[key] !== expected)) return false;
+  }
+  return true;
+}
 export function householdDate(context: HouseholdContext, now = new Date()): string {
   const parts = new Intl.DateTimeFormat("en", {
     ...(context.mode === "hosted" ? { timeZone: context.timezone } : {}),

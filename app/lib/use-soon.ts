@@ -2,7 +2,7 @@ import type { KitchenState, PantryStock, PlannedMeal } from "./kitchen-types";
 import type { Recipe, RecipeConstraints, RecipeMetadataMap } from "./recipe-types";
 import { addDateDays, weekStart } from "./kitchen-state";
 import { evaluateRecipeConstraints } from "./recipe-constraints";
-import { applyPersonalRecipeAmounts, allocateMealStock, allocateStockForMeals, canonicalIngredient, formatMeasure, mealReadiness, normalizePlanningIngredient, pantryAmountDetails, parseMeasure } from "./quantities";
+import { applyPersonalRecipeAmounts, allocateMealStock, allocateStockForMeals, canonicalIngredient, chickpeaChoiceStock, formatPantryBalance, mealReadiness, measuredBatchUse, normalizePlanningIngredient, pantryAmountDetails, pantryStockMatches, parseStockMeasure, plannedIngredientMeasure } from "./quantities";
 
 export type PantryFilter = "all" | "soon" | "past" | "undated" | "unknown" | "empty";
 
@@ -30,7 +30,7 @@ export function rankUseSoonDinners({ kitchen, selectedId, today, date, portions,
   const remaining = allocateStockForMeals(saved, kitchen.pantry, today).pantry;
   const stock = remaining.find(item => item.id === selectedId);
   const status = !selected || !stock ? "missing" : selected.useBy! < date ? "past_dinner"
-    : parseMeasure(stock.measure)?.quantity === 0 ? "reserved" : "ready";
+    : parseStockMeasure(stock.name, stock.measure)?.quantity === 0 ? "reserved" : "ready";
   const candidates = status !== "ready" ? [] : recipes.flatMap(recipe => {
     const eligibility = evaluateRecipeConstraints(recipe, metadata[recipe.id], constraints);
     if (!eligibility.eligible) return [];
@@ -42,12 +42,17 @@ export function rankUseSoonDinners({ kitchen, selectedId, today, date, portions,
       planningIngredients: recipe.ingredients.map(normalizePlanningIngredient),
     }, kitchen.personalRecipeAmounts?.[recipe.id], contentHashesByRecipeId[recipe.id]);
     const allocation = allocateMealStock(meal, remaining, today);
-    if (!allocation.ingredientIdentities.includes(canonicalIngredient(selected!.name))) return [];
+    const selectedKey = canonicalIngredient(selected!.name);
+    const preparation = allocation.citrusReviews.find(review => review.fruit === selectedKey && (review.availableCount > 0 || review.hasUncounted || review.stockMeasureToReview));
+    const amount = parseStockMeasure(stock!.name, stock!.measure);
+    const allZested = Boolean(stock!.zestedCount && amount?.dimension === "count" && amount.quantity <= stock!.zestedCount);
+    const chickpeaChoice = allocation.chickpeaReviews.some(review => chickpeaChoiceStock(review, stock!));
+    if (!preparation && !chickpeaChoice && (allZested || !meal.planningIngredients?.some((line, index) =>
+      pantryStockMatches(line.name, plannedIngredientMeasure(meal, index, line)?.dimension, stock!)))) return [];
     const deductions = allocation.deductions.filter(item => item.pantryId === selectedId);
-    const used = deductions.reduce((sum, item) => sum + (parseMeasure(item.before)?.quantity ?? 0) - (parseMeasure(item.after)?.quantity ?? 0), 0);
-    const unit = parseMeasure(stock!.measure)?.unit;
-    return [{ recipe, eligibility, readiness: mealReadiness(meal, remaining, today),
-      usesSelected: used > 0, usedMeasure: used > 0 && unit !== undefined ? formatMeasure(used, unit) : null }];
+    const used = deductions.reduce((sum, item) => sum + measuredBatchUse(item), 0);
+    return [{ recipe, eligibility, readiness: mealReadiness(meal, remaining, today), preparation,
+      usesSelected: used > 0, usedMeasure: used > 0 && amount ? formatPantryBalance(used, amount, stock!.measure, selectedKey) : null }];
   }).sort((a, b) => Number(b.usesSelected) - Number(a.usesSelected)
     || Number(Boolean(metadata[b.recipe.id]?.coreDinner || metadata[b.recipe.id]?.dinnerRole === "main")) - Number(Boolean(metadata[a.recipe.id]?.coreDinner || metadata[a.recipe.id]?.dinnerRole === "main"))
     || b.readiness.coverage - a.readiness.coverage || a.recipe.title.localeCompare(b.recipe.title) || a.recipe.id.localeCompare(b.recipe.id));
