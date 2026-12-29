@@ -3,7 +3,7 @@ import { isChickpeaForm, mealScale } from "./kitchen-types";
 import { addDateDays, dinnerSelectionStatus, weekStart } from "./kitchen-state";
 import { plannedDinnerFingerprint } from "./cooking-session";
 import { allocateStockForMeals, chickpeaFormMeasure, citrusPreparation, completeMeal, dinnerChickpeaReviews, resolvedMealIngredients, undoMeal } from "./quantities";
-import { applyBoughtItems, beginShoppingPurchaseCycle, canUndoShoppingCheck, setShoppingItemBought, undoPurchase, type PurchaseDraft, type ShoppingPurchaseSelection } from "./shopping-purchases";
+import { applyBoughtItems, beginShoppingPurchaseCycle, canUndoShoppingCheck, placeDinnersInWeek, setShoppingItemBought, undoPurchase, type PurchaseDraft, type ShoppingPurchaseSelection } from "./shopping-purchases";
 import { replacePantryBatch, samePantryBatch, undoPantryBatch, type PantryBatchChange } from "./pantry-browser";
 import { pantryInputProblem } from "./pantry-input";
 import { chickpeaAmountInputProblem, isCitrusFruit, validateKitchenState } from "./kitchen-validation";
@@ -17,7 +17,7 @@ export type KitchenCommandInput =
   | { type: "SetDinnerCitrusChoice"; date: string; expectedMealId: string; fruit: CitrusFruit; basis: string; count: number | null | "remove"; today: string }
   | { type: "SetDinnerChickpeaChoice"; date: string; expectedMealId: string; ingredientIndex: number; expectedBasis: string; form: ChickpeaForm; useSavedAmount?: boolean }
   | { type: "SetDinnerLocked"; date: string; expectedMealId: string; locked: boolean }
-  | { type: "PlaceDinner"; meal: PlannedMeal; expectedMealId: string | null }
+  | { type: "PlaceDinner"; meal: PlannedMeal; expectedMealId: string | null; today?: string }
   | { type: "CompleteDinner"; date: string; expectedMealId: string; expectedFingerprint: string; deductStock: boolean; occurredAt: string; today: string }
   | { type: "UndoDinner"; date: string; expectedMealId: string; expectedCompletionId: string | null }
   | { type: "RecordPurchase"; week: string; today: string; drafts: PurchaseDraft[]; occurredAt: string }
@@ -153,9 +153,10 @@ function reduceKitchenCommand(state: KitchenState, command: KitchenCommand, cont
     case "PlaceDinner": {
       const meal = structuredClone(command.meal);
       if (!validId(meal.id) || !validDate(meal.date) || meal.id === command.expectedMealId
+        || (command.today !== undefined && !validDate(command.today))
         || dinnerSelectionStatus(state.meals, meal.date, command.expectedMealId) !== "available") return state;
       meal.status = "planned"; meal.locked = false; delete meal.completion; delete meal.citrusChoices; delete meal.chickpeaChoices;
-      return { ...state, meals: { ...state.meals, [meal.date]: meal } };
+      return placeDinnersInWeek(state, [meal], weekStart(meal.date), command.today);
     }
     case "CompleteDinner": {
       const meal = state.meals[command.date];

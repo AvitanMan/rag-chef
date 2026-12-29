@@ -8,7 +8,7 @@ import { planChatActionId } from "./plan-chat-contract";
 import { canonicalIngredient, shoppingListDelta, undoMealProblem } from "./quantities";
 import { evaluateRecipeConstraints, normalizeConstraints } from "./recipe-constraints";
 import type { Recipe, RecipeMetadataMap } from "./recipe-types";
-import { mealsForShoppingWeek, purchaseDraftProblems, shoppingForWeek } from "./shopping-purchases";
+import { mealsForShoppingWeek, placeDinnersInWeek, purchaseDraftProblems, shoppingForWeek } from "./shopping-purchases";
 
 export type PlanChatAction =
   | { kind: "move" | "swap"; from: string; to: string }
@@ -201,7 +201,7 @@ export function buildPlanChatPreview(input: PlanChatPreviewInput) {
           meal.servings = action.portions;
         }
         if (Object.values(next.meals).some(item => item.id === id)) fail("Refresh this proposal to choose a fresh dinner.");
-        command({ type: "PlaceDinner", meal, expectedMealId: prior?.id ?? null }, "This dinner cannot be placed on that day.");
+        command({ type: "PlaceDinner", meal, expectedMealId: prior?.id ?? null, today }, "This dinner cannot be placed on that day.");
         changes.push(`${meal.date}: ${prior?.title ?? "empty"} → ${meal.title} (${quantityLabel(meal)})`);
         break;
       }
@@ -211,12 +211,10 @@ export function buildPlanChatPreview(input: PlanChatPreviewInput) {
         const fill = buildFillEmptyDaysPreview({ state: next, week, today, recipes, metadataByRecipeId, contentHashesByRecipeId,
           seed: randomSeed, preferReviewedMains: true });
         if (!fill.additions.length) fail("There are no open days with an eligible dinner to add.");
-        const meals = { ...next.meals };
+        next = placeDinnersInWeek(next, fill.additions, week, today);
         for (const meal of fill.additions) {
-          meals[meal.date] = meal;
           changes.push(`${meal.date}: empty → ${meal.title} (${quantityLabel(meal)})`);
         }
-        next = { ...next, meals };
         break;
       }
       case "pantry_add": {
