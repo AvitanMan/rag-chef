@@ -451,6 +451,88 @@ test("a single pending purchase changes only the requested weekly shopping compa
   assert.deepEqual({ state, pendingActions }, before);
 });
 
+test("partial delivery questions compare the saved week, the delivery and the full purchase offline", async () => {
+  const { shoppingForWeek } = await loader.import("app/lib/shopping-purchases");
+  const [rice] = shoppingForWeek(state, week, week);
+  const purchase = { kind: "purchase", name: "rice", measure: "75 g", itemKey: rice.key };
+  const pendingActions = [purchase];
+  const before = structuredClone({ state, pendingActions });
+  for (const query of [
+    "What if only 30 g is delivered?",
+    "If only 30 g of the 75 g of rice arrives, how much rice should we buy?",
+    "If only 30 g of the 75 g rice order arrives, how much will I still need?",
+    "What if 30 g is delivered instead of the full 75 g?",
+    "How much rice do I still need if they only deliver 30 grams?",
+    "They delivered just 30 g of rice. What do I need to buy?",
+    "Compare no delivery, 30 g and 75 g.",
+  ]) {
+    const result = await ask(query, { pendingActions });
+    assert.equal(result.kind, "answer", query);
+    assert.match(result.message, /With no delivery, you still need 100 g of rice/);
+    assert.match(result.message, /If 30 (?:g|grams) arrives, you still need 70 g of rice/);
+    assert.match(result.message, /If the full 75 g arrives, you still need 25 g of rice/);
+    assert.equal(result.actions, undefined);
+    assert.ok(!result.clearProposal && !result.awaitingCorrection);
+  }
+  for (const query of ["What if no rice is delivered?", "What if the full purchase arrives?", "What if 75 g arrives?"]) {
+    const reply = await ask(query, { pendingActions });
+    assert.match(reply.message, /100 g of rice[\s\S]*25 g of rice/);
+    assert.equal(reply.actions, undefined);
+  }
+  for (const query of ["Change the purchase to 30 g", "Please correct the rice purchase to 30 g", "Make it 30 g"]) {
+    const revised = await ask(query, { pendingActions });
+    assert.deepEqual(revised.actions, [{ ...purchase, measure: "30 g" }], query);
+  }
+  assert.deepEqual({ state, pendingActions }, before);
+});
+
+test("delivery questions never guess a purchase or mix incompatible measures", async () => {
+  const { answeredTurn } = await loader.import("app/lib/plan-chat-thread");
+  const rice = { kind: "purchase", name: "rice", measure: "75 g" };
+  const lentils = { kind: "purchase", name: "lentils", measure: "50 g" };
+  const pendingActions = [rice, lentils];
+  const monday = createPlannedMeal(week, { ...recipes[0], ingredients: [...recipes[0].ingredients, { name: "lentils", measure: "150 g" }] });
+  const context = { state: { ...state, meals: { ...meals, [week]: monday } }, pendingActions };
+  const before = structuredClone(context);
+  const proposal = { commandId: "review-id", review: { week, digest: "two-items", actions: pendingActions } };
+  const unresolved = await ask("Change the purchase to 30 g", context);
+  assert.equal(unresolved.awaitingCorrection, true);
+  for (const message of ["What if only 30 g is delivered?", "What if only part of it arrives?"]) {
+    const reply = await ask(message, context);
+    assert.equal(reply.kind, "clarification", message);
+    assert.match(reply.message, /which ingredient/i);
+    assert.equal(reply.clearProposal, false);
+    assert.equal(reply.awaitingCorrection, undefined);
+    assert.equal(reply.actions, undefined);
+    for (const awaitingCorrection of [undefined, unresolved.awaitingCorrection]) {
+      const original = { messages: [], proposal, awaitingCorrection };
+      const { thread } = answeredTurn(original, message, false, reply, () => assert.fail("A question must keep the command ID"));
+      assert.deepEqual(thread.proposal, proposal);
+      assert.equal(thread.awaitingCorrection, awaitingCorrection);
+    }
+  }
+  const named = await ask("What if only 30 g of rice arrives?", context);
+  assert.match(named.message, /70 g of rice/);
+  const revised = await ask("Change the rice purchase to 30 g", context);
+  assert.deepEqual(revised.actions, [{ ...rice, measure: "30 g" }, lentils]);
+  for (const message of [
+    "Change the purchase to 30 g?",
+    "Make it 30 g?",
+    "If 30 g of lentils arrives, how much rice should I buy?",
+    "What if only 30 ml of rice is delivered?",
+    "What if 30 g arrives after both dinners?",
+    "What if they deliver 30 g or 50 g?",
+  ]) {
+    const reply = await ask(message, { pendingActions: [rice] });
+    assert.equal(reply.kind, "clarification", message);
+    assert.equal(reply.clearProposal, false);
+    assert.equal(reply.awaitingCorrection, undefined);
+    assert.equal(reply.actions, undefined);
+    assert.doesNotMatch(reply.message, /70 g/);
+  }
+  assert.deepEqual(context, before);
+});
+
 test("a shopping scenario about another change cannot silently apply the pending rice purchase", async () => {
   const pendingActions = [{ kind: "purchase", name: "rice", measure: "75 g" }];
   for (const message of [

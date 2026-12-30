@@ -11,7 +11,7 @@ import type { Recipe, RecipeMetadataMap } from "./recipe-types";
 import { buildPlanChatPreview, calendarDate, PlanChatActionError, quantityLabel, type PlanChatAction } from "./plan-chat-actions";
 import { planChatActionId, type PlanChatClarification } from "./plan-chat-contract";
 import { canonicalIngredient, formatMeasure, parseMeasure } from "./quantities";
-import { applyReviewedDraft, pendingPurchaseShoppingScope, savedShoppingAnswer, savedShoppingQuestion, uncheckedShoppingSummary } from "./plan-chat-shopping";
+import { applyReviewedDraft, pendingDelivery, pendingPurchaseShoppingScope, savedShoppingAnswer, savedShoppingQuestion, uncheckedShoppingSummary } from "./plan-chat-shopping";
 
 export interface PlanChatTurnInput {
   query: string;
@@ -167,7 +167,17 @@ function edit(text: string, input: PlanChatTurnInput, append: boolean = false): 
   }
   if (pending?.kind === "complete" && /^(deduct matching pantry stock for this dinner|mark cooked without deducting pantry stock)$/i.test(query))
     return replacedLast(input, { ...pending, deductStock: /^deduct/i.test(query) });
-  const amount = /^(?:make (?:it|that)|change (?:it|that|the amount) to|actually,?)\s+(.+?)(?: instead)?$/i.exec(query);
+  // A correction to a reviewed purchase must never set a saved pantry batch.
+  const revision = /^(?:change|correct|adjust|set|revise|make) (?:(?:the|that|this|my|our) )?(?:(?:pending|proposed|reviewed) )?(?:(.+?) )?purchase(?: amount)? (?:to )?(.+?)(?: instead)?$/i.exec(query);
+  const amount = /^(?:make (?:it|that)|(?:change|correct) (?:it|that|the amount) to|actually,?)\s+(.+?)(?: instead)?$/i.exec(query);
+  if ((revision || (amount && pending?.kind === "purchase")) && text.trim().endsWith("?"))
+    return clarify("Do you want to change the pending purchase? To review a correction, tell me the ingredient and the new amount.", false);
+  if (revision && parseMeasure(revision[2])) {
+    const matches = previous.filter(action => action.kind === "purchase"
+      && (!revision[1] || canonicalIngredient(revision[1]) === canonicalIngredient(action.name)));
+    if (matches.length !== 1) return { ...clarify("Which pending purchase should I correct? Include the ingredient and amount.", false), awaitingCorrection: true };
+    return propose(previous.map(action => action === matches[0] ? { ...action, measure: revision[2] } : action));
+  }
   if (amount && pending && "measure" in pending && parseMeasure(amount[1]))
     return replacedLast(input, { ...pending, measure: amount[1] });
 
@@ -301,6 +311,33 @@ function previewActions(input: PlanChatTurnInput, actions: PlanChatAction[]) {
   return buildPlanChatPreview({ ...input, actions,
     metadataByRecipeId: input.metadataByRecipeId ?? {}, contentHashesByRecipeId: input.contentHashesByRecipeId ?? {},
     seed: input.pendingSeed ?? comparisonSeed, occurredAt: input.pendingOccurredAt ?? input.today + "T12:00:00.000Z" });
+}
+
+function deliveryQuestion(input: PlanChatTurnInput): PlanChatTurnResult | undefined {
+  const scenario = pendingDelivery(input.query, input.pendingActions ?? []);
+  if (!scenario) return;
+  if (!scenario.purchase) return clarify(scenario.problem, false);
+  const { purchase, partial } = scenario;
+  // Preview each alternative independently against the same saved dinners.
+  // A partial delivery replaces the full quantity, never adds to it.
+  function shortage(measure: string) {
+    const rows = previewActions(input, [{ ...purchase, measure }]).shoppingDelta.filter(row =>
+      canonicalIngredient(row.name) === canonicalIngredient(purchase.name));
+    return rows.length === 1 && rows[0].before && !rows[0].needsReview ? rows[0] : undefined;
+  }
+  try {
+    const full = shortage(purchase.measure);
+    const delivered = partial ? shortage(partial) : undefined;
+    if (!full || (partial && !delivered)) return clarify("Check the shopping amount for " + purchase.name + " before comparing deliveries.", false);
+    const remaining = (amount: string | null) => amount ? "you still need " + amount + " of " + purchase.name + "." : "you have enough " + purchase.name + ".";
+    const lines = ["With no delivery, " + remaining(full.before)];
+    if (delivered) lines.push("If " + partial + " arrives, " + remaining(delivered.after));
+    lines.push("If the full " + purchase.measure + " arrives, " + remaining(full.after));
+    return { kind: "answer", message: lines.join("\n"), clearProposal: false };
+  } catch (error) {
+    if (!(error instanceof PlanChatActionError)) throw error;
+    return clarify(error.message, false);
+  }
 }
 
 /** A what-if question may simulate the exact reviewed actions, but never creates an actionable proposal. */
@@ -485,7 +522,7 @@ export async function interpretPlanChatTurn(input: PlanChatTurnInput, household:
   if (input.pendingActions?.some(action => action.kind === "purchase")
     && /\b(?:what (?:could|can|should) (?:i|we)|how (?:do|can|should) (?:i|we)) (?:cook|bake|prepare)\b/i.test(input.query))
     return groundedAnswer(input, household, signal, chef);
-  const direct = continuation(input) ?? await purchaseQuantityTurn(input, household, signal, chef)
+  const direct = continuation(input) ?? deliveryQuestion(input) ?? await purchaseQuantityTurn(input, household, signal, chef)
     ?? planningQuestion(input) ?? shoppingAnswer(input) ?? localEdit(input.query, input) ?? dinnerIdeas(input);
   if (direct) return direct;
   if (question.test(input.query)) return groundedAnswer(input, household, signal, chef);
