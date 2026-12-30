@@ -45,8 +45,9 @@ export function useShoppingPurchases({ kitchen, week, today, active }: ShoppingP
     setShoppingDinner(dinner);
   }, []);
 
-  function openForMeal(meal?: PlannedMeal) {
-    setShoppingDinner(meal?.status === "planned" ? { date: meal.date, mealId: meal.id, scope: "dinner" } : null);
+  function openForMeal(meal?: PlannedMeal, from?: PlannedMeal) {
+    const receipt = from?.completion && { date: from.date, mealId: from.id, completionId: from.completion.id };
+    setShoppingDinner(meal?.status === "planned" ? { date: meal.date, mealId: meal.id, scope: "dinner", receipt } : null);
     setConfirmedPurchaseBatchId(null);
   }
 

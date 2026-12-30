@@ -172,7 +172,21 @@ definition follows the recipe instruction. When you ask how to carry out a
 step and the recipe or reviewed guide leaves a gap, Chef may also offer one
 model-generated **Chef tip**. A local check reviews that suggestion against the
 step and your household restrictions. You can still read the source answer
-when the suggestion is unavailable. Moving to another step hides the previous answer.
+when the suggestion is unavailable.
+
+After you advance one step, open **Earlier advice** to reread your last
+verified question and answer from the preceding step. Its step number,
+source excerpt and original link stay with that answer. Optional tips are
+left out. Rereading keeps your current draft, answer and timer in place
+without asking Chef again. **Close earlier advice** or Escape returns
+focus to the heading.
+
+Only the previous step is available. Leaving cooking, changing methods,
+replacing the session, going back or completing the dinner clears the advice.
+The exchange stays out of saved progress and backups.
+
+[See Earlier advice during a timer](images/earlier-advice.png) · Synthetic cooking example
+
 If local Ollama verification rejects a focused step answer, Chef makes one
 correction attempt using the same evidence and verifies that replacement too.
 Unsupported replacements remain withheld; this does not add paid-provider calls.
@@ -192,6 +206,21 @@ In cooking mode, **Back to directions** preserves the step and timer. From Plan,
 removes the meal’s remaining shopping needs and returns to its dinner panel,
 where **Pantry changes** shows what the dinner used and how much was left at
 the time. **Undo cooked** remains available there.
+
+The receipt appears once the kitchen confirms the save. **Next dinner** names
+the next planned meal and shows what it still needs. If two dinners each need
+200 g of rice and you have 300 g, deducting tonight’s rice leaves 100 g in
+Pantry and 100 g to buy for the next dinner. Skipping deductions leaves
+300 g recorded, enough for that dinner.
+
+Use **Shop for** followed by the dinner name to open its shopping items.
+The weekly total can include other dinners. Recording a purchase in Pantry
+updates coverage. **Back to receipt** returns to the shopping button or,
+if the dinner is now covered, to the updated heading. Undoing the cooked
+dinner keeps subsequent purchases.
+
+[See a dinner receipt](images/cooking-receipt.png) · [Open the matching shopping list](images/receipt-shopping.png)
+
 The session is retained until the completion is recoverable in browser storage
 or saved to this Mac. If both fail, keep the review open and use **Retry save**.
 Changed dinner snapshots cannot be completed from an old cooking session.
