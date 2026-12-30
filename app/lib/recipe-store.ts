@@ -506,7 +506,7 @@ export async function upsertCatalogRecipe(input: {
 
 export async function listCatalogRecipes(
   limit = DEFAULT_CATALOG_LIMIT,
-  options: { forEmbedding?: boolean; forKitchen?: boolean } = {},
+  options: { forEmbedding?: boolean; forKitchen?: boolean; recipeId?: string } = {},
 ): Promise<StoredCatalogRecipe[]> {
   await ensureRecipeCatalogSchema();
   const boundedLimit = Math.min(
@@ -515,14 +515,21 @@ export async function listCatalogRecipes(
   );
   const db = await catalogDb();
   const scope = await sourceReadScope();
-  const selection = `FROM recipes r JOIN recipe_sources s ON s.id = r.source_id
+  const tables = "FROM recipes r JOIN recipe_sources s ON s.id = r.source_id";
+  const window = `${tables}
     WHERE r.status = 'active' AND s.approval_status = 'approved'
       AND s.allow_display = 1 AND s.allow_index_text = 1 ${scope.clause}
       ${options.forEmbedding || options.forKitchen ? "AND s.allow_cache = 1" : ""}
       ${options.forEmbedding ? "AND s.allow_embed = 1" : ""}
     ORDER BY r.updated_at DESC, r.id ASC LIMIT ?`;
-  const selectedIds = `SELECT r.id ${selection}`;
-  const selected = (query: string) => db.prepare(query).bind(...scope.values, boundedLimit);
+  // Narrow only after applying the same permissions, order and cap as search.
+  // A recipe pushed outside that window while Chef answers is no longer current.
+  const selectedIds = options.recipeId === undefined ? `SELECT r.id ${window}`
+    : `SELECT id FROM (SELECT r.id ${window}) WHERE id = ?`;
+  const selection = options.recipeId === undefined ? window : `${tables} WHERE r.id IN (${selectedIds})`;
+  const values = [...scope.values, boundedLimit];
+  if (options.recipeId !== undefined) values.push(options.recipeId);
+  const selected = (query: string) => db.prepare(query).bind(...values);
   // One D1 read transaction keeps child text, parent version/hash, source policy
   // and annotations coherent while another job replaces or revokes a recipe.
   const statements = [

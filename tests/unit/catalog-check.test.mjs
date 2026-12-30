@@ -49,3 +49,19 @@ test("an unexpected model call or incorrect reply counts as a failure and stays 
   assert.equal(report.samples[2].failure, "incorrect reply");
   assert.equal(report.samples[3].failure, "incorrect reply");
 });
+
+test("the selected benchmark rejects full, wrong-recipe and incorrectly sized reads", () => {
+  const { samples, reads } = capture();
+  for (const read of reads.filter(row => row.method === "list")) {
+    Object.assign(read, { full: false, selected: true, count: 1 });
+  }
+  const result = catalogReport(20, "test", structuredClone(samples), reads, "selected");
+  assert.equal(result.expectedRead, "selected");
+  assert.equal(result.failures, 0);
+  assert.equal(catalogReport(20, "test", structuredClone(samples), reads, "full").failures, 20);
+  Object.assign(reads[3], { full: true, selected: false, count: 20 });
+  reads[5].selected = false;
+  reads[7].count = 2;
+  reads[9].full = true;
+  assert.equal(catalogReport(20, "test", samples, reads, "selected").failures, 4);
+});

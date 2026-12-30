@@ -197,9 +197,16 @@ Run both commands sequentially on one idle device with the same Node version,
 installed dependencies and Chromium executable.
 
 ```sh
-node tools/testing/run-isolated.mjs catalog-check 20
-node tools/testing/run-isolated.mjs catalog-check 500
+node tools/testing/run-isolated.mjs catalog-check 20 selected
+node tools/testing/run-isolated.mjs catalog-check 500 selected
 ```
+
+The final argument declares which read the probe must observe. It defaults to
+`selected` and never changes application behavior. To reproduce the
+[paired comparison](selected-recipe-check.md), use a second checkout with
+the same instrumentation and the pre-change versions of `app/lib/chef-service.ts`,
+`app/lib/recipe-store.ts` and `worker/catalog.ts`. Pass `full` there. Compare
+both versions at each size, then repeat with the order reversed.
 
 Each command builds an isolated local Worker preview with a disposable D1
 database, the eight standard fixtures and enough synthetic bean bowls to reach
@@ -211,9 +218,10 @@ direct source question should make zero model calls.
 The disposable build measures the private Catalog binding from fetch through
 body decoding and JSON parsing. It counts the UTF-8 bytes of the received
 JSON before any reserialization. The gateway request ID must match exactly
-one initial search and one subsequent full list of the expected size. For
-this fixed question the latter is the final list in Chef's context recheck.
-Its duration excludes the subsequent comparison of recipe hashes and metadata.
+one initial search of the expected size and one final list. In selected mode
+the list request must specify the Cheese Pasta ID and return only that record.
+Full mode requires an unfiltered list of the expected size. Timing excludes
+the subsequent comparison of recipe hashes and metadata.
 
 Browser timing starts on form submission and ends at the first animation
 frame after the explanation and citation enter the DOM. Each successful
