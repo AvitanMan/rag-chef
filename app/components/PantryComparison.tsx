@@ -76,7 +76,7 @@ export function PantryComparison({ options, first, alternatives, trigger, close 
                 {choice && meal ? <>
                   <p>{meal.baseServings ? `${meal.servings} ${meal.servings === 1 ? "portion" : "portions"}` : "1 batch · portions unknown"}</p>
                   <Purchases {...choice} other={result.choices[1 - index]?.shopping ?? []} />
-                  <button className="primary-button" disabled={guard.changed || guard.checking} onClick={() => {
+                  <button className="primary-button" disabled={guard.changed || guard.checking || guard.saving} onClick={() => {
                     setError("");
                     void guard.confirm(() => {
                       if (!options.choose(date, recipe, meal, result.expectedId)) setError("Could not save this dinner. Check the kitchen and try again.");
@@ -87,6 +87,7 @@ export function PantryComparison({ options, first, alternatives, trigger, close 
             })}</div>
           </>}
       </div>
+      {guard.saving && <p role="status">Saving the previous change…</p>}
       {guard.checking && <p role="status">Checking the saved kitchen…</p>}
     </section>
   </Modal>;

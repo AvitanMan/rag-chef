@@ -11,7 +11,7 @@ import {
 } from "../lib/pantry-browser";
 import { pantryLocationLabel, withPantryLocation } from "../lib/pantry-location";
 import { CHICKPEA_CAN_NAME, chickpeaBatchForm, chickpeaCanSize, formatMeasure, pantryAmountDetails } from "../lib/quantities";
-import { usePantryPreview } from "../lib/use-pantry-preview";
+import { previewChanged, usePantryPreview, type PreviewKitchen } from "../lib/use-pantry-preview";
 import { PantryBatchImpact, type BatchPreview } from "./PantryBatchImpact";
 import { Modal } from "./Modal";
 import { PantryLocationSelect } from "./PantryLocationSelect";
@@ -29,7 +29,7 @@ function fieldValue(stock: PantryStock, field: "measure" | "useBy") {
 const INCOMPLETE_DATE = "Complete the calendar date, or clear it if it is unknown.";
 const CHANGE_NOT_APPLIED = "This change was not applied. Your draft is kept. Resolve pending kitchen changes and try again.";
 
-type FieldDraft = { snapshot: PantryStock; draft: string; problem: string; badDate: boolean; submitted?: PantryStock };
+type FieldDraft = { snapshot: PantryStock; draft: string; problem: string; badDate: boolean; submitted?: PantryStock; reviewed?: PreviewKitchen["state"] };
 
 /** A valid intermediate keystroke is still a draft, not an inventory change. */
 export function PantryBatchField({ stock, field, descriptionId, command, preview }: {
@@ -37,7 +37,6 @@ export function PantryBatchField({ stock, field, descriptionId, command, preview
   stock: PantryStock; field: "measure" | "useBy"; descriptionId: string; command: KitchenCommandSender;
 }) {
   const id = useId();
-  const guard = usePantryPreview(preview?.kitchen);
   const inputRef = useRef<HTMLInputElement>(null);
   const fresh = (): FieldDraft => ({ snapshot: { ...stock }, draft: fieldValue(stock, field), problem: "", badDate: false });
   const [edit, setEdit] = useState<FieldDraft>(fresh);
@@ -51,11 +50,11 @@ export function PantryBatchField({ stock, field, descriptionId, command, preview
   }
   const draft = dirty && !problem && !edit.submitted ? draftStock(edit.draft.trim()) : null;
 
+  const stalePreview = draft && previewChanged(edit.reviewed, preview?.kitchen.state);
   function readDraft(input: HTMLInputElement) {
-    if (preview && (!dirty || guard.changed || guard.error)) guard.review();
     const value = input.value, badDate = field === "useBy" && !input.validity.valid;
     const problem = field === "measure" ? measureInputProblem(value) : badDate ? INCOMPLETE_DATE : pantryDateInputProblem(value);
-    setEdit(current => ({ ...current, draft: value, problem, badDate, submitted: undefined }));
+    setEdit(current => ({ ...current, draft: value, problem, badDate, submitted: undefined, reviewed: preview?.kitchen.state }));
   }
 
   function restore() {
@@ -76,20 +75,19 @@ export function PantryBatchField({ stock, field, descriptionId, command, preview
     const next = draftStock(value);
     const invalidBatch = pantryBatchProblem(next);
     if (invalidBatch) { setEdit(current => ({ ...current, problem: invalidBatch })); return; }
-    const apply = () => {
-      if (!command({ type: "ReplacePantryBatch", snapshot: edit.snapshot, replacement: next })) {
-        setEdit(current => ({ ...current, draft: value, problem: CHANGE_NOT_APPLIED, submitted: undefined }));
-        return;
-      }
-      setEdit(current => ({ ...current, draft: value, problem: "", submitted: next }));
-    };
-    if (preview) void guard.confirm(apply);
-    else apply();
+    // Blur can be the navigation click that unmounts this field. Queue the
+    // edit synchronously against its snapshot and current kitchen revision.
+    if (stalePreview) return;
+    if (!command({ type: "ReplacePantryBatch", snapshot: edit.snapshot, replacement: next })) {
+      setEdit(current => ({ ...current, draft: value, problem: CHANGE_NOT_APPLIED, submitted: undefined }));
+      return;
+    }
+    setEdit(current => ({ ...current, draft: value, problem: "", submitted: next, reviewed: undefined }));
   }
 
   return <div className="pantry-batch-field">
     <label htmlFor={id}><span>{field === "measure" ? "Amount on hand" : "Use by · entered date"}</span>
-    <input ref={inputRef} readOnly={guard.checking} id={id} type={field === "useBy" ? "date" : "text"}
+    <input ref={inputRef} id={id} type={field === "useBy" ? "date" : "text"}
       aria-label={`${field === "measure" ? "Available" : "Use by"} ${stock.name}`}
       aria-invalid={Boolean(problem)} aria-describedby={`${descriptionId}${problem ? ` ${id}-error` : ""}`}
       value={edit.draft} placeholder={field === "measure" ? "Amount unknown" : undefined}
@@ -100,17 +98,17 @@ export function PantryBatchField({ stock, field, descriptionId, command, preview
       onInvalid={event => readDraft(event.currentTarget)}
       onBlur={event => commit(event.currentTarget)}
       onKeyDown={event => {
-        if (guard.checking) return;
         if (event.key === "Escape") { event.preventDefault(); restore(); }
         if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
       }} /></label>
-    {draft && preview && !pantryBatchProblem(draft) && <>
-      <PantryBatchImpact preview={preview} draft={draft} />
-      {(guard.changed || guard.error) && <div role="alert">
-        <p>{guard.changed ? "The kitchen changed. Check the new preview before saving." : guard.error}</p>
-        <button className="text-button" type="button" onClick={() => { guard.review(); inputRef.current?.focus(); }}>Review draft</button>
-      </div>}
-    </>}
+    {draft && preview && !pantryBatchProblem(draft) && <PantryBatchImpact preview={preview} draft={draft} />}
+    {stalePreview && <div role="alert">
+      <p>The kitchen changed. Check the new preview before saving.</p>
+      <button className="text-button" type="button" onClick={() => {
+        setEdit(current => ({ ...current, reviewed: preview?.kitchen.state }));
+        inputRef.current?.focus();
+      }}>Review draft</button>
+    </div>}
     {problem && <><small id={`${id}-error`} className="field-error" role="alert">Not saved: {problem}</small>
       <button className="text-button" type="button" onClick={restore}>Restore current value</button></>}
   </div>;
@@ -210,7 +208,7 @@ export function PantryBatchEditor({ snapshot: original, preview, current, comman
           event.preventDefault();
           if (!event.currentTarget.reportValidity()) return;
           const replacement = mode === "correct" && dateInput.current ? withDate(correction, dateInput.current.value) : next;
-          if (!replacement || problem || pantryBatchProblem(replacement) || stale || requested || guard.checking || guard.changed) return;
+          if (!replacement || problem || pantryBatchProblem(replacement) || stale || requested || guard.checking || guard.saving || guard.changed) return;
           const message = mode === "correct" ? `Batch correction applied for ${replacement.name}.` : mode === "use" ? `Usage subtracted from ${replacement.name}.` : `${replacement.name} marked finished; the empty batch is kept.`;
           const apply = () => {
             if (!samePantryBatch(snapshot, replacement) && !command({ type: "ReplacePantryBatch", snapshot, replacement })) {
@@ -257,10 +255,11 @@ export function PantryBatchEditor({ snapshot: original, preview, current, comman
           </div>}
           {!stale && !guard.changed && guard.error && <p role="alert" className="field-error">{guard.error}</p>}
           {(problem || submitError) && <p id={`${id}-error`} className="field-error" role="alert">{problem || submitError}</p>}
+          {guard.saving && !requested && <p role="status">Saving the previous change…</p>}
           {requested && !stale && <p role="status">Applying this batch change…</p>}
           <div className="modal-actions"><button className="secondary-button" type="button" onClick={close}>Cancel</button>
             {review && <button className="secondary-button" type="button" onClick={review.next}>Skip batch</button>}
-            <button className="primary-button" disabled={Boolean(problem) || stale || Boolean(requested) || guard.changed || guard.checking}>{guard.checking ? "Checking…" : action}</button></div>
+            <button className="primary-button" disabled={Boolean(problem) || stale || Boolean(requested) || guard.changed || guard.checking || guard.saving}>{guard.checking ? "Checking…" : action}</button></div>
         </form>
       </>}
     </section>

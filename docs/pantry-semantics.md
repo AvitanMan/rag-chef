@@ -453,9 +453,11 @@ context changes, navigation, or reload.
 For a week with uncooked dinners, the amount and date fields and **Edit batch**
 show the Shopping change before applying a valid draft. The weekly total comes
 from Shopping's full allocation. Each dated shortage compares the stock remaining
-after earlier meals in the original and edited weeks. These previews recheck
-the saved kitchen before committing. If a refresh fails, the draft stays open
-for retry. A week with no reservations retains ordinary offline queue behavior.
+after earlier meals in the original and edited weeks. Inline edits check the
+locally reviewed kitchen and enter the revision-checked queue on blur, even
+when that blur navigates to Shopping. The dialog waits for pending saves
+and rechecks the saved kitchen before committing. If a refresh fails, the draft
+stays open for retry. Weeks without reservations retain ordinary offline edits.
 
 Both inline edits and **Edit batch** compare the current batch with the snapshot
 being edited inside the functional kitchen update. A changed name, amount, date,
