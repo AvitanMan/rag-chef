@@ -249,3 +249,23 @@
 .next-dinner ul { padding: 0; list-style: none; }
 .next-dinner li { line-height: 1.6; }
 .next-dinner button { max-width: 100%; white-space: normal; }
+
+/* Keep each source line beside its label, even for long instructions on a phone. */
+.recipe-update { overflow-wrap: anywhere; }
+.recipe-update > header h2 { font-size: clamp(1.3rem, 5vw, 1.6rem); margin-bottom: 8px; }
+.recipe-update > header p { font-size: var(--text-sm); color: var(--ink-soft); }
+.recipe-update .pantry-import-rows { display: grid; gap: var(--space-sm); min-width: 0; }
+.recipe-update .pantry-import-rows > * { margin: 0; }
+.recipe-update .pantry-import-rows h3 { margin-block-start: var(--space-sm); font-size: var(--text-lg); }
+.recipe-update .pantry-import-rows h3:first-child { margin-block-start: 0; }
+.recipe-update small { display: block; color: var(--ink-soft); }
+.recipe-update a { text-decoration: underline; text-underline-offset: 3px; }
+.recipe-changes > div { border-block-start: 1px solid var(--line); padding-block: var(--space-sm); }
+.recipe-changes dt { font-weight: 600; }
+.recipe-changes dd { display: grid; grid-template-columns: 5em minmax(0, 1fr); margin: 4px 0 0; }
+.recipe-changes dd span { color: var(--ink-soft); }
+.recipe-shopping { padding-inline-start: 1.2em; }
+@media (max-width: 480px) {
+  .accessible-modal.recipe-update-backdrop { padding: var(--space-sm); }
+  .accessible-modal .recipe-update { max-height: calc(100dvh - 16px); }
+}

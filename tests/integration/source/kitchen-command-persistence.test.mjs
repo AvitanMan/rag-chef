@@ -424,6 +424,130 @@ async function planFixture(t, now = Date.now()) {
   };
 }
 
+async function recipeUpdateFixture(t, customize = () => {}) {
+  const { options: { week: date } } = await planFixture(t);
+  const { createPlannedMeal } = await app.sources.import("app/lib/kitchen-state.ts");
+  const { catalogReadService } = await app.sources.import("app/lib/catalog-read-service.ts");
+  const [source] = await catalogReadService.list(1000, { forKitchen: true, recipeId: "fixture-tomato-rice" });
+  const meal = createPlannedMeal(date, source.recipe);
+  const state = { ...baseState(), meals: { [date]: meal } };
+  customize(meal, state);
+  const initial = await app.service.kitchenService.save(0, state);
+  const route = await app.sources.import("app/api/kitchen/recipe-update/preview/route.ts");
+  const options = { date, expectedMealId: meal.id, expectedRevision: initial.revision, timezone: "UTC" };
+  const preview = async (fields = {}) => {
+    const response = await route.POST(request({ ...options, ...fields }));
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    return { status: response.status, body: await response.json() };
+  };
+  const revise = () => database.exec(`
+    UPDATE recipe_ingredients SET original_measure='250 g' WHERE recipe_id='fixture-tomato-rice' AND position=0;
+    UPDATE recipe_instruction_steps SET text='Bake the rice and tomatoes.' WHERE recipe_id='fixture-tomato-rice' AND position=1;
+    UPDATE recipe_instruction_steps SET position=position+10 WHERE recipe_id='fixture-tomato-rice';
+    INSERT INTO recipe_instruction_steps(recipe_id,section_id,position,text) VALUES ('fixture-tomato-rice','fixture-tomato-rice-steps',0,'Oven');
+    UPDATE recipes SET version=version+1 WHERE id='fixture-tomato-rice';`);
+  return { date, meal, initial, preview, revise };
+}
+
+test("recipe update preview compares the approved method and amounts without modifying the saved kitchen", async t => {
+  const { meal, initial, preview, revise } = await recipeUpdateFixture(t);
+  revise();
+  const { status, body } = await preview();
+  assert.equal(status, 200);
+  assert.equal(body.status, "changed");
+  assert.deepEqual(body.comparison.saved, meal.recipe);
+  assert.equal(body.comparison.current.source.name, "Original test fixtures");
+  assert.deepEqual(body.comparison.changes.map(({ kind, before, after }) => [kind, before, after]), [
+    ["ingredient", "200 g", "250 g"], ["method", "Main method", "Oven"],
+    ["instruction", "Simmer the rice and tomatoes for 10 minutes.", "Bake the rice and tomatoes."],
+  ]);
+  assert.deepEqual(body.shoppingDelta.map(({ name, before, after, added, needsReview }) => [name, before, after, added, needsReview]),
+    [["rice", "200 g", "250 g", "50 g", false]]);
+  assert.notEqual(body.replacement.id, meal.id);
+  assert.deepEqual(body.replacement.recipe, body.comparison.current);
+  assert.equal(body.review.expectedMealId, meal.id);
+  assert.deepEqual((await preview()).body, body);
+  assert.deepEqual(await saved(), initial);
+  assert.equal(database.prepare("SELECT count(*) AS n FROM kitchen_command_receipt").get().n, 0);
+});
+
+test("recipe update preview includes the rest of this week and deducts available stock only once", async t => {
+  const { addDateDays, createPlannedMeal } = await app.sources.import("app/lib/kitchen-state.ts");
+  const { initial, preview, revise } = await recipeUpdateFixture(t, (meal, state) => {
+    state.pantry.push({ id: "bag", name: "rice", measure: "100 g" });
+    for (const offset of [1, 7]) {
+      const date = addDateDays(meal.date, offset);
+      state.meals[date] = createPlannedMeal(date, meal.recipe);
+    }
+  });
+  revise();
+  const { body } = await preview();
+  assert.deepEqual(body.shoppingDelta.map(({ name, before, after, added }) => [name, before, after, added]),
+    [["rice", "300 g", "350 g", "50 g"]]);
+  assert.deepEqual(await saved(), initial);
+});
+
+test("recipe update preview hides display-only changes, missing recipes and withdrawn source permissions", async t => {
+  const { initial, preview, revise } = await recipeUpdateFixture(t);
+  database.exec("UPDATE recipe_sources SET allow_images=1; UPDATE recipes SET image_url='https://example.invalid/other.jpg'");
+  assert.deepEqual((await preview()).body, { status: "unchanged" });
+  revise();
+  for (const permission of ["allow_display", "allow_index_text", "allow_cache"]) {
+    database.exec(`UPDATE recipe_sources SET ${permission}=0`);
+    assert.deepEqual(await preview(), { status: 200, body: { status: "unavailable" } });
+    database.exec(`UPDATE recipe_sources SET ${permission}=1`);
+  }
+  database.exec("UPDATE recipe_sources SET approval_status='pending'");
+  assert.deepEqual((await preview()).body, { status: "unavailable" });
+  database.exec("UPDATE recipe_sources SET approval_status='approved'");
+  database.exec("DELETE FROM recipes WHERE id='fixture-tomato-rice'");
+  assert.deepEqual((await preview()).body, { status: "unavailable" });
+  assert.deepEqual(await saved(), initial);
+});
+
+test("recipe update preview validates the target and refuses stale or caller-supplied recipe data", async t => {
+  const { initial, preview, revise } = await recipeUpdateFixture(t);
+  revise();
+  for (const fields of [{ date: "2028-02-31" }, { expectedMealId: "" }, { expectedRevision: -1 },
+    { timezone: "not-a-zone" }, { recipeId: "fixture-fish-bowl" }, { recipe: {} }, { approved: true }]) {
+    assert.equal((await preview(fields)).status, 400);
+  }
+  for (const fields of [{ expectedMealId: "another-dinner" }, { expectedRevision: 0 }]) {
+    assert.equal((await preview(fields)).body.error.code, "REVISION_CONFLICT");
+  }
+  const read = app.env.CATALOG.fetch;
+  app.env.CATALOG.fetch = async (...args) => {
+    const result = await read(...args);
+    database.exec("UPDATE recipe_sources SET allow_cache=0");
+    return result;
+  };
+  try {
+    const revoked = await preview();
+    assert.equal(revoked.status, 409);
+    assert.equal(revoked.body.error.code, "REVIEW_STALE");
+    assert.doesNotMatch(JSON.stringify(revoked.body), /Bake the rice/);
+  } finally { app.env.CATALOG.fetch = read; }
+  assert.deepEqual(await saved(), initial);
+});
+
+for (const reason of ["locked", "cooked", "profile"]) test(`recipe update preview withholds a review for a ${reason} conflict`, async t => {
+  const { DEFAULT_COOKING_PROFILE } = await app.sources.import("app/lib/kitchen-types.ts");
+  const { initial, preview, revise } = await recipeUpdateFixture(t, (meal, state) => {
+    if (reason === "locked") meal.locked = true;
+    if (reason === "cooked") {
+      meal.status = "cooked";
+      meal.completion = { id: "completed", at: new Date().toISOString(), deductions: [] };
+    }
+    if (reason === "profile") state.cookingProfile = { ...DEFAULT_COOKING_PROFILE, allergies: ["rice"] };
+  });
+  revise();
+  const { body } = await preview();
+  assert.equal(body.status, "changed");
+  assert.equal(body.review, null);
+  assert.match(body.blocked, /unlock|cooked|profile/i);
+  assert.deepEqual(await saved(), initial);
+});
+
 async function chatFixture(t) {
   const { options: { week } } = await planFixture(t);
   const turn = await app.sources.import("app/api/kitchen/plan-chat/turn/route.ts");
