@@ -598,6 +598,22 @@ returning shortage back on the to-buy list. Separate checks, later cycles and
 unrelated stock stay intact. Undo keeps the check for older receipts where
 it cannot distinguish an automatic check from a separate one.
 
+## The cooking receipt and the next dinner
+
+A recoverable browser draft can keep progress safe while a save is pending.
+The dinner panel waits for a confirmed kitchen before displaying its receipt.
+**Pantry changes** keeps the deduction amounts recorded at completion.
+[The next dinner](../app/lib/cooking-receipt.ts) uses the current saved pantry
+and the next planned date after the completed meal, including across weeks.
+It leaves cooked meals out of the reservation order and respects earlier
+uncooked dinners in the target week. The physical amounts shown omit
+ambiguous batches. The dinner shortage and shared weekly total are separate.
+
+The shopping link carries the target dinner identity and the originating
+completion ID. A later purchase can cover the shortage. Undoing the dinner
+keeps that purchase. If the completion has been replaced or undone, Shopping
+drops the return action for the old receipt.
+
 ## Chef: cook now is not planned-week availability
 
 With dinner/cooking kitchen context, the server uses the revision-checked saved

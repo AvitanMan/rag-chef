@@ -54,6 +54,7 @@ import { useKitchenOverlayInset } from "../lib/use-kitchen-overlay-inset";
 import { useKitchenRemovals } from "../lib/use-kitchen-removals";
 import { usePantryAdd } from "../lib/use-pantry-add";
 import { useViewScrollAndFocus } from "../lib/use-view-scroll-and-focus";
+import { receiptMealFor } from "../lib/kitchen-navigation";
 import type { ChefFlow, InstantDinnerContext, NavigationSection, OpenRecipeDetail, View } from "../lib/kitchen-navigation";
 import { DEFAULT_COOKING_PROFILE, type CookingProfile, type PantryStock, type PlannedMeal, type PersonalRecipeAmounts } from "../lib/kitchen-types";
 import { addDateDays, LEGACY_STORAGE_KEY, PREFERENCES_STORAGE_KEY, weekStart } from "../lib/kitchen-state";
@@ -182,6 +183,7 @@ export default function RagChefApp() {
   const [reviewDate, setReviewDate] = useState<string | null>(null);
   const purchases = useShoppingPurchases({ kitchen, week, today, active: view === "shop" });
   const { shoppingDinner, shoppingMeal, restoreShopping, shoppingCount, shoppingBadge, purchaseItems, reviewCount } = purchases;
+  const receiptOrigin = shoppingMeal && receiptMealFor(shoppingDinner, kitchen.state.meals);
   const [shoppingReview, setShoppingReview] = useState<ShoppingReview | null>(null);
   const [batchToIdentify, setBatchToIdentify] = useState<{ snapshot: PantryStock; version: number; fallbackFocus: () => HTMLElement | null } | null>(null);
   const identifyReturnFocus = useRef<HTMLElement | null>(null);
@@ -190,9 +192,9 @@ export default function RagChefApp() {
   const onCompleted = useCallback((meal: PlannedMeal) => {
     focusCompletedMealId.current = meal.id;
     setRecipeDrawer(null);
-    setChefFlow(current => ({ kind: "dinner", date: meal.date, origin: current.origin }));
+    setChefFlow(current => ({ kind: "dinner", date: meal.date, origin: view === "plan" ? "plan" : current.origin }));
     setView("chef");
-  }, []);
+  }, [view]);
   const workspace = useCookingWorkspace({
     meals: kitchen.state.meals, pantry: kitchen.state.pantry, today,
     revision: kitchen.getRevision(), dispatch: kitchen.dispatch, recoverable: kitchen.recoverable,
@@ -263,6 +265,21 @@ export default function RagChefApp() {
     focusCompletedMealId.current = null;
     heading.focus();
   }, [showChosenDinner, chosenDinner?.id, cooking, completionKind]);
+  // A purchase may remove the original action. In that case return to the updated heading.
+  const returnToReceipt = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (view === "shop") {
+      returnToReceipt.current = receiptOrigin?.completion?.id;
+      return;
+    }
+    if (!returnToReceipt.current) return;
+    if (displayedDinner?.completion?.id === returnToReceipt.current) {
+      if (kitchen.saveState === "saving" || kitchen.saveState === "pending") return;
+      const section = document.getElementById("next-dinner");
+      (section?.querySelector("button") ?? section?.querySelector("h3") ?? chosenDinnerHeading.current)?.focus();
+    }
+    returnToReceipt.current = undefined;
+  }, [view, receiptOrigin, displayedDinner, kitchen.saveState]);
   const instantScreen = view === "chef" && !pinnedRecipe && chefFlow.kind !== "pantry" && !showChosenDinner
     && !(activeUseSoonId && chefFlow.kind === "discovery") && !chefResult && !askingChef && !cooking;
   const discoveryError = instantScreen && localDiscoveryError ? localDiscoveryError : chefError;
@@ -329,7 +346,7 @@ export default function RagChefApp() {
       resetChefComposer(); setChefPortions("");
     }
     cancelReplacement(); setShoppingReview(null); setBatchToIdentify(null); cancelMethod();
-    requestEntryFocus(null);
+    requestEntryFocus(restored.view === "shop" && restored.shoppingDinner?.receipt ? "shop" : null);
     closePantryPreview(); closeReview();
     if (restored.week) setWeek(restored.week);
     restoreShopping(restored.shoppingDinner ?? null);
@@ -441,10 +458,10 @@ export default function RagChefApp() {
     clearSelectionNotice(); cancelReplacement(); setReviewDate(null); setFocusPantryPicks(false); setView(next);
   }
 
-  function openShopping(meal?: PlannedMeal) {
+  function openShopping(meal?: PlannedMeal, from?: PlannedMeal) {
     requestEntryFocus(meal?.status === "planned" ? "shop" : null);
     if (meal) setWeek(weekStart(meal.date));
-    purchases.openForMeal(meal);
+    purchases.openForMeal(meal, from);
     navigate("shop");
   }
 
@@ -453,7 +470,7 @@ export default function RagChefApp() {
     else if (chefOrigin === "plan") {
       const date = selectionDate;
       navigate("plan");
-      if (date) setFocusDate(date);
+      if (date) { setWeek(weekStart(date)); setFocusDate(date); }
     } else navigate("recipes");
   }
 
@@ -677,7 +694,7 @@ export default function RagChefApp() {
               identifyBatch={identifyChickpeaBatch}
               patch={patch => patchDinner(chosenDinner.date, chosenDinner.id, patch)} cook={() => cookMeal(chosenDinner.date)} change={newDinnerSearch}
               details={() => openMealRecipe(chosenDinner)}
-              shop={() => openShopping(chosenDinner)}
+              shop={() => openShopping(chosenDinner)} shopNext={meal => openShopping(meal, chosenDinner)}
               undo={() => undoCooked(chosenDinner.date)}
               favorite={kitchen.state.favoriteRecipeIds?.includes(chosenDinner.recipeId) ?? false}
               toggleFavorite={() => toggleFavorite(chosenDinner.recipeId)}
@@ -838,6 +855,7 @@ export default function RagChefApp() {
             dinnerContext={shoppingMeal && shoppingDinner ? {
               date: shoppingMeal.date, title: shoppingMeal.title, scope: shoppingDinner.scope,
               setScope: purchases.setScope, backToDinner: () => showDinner(shoppingMeal.date),
+              backToReceipt: receiptOrigin ? () => showDinner(receiptOrigin.date) : undefined,
             } : undefined}
             checked={kitchen.state.shoppingChecked}
             cycles={kitchen.state.shoppingCycles} purchases={kitchen.state.shoppingPurchases}

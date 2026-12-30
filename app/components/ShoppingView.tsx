@@ -17,6 +17,7 @@ interface DinnerShoppingContext extends ShoppingDinner {
   scope: "dinner" | "week";
   setScope: (scope: "dinner" | "week") => void;
   backToDinner: () => void;
+  backToReceipt?: () => void;
 }
 
 function PurchaseConfirmation({ purchase }: { purchase: ShoppingPurchase }) {
@@ -194,7 +195,9 @@ export function DurableShoppingView({ items, today, checked, cycles, purchases, 
         <div className="shopping-dinner-heading">
           <h2 ref={dinnerHeadingRef} tabIndex={-1}>{dinnerContext.title}</h2>
           <time dateTime={dinnerContext.date}>{dateLabel(dinnerContext.date)}</time>
-          <button className="text-button" onClick={dinnerContext.backToDinner}>Back to dinner</button>
+          {dinnerContext.backToReceipt
+            ? <button className="text-button" onClick={dinnerContext.backToReceipt}>Back to receipt</button>
+            : <button className="text-button" onClick={dinnerContext.backToDinner}>Back to dinner</button>}
         </div>
         <div className="shopping-scope" role="group" aria-label="Shopping list scope">
           <button className="secondary-button" aria-pressed={dinnerContext.scope === "dinner"} onClick={() => dinnerContext.setScope("dinner")}>For this dinner</button>

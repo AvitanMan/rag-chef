@@ -7,7 +7,17 @@ import { pantryDateGroups, type PantryFilter } from "./use-soon";
 
 export type View = "chef" | "recipes" | "pantry" | "plan" | "shop" | "settings";
 
-export type ShoppingDinner = { date: string; mealId: string; scope: "dinner" | "week" };
+export type ShoppingDinner = {
+  date: string; mealId: string; scope: "dinner" | "week";
+  receipt?: { date: string; mealId: string; completionId: string };
+};
+
+export function receiptMealFor(origin: ShoppingDinner | null, meals: KitchenState["meals"]) {
+  const receipt = origin?.receipt;
+  if (!receipt?.completionId) return;
+  const meal = meals[receipt.date];
+  if (meal?.status === "cooked" && meal.id === receipt.mealId && meal.completion?.id === receipt.completionId) return meal;
+}
 
 export function shoppingMealFor(origin: ShoppingDinner | null | undefined, week: string, meals: KitchenState["meals"]) {
   if (!origin || typeof origin.date !== "string" || (origin.scope !== "week" && origin.scope !== "dinner")) return;

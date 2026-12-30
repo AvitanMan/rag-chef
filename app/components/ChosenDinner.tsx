@@ -14,10 +14,11 @@ import { ChickpeaFormReview, ChickpeaPreparationNote, UnidentifiedChickpeas, typ
 import { dateLabel } from "../lib/date-label";
 import { DinnerAmounts } from "./DinnerAmounts";
 
-export function ChosenDinner({ meal, confirmedKitchen, today, readiness, eligibility, patch, saveCitrus, saveChickpea, identifyBatch, cook, change, details, shop, undo, favorite, toggleFavorite, methods, selectMethod, cancelMethod, methodsOpen, heading, focusOnMount }: {
+export function ChosenDinner({ meal, confirmedKitchen, shopNext, today, readiness, eligibility, patch, saveCitrus, saveChickpea, identifyBatch, cook, change, details, shop, undo, favorite, toggleFavorite, methods, selectMethod, cancelMethod, methodsOpen, heading, focusOnMount }: {
   heading: RefObject<HTMLHeadingElement | null>;
   focusOnMount: boolean;
   confirmedKitchen: KitchenState | null;
+  shopNext: (meal: PlannedMeal) => void;
   meal: PlannedMeal; today: string; readiness: MealReadiness | null;
   eligibility?: RecipeEligibility;
   saveCitrus: SaveCitrusChoice;
@@ -54,7 +55,7 @@ export function ChosenDinner({ meal, confirmedKitchen, today, readiness, eligibi
     {eligibility && !eligibility.eligible && <p className="diet-note" role="alert">This saved recipe conflicts with your current requirements. {eligibility.reasons.join(" ")}</p>}
     {Boolean(eligibility?.dietUnknowns.length) && <p className="diet-note">Diet not verified: {eligibility!.dietUnknowns.map(diet => diet.replaceAll("_", " ")).join(", ")}</p>}
     {cooked ? <>
-      {confirmedKitchen ? <DinnerReceipt meal={meal} />
+      {confirmedKitchen ? <DinnerReceipt meal={meal} kitchen={confirmedKitchen} today={today} shopNext={shopNext} />
         : <p role="status">Waiting for a confirmed save. Check the kitchen save status before shopping.</p>}
       <div className="dinner-actions">
         <button className="secondary-button" onClick={undo}>Undo cooked</button>

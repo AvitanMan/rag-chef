@@ -228,3 +228,24 @@
 @media (max-width: 760px) {
   .chef-answer { grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); }
 }
+
+.chosen-dinner .next-dinner {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  justify-items: start;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--green);
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.next-dinner > p:first-child { font-size: var(--text-sm); font-weight: 650; color: var(--ink-soft); }
+.next-dinner h3 { font: 500 var(--text-xl)/1.25 var(--serif); }
+.next-dinner h3, .next-dinner p, .next-dinner ul { margin: 0; }
+.next-dinner ul { padding: 0; list-style: none; }
+.next-dinner li { line-height: 1.6; }
+.next-dinner button { max-width: 100%; white-space: normal; }
