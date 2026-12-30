@@ -24,8 +24,9 @@ test.afterEach(async ({ request }) => {
 
 async function openChat(page: Page) {
   await navigate(page, "Plan");
-  if (await page.getByRole("button", { name: "Chat with Chef" }).isVisible())
-    await page.getByRole("button", { name: "Chat with Chef" }).click();
+  // On mobile the launcher mounts after the saved kitchen arrives.
+  if ((page.viewportSize()?.width ?? 1280) <= 1050)
+    await page.getByRole("button", { name: "Chat with Chef", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Message Chef" })).toBeVisible();
 }
 
@@ -126,8 +127,7 @@ test("partial delivery stays hypothetical until corrected and applied, then surv
   expect(attempts).toEqual([expected, expected]);
   expect(await saved(request)).toEqual(committed);
 
-  const close = page.getByRole("button", { name: "Close Plan chat" });
-  if (await close.isVisible()) await close.click();
+  if (isMobile) await page.getByRole("button", { name: "Close Plan chat", exact: true }).click();
   await navigate(page, "Shopping");
   await expect(page.getByRole("checkbox", { name: "Bought rice 70 g" })).not.toBeChecked();
   await page.getByText("Pantry additions (1)", { exact: true }).click();
