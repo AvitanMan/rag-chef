@@ -20,6 +20,9 @@ export async function installProbe(project) {
         method, durationMs, bytes: new TextEncoder().encode(text).byteLength,
         count: method === "list" ? result.length : result.catalogCount,
         full: method === "list" && args.length === 1 && args[0] === 1000,
+        selected: method === "list" && args.length === 2 && args[0] === 1000
+          && JSON.stringify(args[1]) === '${JSON.stringify({ recipeId })}'
+          && result.length === 1 && result[0].recipe.id === "${recipeId}",
       }));
     }
     return result;
@@ -108,7 +111,7 @@ async function measure(browser, size, sample) {
   }
 }
 
-async function run(size) {
+async function run(size, expectedRead) {
   const artifacts = process.env.RAG_CHEF_TEST_ARTIFACTS;
   const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ?? (existsSync(chrome) ? chrome : undefined);
@@ -128,13 +131,14 @@ async function run(size) {
   const log = await readFile(join(artifacts, "preview.log"), "utf8");
   const reads = log.split("\n").filter(line => line.includes('"event":"catalog-check"'))
     .map(line => JSON.parse(line.slice(line.indexOf('{"event":"catalog-check"'))));
-  const report = catalogReport(size, version, samples, reads);
+  const report = catalogReport(size, version, samples, reads, expectedRead);
   await writeFile(join(artifacts, "catalog-check.json"), JSON.stringify(report, null, 2) + "\n");
   if (samples.some(s => s.failure)) process.exitCode = 1;
 }
 
 // Only a matched pair of reads and one verified, visible reply count as a success.
-export function catalogReport(size, version, samples, reads) {
+export function catalogReport(size, version, samples, reads, expectedRead = "full") {
+  if (!["full", "selected"].includes(expectedRead)) throw new Error("Unknown expected Catalog read.");
   if (samples.length !== 21 || samples.some((sample, i) => sample.warmup !== (i === 0))) {
     throw new Error("Expected one warm-up followed by 20 attempts.");
   }
@@ -142,8 +146,9 @@ export function catalogReport(size, version, samples, reads) {
   for (const sample of samples) {
     const [search, list, ...extra] = reads.filter(r => r.requestId === sample.requestId);
     if (sample.requestId && samples.filter(s => s.requestId === sample.requestId).length === 1
-      && search?.method === "search" && list?.method === "list" && list.full && !extra.length
-      && search.count === size && list.count === size && validTime(search.durationMs) && validTime(list.durationMs)
+      && search?.method === "search" && list?.method === "list" && !extra.length
+      && (expectedRead === "full" ? list.full && !list.selected && list.count === size : list.selected && !list.full && list.count === 1)
+      && search.count === size && validTime(search.durationMs) && validTime(list.durationMs)
       && Number.isSafeInteger(list.bytes) && list.bytes > 0) {
       sample.lookupMs = search.durationMs;
       sample.finalReadMs = list.durationMs;
@@ -160,7 +165,7 @@ export function catalogReport(size, version, samples, reads) {
     return { p50: values[Math.ceil(values.length * 0.5) - 1], p95: values[Math.ceil(values.length * 0.95) - 1] };
   };
   return {
-    size, node: process.version, chromium: version, failures: measured.length - correct.length,
+    size, expectedRead, node: process.version, chromium: version, failures: measured.length - correct.length,
     modelCalls: measured.every(s => s.modelCalls !== undefined)
       ? measured.reduce((total, s) => total + s.modelCalls, 0) : null,
     replyMs: stats("replyMs"), lookupMs: stats("lookupMs"),
@@ -168,4 +173,4 @@ export function catalogReport(size, version, samples, reads) {
   };
 }
 
-if (process.argv[1] === import.meta.filename) await run(Number(process.argv[2]));
+if (process.argv[1] === import.meta.filename) await run(Number(process.argv[2]), process.argv[3]);

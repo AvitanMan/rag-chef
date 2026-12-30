@@ -24,6 +24,8 @@ if (mode === "pr") {
 const benchmark = mode === "catalog-check";
 const size = Number(process.argv[3]);
 if (benchmark && ![20, 500].includes(size)) throw new Error("Choose 20 or 500 recipes.");
+const expectedRead = process.argv[4] ?? "selected";
+if (benchmark && (!["full", "selected"].includes(expectedRead) || process.argv.length > 5)) throw new Error("Choose full or selected for the expected final read.");
 if (!["catalog-check", "integration", "e2e", "setup", "smoke", "dev", "chef", "journeys", "hosted", "hosted-dev"].includes(mode)) throw new Error("Choose catalog-check, integration, e2e, setup, smoke, dev, chef, journeys, hosted, or hosted-dev.");
 const prRun = process.argv[3] === "--pr";
 if (prRun && (!Object.hasOwn(prBrowserCases, mode) || process.argv.length !== 4)) throw new Error("The --pr filter requires a single configured PR browser mode.");
@@ -186,7 +188,8 @@ try {
   const preview = await launch("preview", previewArgs, { wait: false });
   await waitForServer(env.RAG_CHEF_TEST_BASE_URL, preview);
   if (benchmark) {
-    await launch("catalog-check", [join(root, "tools/testing/catalog-check.mjs"), String(size)]);
+    if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+    await launch("catalog-check", [join(root, "tools/testing/catalog-check.mjs"), String(size), expectedRead]);
     console.log("Catalog check report written.");
   } else if (mode === "integration") {
     await launch("rendered-html", ["--test", join(runtimeTests, "rendered-html.test.mjs")]);

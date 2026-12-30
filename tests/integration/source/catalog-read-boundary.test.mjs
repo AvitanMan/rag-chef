@@ -39,6 +39,8 @@ test("the private read boundary preserves optional arguments and all three embed
   await catalogReadService.embeddings("model", "recipe-step-v1", "rice");
   assert.deepEqual(fixture.calls, [["configured"], ["list", 1000, {}], ["embeddings", undefined, "recipe-search-v2", "rice"], ["embeddings", "model", "recipe-step-v1", "rice"]]);
   assert.deepEqual(calls[2], { version: 1, method: "embeddings", args: [null, null, "rice"], scope: { hosted: false, sourceIds: [] } });
+  await catalogReadService.list(1000, { recipeId: "rice" });
+  assert.deepEqual(fixture.calls.at(-1), ["list", 1000, { recipeId: "rice" }]);
   const controller = new AbortController();
   const result = await catalogReadService.search({ query: "rice", signal: controller.signal }, "model");
   assert.equal(result.signalSeen, true);
@@ -63,6 +65,7 @@ test("the private worker rejects mutation names, excess arguments and unrelated 
   for (const [method, args] of [
     ["upsertRecipe", [{}]], ["saveEmbeddings", [[]]], ["reviewMetadata", [[]]], ["__proto__", []],
     ["configured", [true]], ["list", [10, {}, "extra"]], ["list", [10, { sourceOverride: "all" }]],
+    ...["", "   ", "x".repeat(201), 1, true, null, ["a"]].map(recipeId => ["list", [1000, { recipeId }]]),
     ["embeddings", ["a", "b", "c", "d"]], ["sourcePolicy", []], ["search", [null, "model"]],
   ]) assert.equal((await worker.fetch(request(method, args), {})).status, 400);
   assert.equal((await worker.fetch(new Request("https://catalog.internal/read"), {})).status, 404);

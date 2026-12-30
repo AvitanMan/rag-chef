@@ -230,7 +230,9 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
     if (signal.aborted) return fail(499, "cancelled", "Request cancelled.");
     if (ranked.length) {
       try {
-        const latest = await catalog.list(1000);
+        const selected = dinner?.purpose === "cooking" && catalogRecipes.length === 1 && dinner.recipeId === catalogRecipes[0].id
+          ? { recipeId: dinner.recipeId } : undefined;
+        const latest = selected ? await catalog.list(1000, selected) : await catalog.list(1000);
         const current = new Map(latest.map((record) => [record.recipe.id, record]));
         for (const recipe of catalogRecipes) {
           const record = current.get(recipe.id);
@@ -239,7 +241,7 @@ async function answerChef(input: ChefRequest, context: ChefServiceContext, depen
             || JSON.stringify(record.metadata ?? null) !== JSON.stringify(retrieval.metadataByRecipeId[recipe.id] ?? null)) return fail(409, "context_changed", "This recipe or its reviewed details changed while Chef was answering. Open the current recipe and ask again.");
         }
         if (semanticSteps) {
-          const allowed = new Set((await catalog.list(1000, { forEmbedding: true })).map((record) => record.recipe.id));
+          const allowed = new Set((await catalog.list(1000, { forEmbedding: true, ...selected })).map((record) => record.recipe.id));
           if (ranked.some((item) => !allowed.has(item.recipe.id))) return fail(409, "context_changed", "Source permissions changed while Chef was answering. Open the current recipe and ask again.");
         }
         if (dinner?.kitchenRevision !== undefined && (await kitchen.read(household)).revision !== dinner.kitchenRevision) return fail(409, "context_changed", "Your kitchen changed while Chef was answering. Wait for saving, then ask again.");

@@ -94,7 +94,7 @@ test("Catalog service runs actual constrained lexical ranking entirely through i
 });
 
 test("Chef service uses the scoped saved profile without mutating input or invoking a model", async () => {
-  const { repository } = catalogPorts();
+  const { calls, repository } = catalogPorts();
   const catalog = createCatalogService(repository, { semanticSearchEnabled: () => false });
   const current = makeDocument(); current.state.cookingProfile = { ...DEFAULT_COOKING_PROFILE, allergies: ["peanut"] };
   let reads = 0;
@@ -106,6 +106,7 @@ test("Chef service uses the scoped saved profile without mutating input or invok
   const answer = await chef.answer(input, { household: context });
   assert.deepEqual(answer.recipes.map(recipe => recipe.id), ["plain"]);
   assert.notEqual(answer.generation, "ai"); assert.ok(reads > 0);
+  assert.deepEqual(calls, [["list", 1000], ["list", 1000]], "discovery still checks the full list even with one eligible recipe");
   assert.deepEqual(input, before);
 });
 

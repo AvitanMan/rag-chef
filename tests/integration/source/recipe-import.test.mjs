@@ -1461,6 +1461,62 @@ test("step vector writes cannot attach stale content to a new recipe or bypass r
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM recipe_embeddings WHERE kind='recipe-step-v1'").get().n, 0);
 });
 
+test("a selected catalog read filters within the approved window and keeps the complete record", async () => {
+  await importOne(await draft(0));
+  await importOne(await draft(1));
+  const [first, second] = await store.listCatalogRecipes(2);
+  const recipeId = second.recipe.id;
+  assert.deepEqual(await store.listCatalogRecipes(2, { recipeId }), [second]);
+  assert.deepEqual(await store.listCatalogRecipes(1, { recipeId }), []);
+  assert.deepEqual(await store.listCatalogRecipes(2, { recipeId: "absent" }), []);
+  assert.deepEqual(await store.listCatalogRecipes(2), [first, second]);
+  db.exec("UPDATE recipe_sources SET allow_embed=0");
+  assert.deepEqual(await store.listCatalogRecipes(2, { recipeId, forEmbedding: true }), []);
+  assert.deepEqual(await store.listCatalogRecipes(2, { recipeId }), [second]);
+});
+
+for (const [change, update] of [
+  ["unchanged", ""],
+  ["step edited", "UPDATE recipe_instruction_steps SET text='Simmer for 15 minutes.'"],
+  ["ingredient edited", "UPDATE recipe_ingredients SET original_measure='3 cups'"],
+  ["review withdrawn", "DELETE FROM recipe_metadata"],
+  ["permission revoked", "UPDATE recipe_sources SET approval_status='revoked'"],
+  ["display disabled", "UPDATE recipe_sources SET allow_display=0"],
+  ["index disabled", "UPDATE recipe_sources SET allow_index_text=0"],
+  ["kitchen revised", "UPDATE kitchen_state SET revision=revision+1"],
+]) test(`Chef rechecks a selected cooking step after search: ${change}`, async t => {
+  const { catalogId } = await importOne(await draft(0, { instructions: ["Simmer for 8 minutes."] }));
+  assert.equal((await metadataRoute.POST(metadataRequest([await metadataReview()]))).status, 200);
+  await importOne(await draft(1));
+  const kitchenState = { schemaVersion: 2, pantry: [], meals: {}, shoppingChecked: {}, migratedLegacy: true };
+  db.prepare("INSERT INTO kitchen_state VALUES (?, ?, ?, ?)").run("local-household", JSON.stringify(kitchenState), 5, "2026-10-25T12:00:00Z");
+  const before = modelCalls;
+  const fetch = env.CATALOG.fetch;
+  const reads = [];
+  t.mock.method(env.CATALOG, "fetch", async (url, options) => {
+    const { method, args } = JSON.parse(options.body);
+    const response = await fetch(url, options);
+    if (method === "search" && update) db.exec(update);
+    if (method === "list") reads.push([args, (await response.clone().json()).map(record => record.recipe.id)]);
+    return response;
+  });
+  const response = await chefRoute.POST(chefRequest({ query: "How long does this step take?",
+    context: { recipeId: catalogId, purpose: "cooking", stepEvidenceId: "S1", kitchenRevision: 5 } }));
+  const body = await response.json();
+  if (update) {
+    assert.equal(response.status, 409);
+    assert.equal(body.error.code, "context_changed");
+    assert.equal(body.answer, undefined);
+  } else {
+    assert.equal(response.status, 200);
+    assert.equal(body.retrieval.catalogCount, 2);
+    assert.equal(body.answer, "Simmer for 8 minutes.");
+    assert.equal(body.citations[0].recipeId, catalogId);
+  }
+  assert.equal(modelCalls, before);
+  assert.deepEqual(reads, [[[1000, { recipeId: catalogId }], update.startsWith("UPDATE recipe_sources") ? [] : [catalogId]]]);
+});
+
 test("source revocation during answer verification is rechecked before returning generated prose", async () => {
   const saved = await importOne(await draft());
   mockChef([], (answer) => { db.exec("UPDATE recipe_sources SET approval_status='revoked'"); return { ...answer, answerStatus: "answered", sourceFacts: [{ recipeId: "R1", evidenceId: "S2" }] }; });
@@ -2111,7 +2167,7 @@ test("hosted search and Chef retain saved exclusions, isolate source scope, and 
   await importOne(await draft(2, { title: "Chicken Rice", ingredients: [{ name: "rice", measure: "200 g" }, { name: "chicken", measure: "200 g" }] }));
   await store.upsertApprovedRecipeSource({ id: "local-only", name: "Local-only source", url: "https://example.test/", licenseId: "MIT", permissionBasis: "Original synthetic fixture", approvalStatus: "approved", approvedBy: "Test", allowDisplay: true, allowCache: true, allowIndexText: true, allowEmbed: true });
   const localRecipe = { ...(await store.listCatalogRecipes())[0].recipe, id: "local-only-rice", title: "Private Local Rice" };
-  await store.upsertCatalogRecipe({ sourceId: "local-only", recipe: localRecipe, contentHash: await embeddings.recipeEmbeddingContentHash(localRecipe), searchText: "Private Local Rice" });
+  const privateRecord = await store.upsertCatalogRecipe({ sourceId: "local-only", recipe: localRecipe, contentHash: await embeddings.recipeEmbeddingContentHash(localRecipe), searchText: "Private Local Rice" });
   const authz = await load("household");
   const at = new Date().toISOString(), secret = "isolated-catalog-session-signing-secret-38c4a"; // gitleaks:allow -- synthetic signing key for disposable test sessions only.
   db.prepare("INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt) VALUES(?,?,?,?,?,?)").run("hosted-reader", "Reader", "reader@example.test", 1, at, at);
@@ -2133,6 +2189,7 @@ test("hosted search and Chef retain saved exclusions, isolate source scope, and 
     const catalog = await catalogRoute.GET(hostedRequest("/api/recipes/catalog"));
     assert.equal(catalog.status, 200);
     assert.ok(!(await catalog.json()).recipes.some(recipe => recipe.title === "Private Local Rice"));
+    assert.deepEqual(await store.listCatalogRecipes(1000, { recipeId: privateRecord.catalogId }), []);
     const searchResponse = await searchRoute.GET(hostedRequest("/api/recipes?q=rice&equipment=Oven"));
     assert.equal(searchResponse.status, 200);
     assert.deepEqual((await searchResponse.json()).recipes.map(recipe => recipe.title), ["Plain Rice"]);
