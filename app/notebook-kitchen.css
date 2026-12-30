@@ -586,7 +586,7 @@
   text-wrap: balance;
 }
 
-.cooking-mode :is(.cook-help, .cook-ingredients) {
+.cooking-mode :is(.cook-help, .cook-ingredients, .earlier-advice) {
   margin: 0;
   padding: var(--space-xs) 0;
   border: 0;
@@ -600,6 +600,41 @@
   min-height: 44px;
   align-content: center;
 }
+
+.cooking-mode .earlier-advice { margin-block-end: var(--space-sm); }
+.earlier-advice h3 { margin: 0; font: 600 1rem/1.5 var(--sans); }
+.earlier-advice h3 button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 44px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+}
+.earlier-advice h3 button::before {
+  content: "";
+  border: .375rem solid transparent;
+  border-inline-start: .625rem solid currentColor;
+  border-inline-end: 0;
+}
+.earlier-advice h3 button[aria-expanded="true"]::before { transform: rotate(90deg); }
+.earlier-advice > section {
+  margin-bottom: var(--space-sm);
+  padding: var(--space-md) var(--space-md) var(--space-xs);
+  background: var(--surface-muted);
+  border-inline-start: 3px solid var(--action);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.earlier-advice p { margin: 0 0 var(--space-sm); }
+.earlier-advice .earlier-question { color: var(--ink-soft); font-size: var(--text-sm); }
+.earlier-advice h4 { margin: var(--space-md) 0 var(--space-xs); font: 600 var(--text-sm)/1.5 var(--sans); }
+.earlier-advice blockquote { margin: 0; color: var(--ink-soft); font-size: var(--text-sm); }
+.earlier-advice a { display: flex; align-items: center; width: fit-content; max-width: 100%; min-height: 44px; font-size: var(--text-sm); }
+.earlier-advice .text-button { margin-inline-start: calc(-1 * var(--space-sm)); }
 
 .cooking-mode > footer button:disabled {
   color: var(--ink-soft);

@@ -1,7 +1,6 @@
-import { test, expect, type APIRequestContext } from "@playwright/test";
-import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
-import { realpathSync, writeFileSync } from "node:fs";
+import { expect, type APIRequestContext } from "@playwright/test";
+import { test } from "./cooking-fixture";
+import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { KitchenState, PlannedMeal } from "../../../app/lib/kitchen-types";
 import type { Recipe } from "../../../app/lib/recipe-types";
@@ -9,8 +8,6 @@ import type { ChefApiResponse, ChefRequest } from "../../../app/lib/chef-schema"
 import { readAfterSave } from "./pending-kitchen-outbox";
 import { writeFile } from "node:fs/promises";
 const TODAY = "2026-10-22";
-const importedIds: string[] = [];
-let catalogCountBefore = 0;
 const empty = (): KitchenState => ({ schemaVersion: 2, pantry: [], meals: {}, shoppingChecked: {}, migratedLegacy: true });
 async function read(request: APIRequestContext) { return (await request.get("/api/kitchen")).json(); }
 async function save(request: APIRequestContext, state: KitchenState) {
@@ -20,29 +17,7 @@ async function save(request: APIRequestContext, state: KitchenState) {
 function meal(recipe: Recipe, cooked = false): PlannedMeal {
   return { id: "review-dinner", date: TODAY, recipeId: recipe.id, recipe, title: recipe.title, baseServings: recipe.servings ?? null, servings: recipe.servings ?? null, batches: 1, locked: false, status: cooked ? "cooked" : "planned", ingredientOverrides: {}, ...(cooked ? { completion: { id: "already-completed", at: "2026-10-22T08:00:00.000Z", deductions: [] } } : {}) };
 }
-async function importRecipe(request: APIRequestContext, title: string, instructions: string[], ingredients = [{ name: "rice", measure: "200 g" }]): Promise<Recipe> {
-  const source = { sourceUrl: "https://en.wikibooks.org/wiki/Cookbook:" + title.replaceAll(" ", "_"), title, ingredients, instructions, servings: 2 };
-  const reviewHash = createHash("sha256").update(JSON.stringify(source)).digest("hex");
-  const response = await request.post("/api/admin/recipes/import", { headers: { "Idempotency-Key": crypto.randomUUID() }, data: { recipes: [{ ...source, reviewed: true, reviewHash }] } });
-  expect(response.status()).toBe(202);
-  const accepted = await response.json();
-  expect(accepted.statusUrl).toBe(`/api/admin/catalog/jobs/${accepted.job.id}`);
-  let job = accepted.job;
-  await expect.poll(async () => {
-    const status = await request.get(accepted.statusUrl);
-    expect(status.ok()).toBeTruthy();
-    job = (await status.json()).job;
-    return job.status;
-  }, { timeout: 30_000 }).toBe("succeeded");
-  const result = job.result.results[0];
-  if (result.catalogId) importedIds.push(result.catalogId);
-  expect(result.status).not.toBe("failed");
-  const catalog = await (await request.get("/api/recipes/catalog")).json();
-  return catalog.recipes.find((item: Recipe) => item.id === result.catalogId);
-}
 test.beforeEach(async ({ page, request }, info) => {
-  importedIds.length = 0;
-  catalogCountBefore = (await (await request.get("/api/recipes/catalog")).json()).recipes.length;
   const now = new Date(TODAY + "T12:00:00+03:00");
   // Keep native performance.now() and animation frames for the sauce probe.
   if (info.tags.includes("@sauce-timing")) await page.clock.setFixedTime(now);
@@ -53,14 +28,6 @@ test.afterEach(async ({ request }, info) => {
   if (info.tags.includes("@sauce-timing")) {
     await request.post(process.env.RAG_CHEF_TEST_MODEL_URL + "/__test/control", { data: { mode: "valid", resetCalls: true } });
   }
-  if (!importedIds.length) return;
-  // Remove only this test's imports from the harness's disposable database.
-  const state = process.env.RAG_CHEF_TEST_STATE_DIR;
-  if (!state || realpathSync(state) !== realpathSync(resolve(process.cwd(), "..", "d1-state"))) throw new Error("Cooking regressions require the isolated test harness.");
-  if (!importedIds.every(id => /^wikibooks:[a-f0-9]{64}$/.test(id))) throw new Error("Unexpected synthetic recipe identity.");
-  const sql = `DELETE FROM recipes WHERE id IN (${importedIds.map(id => `'${id}'`).join(",")});`;
-  execFileSync(process.execPath, ["node_modules/wrangler/bin/wrangler.js", "d1", "execute", "DB", "--local", "--config", "wrangler.jsonc", "--persist-to", state, "--command", sql], { timeout: 20000, stdio: "pipe" });
-  expect((await (await request.get("/api/recipes/catalog")).json()).recipes.length).toBe(catalogCountBefore);
 });
 test("cooking again from a cooked dinner uses an unattached session and preserves kitchen history", async ({ page, request }) => {
   const catalog = await (await request.get("/api/recipes/catalog")).json();
@@ -167,8 +134,8 @@ test("the cooked card repeats a selected method with original quantities and con
   await expect(dinner.getByRole("button", { name: "Cook dinner", exact: true })).toBeVisible();
 });
 
-test("procedural source directions stay in the full method until cooking is finished", async ({ page, request }) => {
-  const source = await importRecipe(request, "Cooking Review Directions", ["Boil water.", "Cook rice according to package instructions", "Drain and serve."]);
+test("procedural source directions stay in the full method until cooking is finished", async ({ importRecipe, page, request }) => {
+  const source = await importRecipe("Cooking Review Directions", ["Boil water.", "Cook rice according to package instructions", "Drain and serve."]);
   expect(source.instructions[1]).toBe("Cook rice according to package instructions");
   await save(request, { ...empty(), meals: { [TODAY]: meal(source) } });
   await page.goto("/"); await page.getByRole("button", { name: "Cook dinner", exact: true }).click();
@@ -208,8 +175,8 @@ test("previously saved sessions attached to cooked dinners can finish without re
   expect((await read(request)).state.pantry).toEqual(pantry);
   expect(await page.evaluate(() => localStorage.getItem("rag-chef-cooking-v1"))).toBeNull();
 });
-test("a checked step answer stays usable while an optional Chef tip is reviewed", async ({ page, request }) => {
-  const source = await importRecipe(request, "Stirred Tomato Sauce", ["Stir for 45 seconds.", "Serve the sauce."],
+test("a checked step answer stays usable while an optional Chef tip is reviewed", async ({ importRecipe, page, request }) => {
+  const source = await importRecipe("Stirred Tomato Sauce", ["Stir for 45 seconds.", "Serve the sauce."],
     [{ name: "tomatoes", measure: "400 g" }]);
   await save(request, { ...empty(), meals: { [TODAY]: meal(source) } });
   const before = await read(request);
@@ -299,8 +266,8 @@ test("a checked step answer stays usable while an optional Chef tip is reviewed"
   }
 });
 
-test("numbered source directions keep their canonical step evidence IDs in cooking help", async ({ page, request }) => {
-  const source = await importRecipe(request, "Cooking Review Numbered Rice", ["1. Rinse the rice.", "2. Simmer the rice for 10 minutes."]);
+test("numbered source directions keep their canonical step evidence IDs in cooking help", async ({ importRecipe, page, request }) => {
+  const source = await importRecipe("Cooking Review Numbered Rice", ["1. Rinse the rice.", "2. Simmer the rice for 10 minutes."]);
   expect(source.instructions[0]).toBe("1. Rinse the rice.");
   await save(request, { ...empty(), meals: { [TODAY]: meal(source) } });
   await page.goto("/"); await page.getByRole("button", { name: "Cook dinner", exact: true }).click();
@@ -350,8 +317,8 @@ test("numbered source directions keep their canonical step evidence IDs in cooki
   }
 });
 
-test("cooking answers follow the selected method and a late reply stays on its original step", async ({ page, request }) => {
-  const source = await importRecipe(request, "Cooking Review Method Rice", [
+test("cooking answers follow the selected method and a late reply stays on its original step", async ({ importRecipe, page, request }) => {
+  const source = await importRecipe("Cooking Review Method Rice", [
     "Stovetop", "Warm the broth.", "Simmer the rice.", "Oven", "Rinse the rice.", "Warm the sauce gently. Do not let it boil.",
   ]);
   await save(request, { ...empty(), meals: { [TODAY]: meal(source) } });
@@ -414,15 +381,15 @@ test("cooking answers follow the selected method and a late reply stays on its o
   expect(await read(request)).toEqual(kitchenBefore);
 });
 
-test("reserved ingredient follow-ups cross a step, clarify two liquids and reset on recipe change", async ({ page, request }) => {
+test("reserved ingredient follow-ups cross a step, clarify two liquids and reset on recipe change", async ({ importRecipe, page, request }) => {
   const water = { name: "pasta water", measure: "1 cup" };
-  const pasta = await importRecipe(request, "Pasta with Sauce", [
+  const pasta = await importRecipe("Pasta with Sauce", [
     "Reserve 1 cup of pasta water.", "Stir ¼ cup of it into the sauce.",
   ], [water, { name: "sauce", measure: "100 ml" }]);
-  const broth = await importRecipe(request, "Pasta with Broth", [
+  const broth = await importRecipe("Pasta with Broth", [
     "Reserve 1 cup of pasta water and ½ cup of broth.", "Add ¼ cup of the reserved pasta water and 2 tablespoons of the reserved broth to the sauce.",
   ], [water, { name: "broth", measure: "½ cup" }, { name: "sauce", measure: "100 ml" }]);
-  const rice = await importRecipe(request, "Rice with Peas", ["Warm the rice and peas."], [
+  const rice = await importRecipe("Rice with Peas", ["Warm the rice and peas."], [
     { name: "rice", measure: "200 g" }, { name: "peas", measure: "80 g" },
   ]);
   await save(request, { ...empty(), meals: {
@@ -511,8 +478,8 @@ test("reserved ingredient follow-ups cross a step, clarify two liquids and reset
   expect(fresh).toContain("?");
 });
 
-test("Chef distinguishes the saved milk amount from the original numbered direction in the selected method", async ({ page, request }) => {
-  const source = await importRecipe(request, "Cooking Review Oven Milk Rice", [
+test("Chef distinguishes the saved milk amount from the original numbered direction in the selected method", async ({ importRecipe, page, request }) => {
+  const source = await importRecipe("Cooking Review Oven Milk Rice", [
     "Stovetop", "Simmer the rice and milk together.", "Oven", "Rinse the rice.", "Pour in 100 ml milk.",
   ], [{ name: "rice", measure: "200 g" }, { name: "milk", measure: "100 ml" }]);
   const dinner = { ...meal(source), ingredientOverrides: { "1": "175 ml" } };
@@ -547,8 +514,8 @@ for (const fixture of [
   { title: "Vanilla Milk Pudding", steps: ["Whisk 50 ml of milk with the cornstarch.", "Stir in 150 ml of milk and simmer until thick."], explicit: true },
   { title: "Cinnamon Milk Pudding", steps: ["Whisk some of the milk with the cornstarch.", "Stir in the remaining milk and simmer until thick."], explicit: false },
 ]) {
-  test(`Chef keeps repeated additions separate from the saved dinner total for ${fixture.title}`, async ({ page, request }) => {
-    const source = await importRecipe(request, fixture.title, fixture.steps, [{ name: "milk", measure: "200 ml" }, { name: "cornstarch", measure: "10 g" }]);
+  test(`Chef keeps repeated additions separate from the saved dinner total for ${fixture.title}`, async ({ importRecipe, page, request }) => {
+    const source = await importRecipe(fixture.title, fixture.steps, [{ name: "milk", measure: "200 ml" }, { name: "cornstarch", measure: "10 g" }]);
     await page.goto("/");
     await page.getByRole("textbox", { name: "Dinner request" }).fill(source.title);
     await page.getByRole("button", { name: "Find my dinner", exact: true }).click();
@@ -626,8 +593,8 @@ for (const fixture of [
   });
 }
 
-test("step history keeps the clarification's source ID and only the checked answer after a Chef tip", async ({ page, request }) => {
-  const source = await importRecipe(request, "Green Rice Probe", ["Warm the rice and peas.", "Stir for 45 seconds.", "Serve the rice."],
+test("step history keeps the clarification's source ID and only the checked answer after a Chef tip", async ({ importRecipe, page, request }) => {
+  const source = await importRecipe("Green Rice Probe", ["Warm the rice and peas.", "Stir for 45 seconds.", "Serve the rice."],
     [{ name: "rice", measure: "200 g" }, { name: "peas", measure: "80 g" }]);
   await save(request, { ...empty(), meals: { [TODAY]: meal(source) } });
   await page.goto("/");
@@ -669,9 +636,9 @@ test("step history keeps the clarification's source ID and only the checked answ
   }
 });
 
-test("Chef adapts sauce advice as the cook adds water and reaches the spoon cue", async ({ page, request }) => {
+test("Chef adapts sauce advice as the cook adds water and reaches the spoon cue", async ({ importRecipe, page, request }) => {
   const step = "Stir in 1 tablespoon of reserved water at a time until the sauce coats the spoon.";
-  const source = await importRecipe(request, "Tomato Pasta Sauce", [
+  const source = await importRecipe("Tomato Pasta Sauce", [
     "Warm the tomato sauce.", step, "Serve over pasta.",
   ], [{ name: "tomato sauce", measure: "200 ml" }, { name: "reserved water", measure: "60 ml" }, { name: "pasta", measure: "200 g" }]);
   const dinner = meal(source);
@@ -736,7 +703,7 @@ test("Chef adapts sauce advice as the cook adds water and reaches the spoon cue"
 const sauceQuestions = ["And for how long?", "How many minutes do I give it?"];
 const saucePrompt = "What do I do with the sauce?";
 
-test("Saved sauce follow-ups distinguish simmering from resting", { tag: "@sauce-timing" }, async ({ page, request, browser }, info) => {
+test("Saved sauce follow-ups distinguish simmering from resting", { tag: "@sauce-timing" }, async ({ importRecipe, page, request, browser }, info) => {
   test.setTimeout(120_000);
   const control = process.env.RAG_CHEF_TEST_MODEL_URL + "/__test/control";
   const report = { stub: "focused_step", browser: browser.version(), project: info.project.name, node: process.version, attempts: [] as object[] };
@@ -745,7 +712,7 @@ test("Saved sauce follow-ups distinguish simmering from resting", { tag: "@sauce
   for (const timed of [true, false]) {
     if (!timed) await page.evaluate(() => localStorage.removeItem("rag-chef-cooking-v1"));
     const step = timed ? "Simmer the sauce for 8–10 minutes. Rest for 5 minutes." : "Simmer the sauce. Rest for 5 minutes.";
-    const source = await importRecipe(request, timed ? "Timed Sauce" : "Untimed Sauce", [step], [{ name: "tomatoes", measure: "400 g" }]);
+    const source = await importRecipe(timed ? "Timed Sauce" : "Untimed Sauce", [step], [{ name: "tomatoes", measure: "400 g" }]);
     await save(request, { ...empty(), meals: { [TODAY]: meal(source) } });
     await page.goto("/");
     const before = await readAfterSave(page, request);

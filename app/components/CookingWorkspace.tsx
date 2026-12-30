@@ -4,6 +4,7 @@ import { ChefAnswerContent } from "./CookingTechniqueReferences";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { EarlierAdviceDisclosure } from "./EarlierAdvice";
 import { CookingResume } from "./CookingResume";
 import { Modal } from "./Modal";
 import { ThemeToggle } from "./ThemeToggle";
@@ -62,7 +63,7 @@ function ExtraCookingTimers({ session, now, onChange, sourceSeconds }: { session
   </section>;
 }
 
-export function CookingWorkspace({ session, visible, resume, discard, onChange, close, finish, completionReview, chefBusy = false, chefUnavailable = "", chefError = "", chefReply = null, askChefStep }: {
+export function CookingWorkspace({ session, visible, resume, discard, onChange, close, finish, completionReview, chefBusy = false, chefUnavailable = "", chefError = "", chefReply = null, earlierAdvice, askChefStep }: {
   session: CookingSession;
   visible: boolean;
   resume: () => void;
@@ -84,8 +85,8 @@ export function CookingWorkspace({ session, visible, resume, discard, onChange, 
     [visible, session.recipe, session.instructions, session.step]);
   const [helpQuestion, setHelpQuestion] = useState("");
   const [lastHelpRequest, setLastHelpRequest] = useState<{ question: string; step: number } | null>(null);
-  // Discard a request as soon as its displayed step changes, even if the cook later returns to it.
-  if (lastHelpRequest && lastHelpRequest.step !== session.step) setLastHelpRequest(null);
+  // Submitted questions belong only to the active step. A draft stays separate.
+  if (lastHelpRequest && (!visible || lastHelpRequest.step !== session.step)) setLastHelpRequest(null);
   const [minutesInput, setMinutesInput] = useState(String(Math.floor(session.timer.durationMs / 60_000)));
   const [secondsInput, setSecondsInput] = useState(String(Math.floor(session.timer.durationMs / 1000) % 60));
   const [timerError, setTimerError] = useState("");
@@ -211,6 +212,7 @@ export function CookingWorkspace({ session, visible, resume, discard, onChange, 
     <main ref={content}>
       {completionReview ?? <>
       <div className="cook-step-number">Step {session.step + 1}</div><p>{stepText}</p>
+      {earlierAdvice && <EarlierAdviceDisclosure key={earlierAdvice.step} exchange={earlierAdvice} />}
       <ExtraCookingTimers session={session} now={now} onChange={onChange} sourceSeconds={sourceSeconds} />
       <details className="cook-ingredients"><summary>Ingredients for this dinner</summary><section role="region" aria-label="Ingredients for this dinner">
         <p className="quantity-note">{session.plannedMeal ? session.plannedMeal.servings ? `${session.plannedMeal.servings} servings` : `${mealScale(session.plannedMeal)} recipe batches` : "Original recipe quantities"}.{!authoredSteps && " Source directions retain their original wording."}</p>
