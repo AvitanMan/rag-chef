@@ -1536,6 +1536,64 @@ test("step explanations receive the canonical focused step and separately attrib
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM kitchen_state").get().n, 0);
 });
 
+test("a checked cooking answer reaches the gateway before the optional model finishes", { timeout: 5000 }, async () => {
+  const instruction = "Stir for 45 seconds.";
+  const { catalogId } = await importOne(await draft(0, { instructions: [instruction] }));
+  const tip = "Move the spoon along the bottom of the pan.";
+  for (const outcome of ["approved", "rejected", "timeout", "changed"]) {
+    const pending = Promise.withResolvers();
+    const calls = [];
+    globalThis.fetch = async (_url, { body }) => {
+      const context = JSON.parse(JSON.parse(body).messages[1].content);
+      calls.push(context.task);
+      if (context.task === "suggest_cooking_tip") {
+        await pending.promise;
+        if (outcome === "timeout") throw new DOMException("Timeout", "TimeoutError");
+        return Response.json({ message: { content: JSON.stringify({ tip }) } });
+      }
+      return Response.json({ message: { content: JSON.stringify({ suitable: outcome !== "rejected" }) } });
+    };
+    const request = chefRequest({ query: "What should it look like?",
+      context: { recipeId: catalogId, purpose: "cooking", stepEvidenceId: "S1" } });
+    request.headers.set("accept", "application/x-ndjson");
+    const response = await chefRoute.POST(request);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "application/x-ndjson");
+    const reader = response.body.getReader();
+    const first = new TextDecoder().decode((await reader.read()).value);
+    assert.ok(first.endsWith("\n"));
+    const answer = JSON.parse(first);
+    assert.match(answer.answer, /45 seconds.*does not specify.*cue/i);
+    assert.equal(answer.answerStatus, "unsupported");
+    assert.deepEqual(answer.sourceFacts, [{ recipeId: catalogId, evidenceId: "S1", fact: instruction }]);
+    assert.equal(answer.cookingTip, undefined);
+    assert.equal(answer.citations[0].recipeId, catalogId);
+    if (outcome === "changed") db.exec("DELETE FROM recipes");
+    pending.resolve();
+    const tail = await reader.read();
+    if (outcome === "approved") {
+      assert.equal(new TextDecoder().decode(tail.value), JSON.stringify({ cookingTip: tip }) + "\n");
+      assert.equal((await reader.read()).done, true);
+    } else assert.equal(tail.done, true);
+    assert.deepEqual(calls, outcome === "timeout" ? ["suggest_cooking_tip"] : ["suggest_cooking_tip", "review_cooking_tip"]);
+  }
+});
+
+test("cooking stream opt-in still returns ordinary JSON when the source forbids an optional action", async () => {
+  const instruction = "Stir the rice. Do not crush the grains.";
+  const { catalogId } = await importOne(await draft(0, { instructions: [instruction] }));
+  const request = chefRequest({ query: "How do I do that?",
+    context: { recipeId: catalogId, purpose: "cooking", stepEvidenceId: "S1" } });
+  request.headers.set("accept", "application/x-ndjson");
+  modelCalls = 0;
+  const response = await chefRoute.POST(request);
+  assert.match(response.headers.get("content-type"), /application\/json/);
+  const answer = await response.json();
+  assert.match(answer.answer, /Do not crush/);
+  assert.equal(answer.cookingTip, undefined);
+  assert.equal(modelCalls, 0);
+});
+
 test("step help preserves its cited instruction when a practical suggestion is accepted or rejected", async () => {
   const instruction = "Fold the beans into the rice. Keep the beans whole.";
   const { catalogId } = await importOne(await draft(0, { instructions: [instruction] }));

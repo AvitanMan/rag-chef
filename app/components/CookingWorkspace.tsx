@@ -69,7 +69,7 @@ export function CookingWorkspace({ session, visible, resume, discard, onChange, 
   chefBusy?: boolean;
   chefUnavailable?: string;
   chefError?: string;
-  chefReply?: (Pick<ChefApiResponse, "answer" | "sourceFacts" | "chefChanges" | "citations" | "generation" | "resolvedContext" | "answerStatus" | "answerKind" | "planningFacts" | "cookingTechniques" | "cookingInstruction" | "cookingTip"> & { requestQuery?: string }) | null;
+  chefReply?: (Pick<ChefApiResponse, "answer" | "sourceFacts" | "chefChanges" | "citations" | "generation" | "resolvedContext" | "answerStatus" | "answerKind" | "planningFacts" | "cookingTechniques" | "cookingInstruction" | "cookingTip"> & { requestQuery?: string; checkingTip?: boolean }) | null;
   askChefStep?: (question: string) => void;
   onChange: (session: CookingSession) => void;
   close: () => void;
@@ -228,6 +228,7 @@ export function CookingWorkspace({ session, visible, resume, discard, onChange, 
         {!chefBusy && chefReply && lastHelpRequest?.step === session.step && chefReply.requestQuery === lastHelpRequest.question && chefReply.resolvedContext?.stepEvidenceId === sourceStepId && <div className="step-chef-reply" aria-live="polite">
           <strong>{chefReply.answerKind === "planning_quantities" ? "Saved dinner calculation" : chefReply.generation === "ai" ? "Chef explanation" : "Recipe reference"}</strong>
           <ChefAnswerContent result={chefReply} />
+          {chefReply.checkingTip && <p className="quantity-note">Checking an optional Chef tip…</p>}
           {chefReply.answerStatus === "unverified" && <button className="secondary-button" disabled={Boolean(chefUnavailable) || chefBusy} onClick={() => askChefStep(lastHelpRequest.question)}>Retry step answer</button>}
           {chefReply.sourceFacts.length > 0 && <details className="step-source-evidence"><summary>Source for this answer</summary>{chefReply.sourceFacts.map((fact, index) => <blockquote key={index}>{fact.fact}</blockquote>)}</details>}
           {chefReply.chefChanges.map((change, index) => <div key={index}><b>Suggested change (original recipe unchanged)</b><p>{change.change} {change.reason}</p></div>)}
