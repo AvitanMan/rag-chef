@@ -38,6 +38,45 @@ test("purchase records the reviewed actual amount and produces the remaining sha
   assert.deepEqual(revised.shoppingDelta.map(d => [d.name, d.before, d.after]), [["rice", "100 g", "25 g"]]);
 });
 
+test("Undo reopens an automatically checked shortage but preserves a separate or newer Bought check", async () => {
+  const { shoppingForWeek, setShoppingItemBought, undoPurchase } = await sources.import("app/lib/shopping-purchases");
+  const state = kitchen();
+  const [{ key }] = shoppingForWeek(state, week, today);
+  const buy = input => preview(input, [{ kind: "purchase", name: "rice", measure: "30 g" }]).next;
+  const purchased = buy(state);
+  const receipt = purchased.shoppingPurchases[0];
+  assert.equal(purchased.shoppingChecked[key], true);
+  const restored = undoPurchase(purchased, receipt.id);
+  assert.deepEqual(restored.pantry, state.pantry);
+  assert.deepEqual(restored.shoppingChecked, state.shoppingChecked);
+  assert.equal(undoPurchase(restored, receipt.id), restored);
+  assert.equal(purchased.shoppingChecked[key], true);
+
+  const checked = setShoppingItemBought(state, key, true, "before");
+  const after = setShoppingItemBought(setShoppingItemBought(purchased, key, false, ""), key, true, "after");
+  for (const separate of [buy(checked), after]) {
+    const undone = undoPurchase(separate, receipt.id);
+    assert.deepEqual(undone.pantry, state.pantry);
+    assert.deepEqual(undone.shoppingChecked, checked.shoppingChecked);
+    assert.deepEqual(undone.shoppingCycles, separate.shoppingCycles);
+  }
+});
+
+test("Undo of a repeat purchase leaves the previous receipt and Bought status intact", async () => {
+  const { undoPurchase } = await sources.import("app/lib/shopping-purchases");
+  const actions = [{ kind: "purchase", name: "rice", measure: "30 g" }];
+  const state = kitchen();
+  const first = preview(state, actions).next;
+  // The batch was used, so the original shortage has returned on the same row.
+  const used = { ...first, pantry: state.pantry };
+  const second = preview(used, actions, { seed: "repeat" }).next;
+  assert.equal(second.shoppingPurchases.length, 2);
+  const restored = undoPurchase(second, second.shoppingPurchases[1].id);
+  assert.deepEqual(restored.shoppingPurchases, first.shoppingPurchases);
+  assert.deepEqual(restored.shoppingChecked, first.shoppingChecked);
+  assert.deepEqual(restored.pantry, state.pantry);
+});
+
 test("placing or filling dinners reopens only a returning purchased shortage in the preview", async () => {
   const { shoppingForWeek } = await sources.import("app/lib/shopping-purchases");
   for (const action of [{ kind: "place", date: today, recipeId: "tomato" }, { kind: "fill" }]) {

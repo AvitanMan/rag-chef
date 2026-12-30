@@ -7,6 +7,11 @@ export interface PurchaseDraft { key: string; cycleId?: string; name: string; me
 
 export interface ShoppingPurchaseSelection { purchaseId: string; key: string; cycleId?: string; pantryId: string }
 
+/** Only a check created as part of the purchase belongs to its Undo. */
+export function automaticPurchaseCheckId(purchaseId: string) {
+  return purchaseId + "-auto-bought";
+}
+
 export function mealsForShoppingWeek(meals: KitchenState["meals"], week: string) {
   const end = addDateDays(week, 7);
   return Object.values(meals).filter(meal => meal.date >= week && meal.date < end);
@@ -142,5 +147,11 @@ export function undoPurchase(state: KitchenState, id: string): KitchenState {
   const purchase = state.shoppingPurchases?.find((item) => item.id === id);
   if (!purchase || purchaseUndoProblem(state, purchase)) return state;
   const ids = new Set(purchase.items.map((item) => item.pantry.id));
-  return { ...state, pantry: state.pantry.filter((stock) => !ids.has(stock.id)), shoppingPurchases: state.shoppingPurchases!.filter((item) => item.id !== id) };
+  let shoppingChecked = state.shoppingChecked;
+  for (const { key, cycleId } of purchase.items) {
+    if (cycleId !== automaticPurchaseCheckId(id) || cycleId !== state.shoppingCycles?.[key] || !shoppingChecked[key]) continue;
+    if (shoppingChecked === state.shoppingChecked) shoppingChecked = { ...shoppingChecked };
+    delete shoppingChecked[key];
+  }
+  return { ...state, shoppingChecked, pantry: state.pantry.filter((stock) => !ids.has(stock.id)), shoppingPurchases: state.shoppingPurchases!.filter((item) => item.id !== id) };
 }
