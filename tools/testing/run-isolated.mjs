@@ -26,7 +26,8 @@ const size = Number(process.argv[3]);
 if (benchmark && ![20, 500].includes(size)) throw new Error("Choose 20 or 500 recipes.");
 const expectedRead = process.argv[4] ?? "selected";
 if (benchmark && (!["full", "selected"].includes(expectedRead) || process.argv.length > 5)) throw new Error("Choose full or selected for the expected final read.");
-if (!["catalog-check", "integration", "e2e", "setup", "smoke", "dev", "chef", "journeys", "hosted", "hosted-dev"].includes(mode)) throw new Error("Choose catalog-check, integration, e2e, setup, smoke, dev, chef, journeys, hosted, or hosted-dev.");
+if (!["catalog-check", "integration", "e2e", "setup", "first-dinner", "smoke", "dev", "chef", "journeys", "hosted", "hosted-dev"].includes(mode)) throw new Error("Choose catalog-check, integration, e2e, setup, first-dinner, smoke, dev, chef, journeys, hosted, or hosted-dev.");
+const emptyCatalog = mode === "setup" || mode === "first-dinner";
 const prRun = process.argv[3] === "--pr";
 if (prRun && (!Object.hasOwn(prBrowserCases, mode) || process.argv.length !== 4)) throw new Error("The --pr filter requires a single configured PR browser mode.");
 const hostedRun = ["hosted", "hosted-dev"].includes(mode);
@@ -68,7 +69,7 @@ const env = {
   MINIFLARE_REGISTRY_PATH: join(directory, "registry"),
   RAG_CHEF_TEST_ARTIFACTS: artifacts,
   RAG_CHEF_TEST_STATE_DIR: state,
-  ...(mode === "setup" ? { RAG_CHEF_SETUP_TEST: "1" } : {}),
+  ...(emptyCatalog ? { RAG_CHEF_SETUP_TEST: mode } : {}),
 };
 
 async function cleanup() {
@@ -172,7 +173,7 @@ try {
   }
   const wrangler = "node_modules/wrangler/bin/wrangler.js";
   await launch("migrations", [wrangler, "d1", "migrations", "apply", "DB", "--local", "--config", "wrangler.jsonc", "--persist-to", state]);
-  if (mode !== "setup" && journeyOptions?.catalog !== "local") {
+  if (!emptyCatalog && journeyOptions?.catalog !== "local") {
     const seedFile = join(directory, "fixtures.sql");
     await writeFile(seedFile, fixtureSql({ size: benchmark ? size : undefined, grounding: mode === "chef", journeys: mode === "journeys" }) + (hostedRun ? "\n" + hostedFixtureSql() : ""));
     await launch("seed", [wrangler, "d1", "execute", "DB", "--local", "--config", "wrangler.jsonc", "--persist-to", state, "--file", seedFile]);
