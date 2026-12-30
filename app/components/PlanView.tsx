@@ -6,14 +6,16 @@ import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { dateLabel } from "../lib/date-label";
 import type { DinnerAmountsPatch, KitchenCommandSender } from "../lib/kitchen-commands";
 import { addDateDays, weekStart } from "../lib/kitchen-state";
-import { DINNER_AMOUNT_LIMITS, mealScale, type PlannedMeal } from "../lib/kitchen-types";
+import { mealScale, type PlannedMeal } from "../lib/kitchen-types";
 import { resolvedMealIngredients } from "../lib/quantities";
 import type { Recipe } from "../lib/recipe-types";
 import { DinnerAmounts } from "./DinnerAmounts";
 import { ReplaceDinnerDialog } from "./ReplaceDinnerDialog";
-import { ValidatedInput } from "./ValidatedInput";
+import type { PreviewKitchen } from "../lib/use-pantry-preview";
+import { PlanPortions } from "./PlanPortions";
 
-export function DurablePlanView({ week, today, setWeek, meals, command, removeMeals, chooseMeal, chooseDay, cookMeal, reviewDate, setReviewDate, generatePlan, fillReady, preferReviewedMains, setPreferReviewedMains, openMeal, markCooked, undoCooked, goShopping, catalogState, retryCatalog, planningNotice, planningReasons = {}, focusDate, clearFocusDate, shoppingCount = 0 }: {
+export function DurablePlanView({ week, today, kitchen, setWeek, meals, command, removeMeals, chooseMeal, chooseDay, cookMeal, reviewDate, setReviewDate, generatePlan, fillReady, preferReviewedMains, setPreferReviewedMains, openMeal, markCooked, undoCooked, goShopping, catalogState, retryCatalog, planningNotice, planningReasons = {}, focusDate, clearFocusDate, shoppingCount = 0 }: {
+  kitchen: PreviewKitchen;
   shoppingCount?: number;
   today?: string;
   focusDate?: string | null;
@@ -124,13 +126,10 @@ export function DurablePlanView({ week, today, setWeek, meals, command, removeMe
               {meal && planningReasons[meal.id] && <p className="quantity-note">{planningReasons[meal.id]}</p>}
             </div>
             {meal && <>
-              <div className="agenda-portions">
-                <div className="meal-amounts">
-                  {meal.baseServings ? <label>Cook for<ValidatedInput type="number" {...DINNER_AMOUNT_LIMITS.servings} aria-label={`Servings ${dateLabel(date)}`} value={meal.servings ?? meal.baseServings} disabled={Boolean(immutable)} onCommit={(value) => patchMeal(date, meal.id, { servings: Number(value) })} /><span>servings</span></label> : <label>Recipe batches<ValidatedInput type="number" {...DINNER_AMOUNT_LIMITS.batches} aria-label={`Batches ${dateLabel(date)}`} value={meal.batches} disabled={Boolean(immutable)} onCommit={(value) => patchMeal(date, meal.id, { batches: Number(value) })} /></label>}
-                </div>
+              <PlanPortions meal={meal} kitchen={kitchen} today={today} command={command}>
                 {recipe && meal.status === "planned" && <button className="secondary-button" onClick={() => cookMeal(date)} aria-label={`Cook ${meal.title} ${dateLabel(date)}`}>Cook</button>}
                 {meal.status === "cooked" && <button className="text-button" onClick={() => undoCooked(date)}>Undo cooked</button>}
-              </div>
+              </PlanPortions>
               <div className="agenda-details">
                 {recipe && <details id={`amounts-${date}`} className="meal-review" open={reviewDate === date} onToggle={(event) => { if (event.currentTarget.open) setReviewDate(date); else setReviewDate((current) => current === date ? null : current); }}><summary>Adjust amounts</summary>
                   <DinnerAmounts meal={meal} patch={(patch) => patchMeal(date, meal.id, patch)} /></details>}

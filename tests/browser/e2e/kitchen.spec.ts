@@ -53,11 +53,17 @@ test("a stale Plan amount edit cannot overwrite a replacement dinner saved by an
   await expect(page.locator(".save-indicator")).toHaveText("Saved");
   const current = await readKitchen(request);
   const replacement = { ...dinner, id: "plan-replacement", title: "Replacement dinner", servings: 6 };
-  await saveFixture(request, { ...current.state, meals: { [today]: replacement } });
-  const saved = await readKitchen(request);
+  // A competing save after the preview refresh must still be rejected by Kitchen.
+  await page.route("**/api/kitchen/commands", async route => {
+    await saveFixture(request, { ...current.state, meals: { [today]: replacement } });
+    await route.continue();
+  }, { times: 1 });
   const rejected = page.waitForResponse(response => isKitchenWrite(response.request()));
-  await servings.fill("4"); await servings.blur();
+  await servings.fill("4");
+  await page.getByRole("button", { name: "Save portions" }).click();
   expect((await rejected).status()).toBe(409);
+  const saved = await readKitchen(request);
+  expect(saved.revision).toBe(current.revision + 1);
   await expect(page.locator(".save-indicator")).toHaveText("Save conflict");
   expect(await readKitchen(request)).toEqual(saved);
   await page.getByRole("button", { name: "Load saved version", exact: true }).click();

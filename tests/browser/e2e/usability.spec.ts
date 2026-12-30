@@ -75,6 +75,8 @@ test("servings allow clear and retype while invalid bounds and overrides stay un
   await servings.fill("101"); await expect(servings).toHaveAttribute("aria-invalid", "true");
   expect((await read(request)).state.meals[TODAY].servings).toBe(2);
   await servings.fill("4");
+  await page.getByRole("button", { name: "Save portions" }).click();
+  await expect.poll(async () => (await read(request)).state.meals[TODAY].servings).toBe(4);
   await page.locator("#amounts-2026-10-25 > summary").click();
   const override = page.getByRole("textbox", { name: "rice amount Sun, Oct 25", exact: true });
   await override.fill("-5 g");
@@ -87,7 +89,7 @@ test("servings allow clear and retype while invalid bounds and overrides stay un
       return command.type === "ChangeDinnerAmounts" && command.date === TODAY
         && command.expectedMealId === dinner.id && command.patch.servings === 6;
     }, { timeout: 5_000 }),
-    servings.fill("6"),
+    servings.fill("6").then(() => page.getByRole("button", { name: "Save portions" }).click()),
   ]);
   expect(response.ok()).toBeTruthy();
   const receipt = await response.json();
@@ -184,6 +186,7 @@ test("fractional dinner batches stay valid and editable across Plan and both Che
   await save(request, { ...empty(), meals: { [TODAY]: dinner } });
   await page.goto("/"); await navigate(page, "Plan");
   await page.getByRole("spinbutton", { name: "Batches Sun, Oct 25", exact: true }).fill("0.5");
+  await page.getByRole("button", { name: "Save portions" }).click();
   await expect.poll(async () => (await read(request)).state.meals[TODAY].batches).toBe(0.5);
   await navigate(page, "Chef");
   await page.getByRole("region", { name: "Chosen dinner", exact: true }).getByText("Adjust amounts", { exact: true }).click();

@@ -8,7 +8,7 @@ import { planChatActionId } from "./plan-chat-contract";
 import { canonicalIngredient, shoppingListDelta, undoMealProblem } from "./quantities";
 import { evaluateRecipeConstraints, normalizeConstraints } from "./recipe-constraints";
 import type { Recipe, RecipeMetadataMap } from "./recipe-types";
-import { mealsForShoppingWeek, placeDinnersInWeek, purchaseDraftProblems, shoppingForWeek } from "./shopping-purchases";
+import { automaticPurchaseCheckId, mealsForShoppingWeek, placeDinnersInWeek, purchaseDraftProblems, shoppingForWeek } from "./shopping-purchases";
 
 export type PlanChatAction =
   | { kind: "move" | "swap"; from: string; to: string }
@@ -259,7 +259,7 @@ export function buildPlanChatPreview(input: PlanChatPreviewInput) {
           command({ type: "BeginPurchaseCycle", bought: true, previous: { purchaseId: previous.id, key: item.key, cycleId: currentCycle, pantryId: previousItem.pantry.id } },
             "This purchase changed. Review the current shopping list.", id + "-bought");
         } else if (!checked) {
-          command({ type: "SetShoppingBought", key: item.key, bought: true }, "This shopping item changed.", id + "-bought");
+          command({ type: "SetShoppingBought", key: item.key, bought: true }, "This shopping item changed.", automaticPurchaseCheckId(id));
         }
         command({ type: "RecordPurchase", week, today, occurredAt, drafts: [{ name: item.name, key: item.key, cycleId: next.shoppingCycles?.[item.key], pantryId: id + "-stock", measure: action.measure }] },
           "The actual purchase cannot be recorded. Check the shopping row and amount.");
