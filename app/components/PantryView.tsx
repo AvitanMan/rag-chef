@@ -14,6 +14,7 @@ import { canonicalIngredient, formatMeasure, pantryAmountDetails, pantryStockEli
 import { usePantryReview } from "../lib/use-pantry-review";
 import { pantryDateGroups, type PantryFilter } from "../lib/use-soon";
 import { dateLabel } from "../lib/date-label";
+import type { PreviewKitchen } from "../lib/use-pantry-preview";
 import { PantryBatchEditor, PantryBatchField, type PantryBatchAction } from "./PantryBatchEditor";
 import { PantrySelectionChips } from "./PantrySelectionChips";
 import { pantryDinnerPicks } from "../lib/pantry-dinner";
@@ -22,6 +23,7 @@ import { PantryAddForm, PantryMoveDialog, SpiceRackChecklist, type PantryDraftLo
 import { PantryIngredientDetails } from "./PantryIngredientDetails";
 
 export interface PantryViewProps {
+  kitchen?: PreviewKitchen;
   today: string;
   filter: PantryFilter;
   setFilter: (filter: PantryFilter) => void;
@@ -70,10 +72,13 @@ function focusDisclosure(event: MouseEvent<HTMLButtonElement>) {
   event.currentTarget.focus({ preventScroll: true });
 }
 
-export function PantryView({ today, filter, setFilter, focusId, focusRequest = 0, focusPicks = false, select, search, setSearch, sort, setSort, storage, setStorage,
+export function PantryView({ kitchen, today, filter, setFilter, focusId, focusRequest = 0, focusPicks = false, select, search, setSearch, sort, setSort, storage, setStorage,
   pantry, meals, week, setWeek, reviewMeal, draft, setDraft, draftLocations, setDraftLocation, add, remove, command, error, notice, addedIds = [],
   selectedIngredients = [], toggleIngredient, findDinners, clearSelection, managementOpen, setManagementOpen }: PantryViewProps) {
   const id = useId();
+  // With no reservations, ordinary batch edits can still go through the offline queue.
+  const preview = kitchen && meals.some(meal => meal.status !== "cooked" && weekStart(meal.date) === weekStart(week))
+    ? { kitchen, week, today } : undefined;
   const addInput = useRef<HTMLTextAreaElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const picksSection = useRef<HTMLDivElement>(null);
@@ -499,8 +504,8 @@ export function PantryView({ today, filter, setFilter, focusId, focusRequest = 0
                 onFocusCapture={() => setPin(current => current?.id === item.id && current.context === context ? current : { id: item.id, order: displayed.map(stock => stock.id), context })}>
                 <div className="pantry-batch-identity"><strong>{item.name}</strong><small>{pantryLocationLabel(item.location)}, batch {full.batches.findIndex(stock => stock.id === item.id) + 1} of {full.batches.length}</small>
                   {addedIds.includes(item.id) && <span className="pantry-new-batch">Just added</span>}</div>
-                <PantryBatchField stock={item} field="measure" command={command} descriptionId={`${rowId}-amount`} />
-                <PantryBatchField stock={item} field="useBy" command={command} descriptionId={`${rowId}-date`} />
+                <PantryBatchField preview={preview} stock={item} field="measure" command={command} descriptionId={`${rowId}-amount`} />
+                <PantryBatchField preview={preview} stock={item} field="useBy" command={command} descriptionId={`${rowId}-date`} />
                 <div className="pantry-batch-notes">
                   <p id={`${rowId}-amount`}>{amount.explanation}</p>
                   {Boolean(item.zestedCount) && <p>{formatMeasure(item.zestedCount!, "count")} already zested and available for juice.</p>}
@@ -544,7 +549,7 @@ export function PantryView({ today, filter, setFilter, focusId, focusRequest = 0
         if (storage !== "all") setStorage(stock.location ?? "unsorted");
         setSearch("");
       }} />}
-    {editing && <PantryBatchEditor key={`${editing.snapshot.id}:${editing.version}`} snapshot={editing.snapshot} current={pantry.find(stock => stock.id === editing.snapshot.id)} command={command} recordChange={rememberChange}
+    {editing && <PantryBatchEditor preview={preview} key={`${editing.snapshot.id}:${editing.version}`} snapshot={editing.snapshot} current={pantry.find(stock => stock.id === editing.snapshot.id)} command={command} recordChange={rememberChange}
       initialMode={editing.mode} onApplied={details ? finishDetailsAction : undefined}
       close={closeEditor} done={message => { setLocalNotice(message); closeEditor(); }}
       review={review}
