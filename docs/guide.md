@@ -360,6 +360,16 @@ both shopping totals. For a 200 g purchase, “How much would a quarter be?”
 answers 50 g and keeps 200 g in review. “Make it a quarter of that” changes
 the preview to 50 g. The pantry updates when you choose **Apply changes**.
 
+For a partial delivery, ask “What if only 30 g is delivered?” With 100 g of
+rice on the list and 75 g in review, Chef shows what remains to buy with no
+delivery (100 g), a 30 g delivery (70 g) and the full delivery (25 g). The
+proposal stays at 75 g. To record the smaller delivery, say “Change the rice
+purchase to 30 g,” review it and choose **Apply changes**. If the response
+is lost, reopen Plan chat and choose **Check save**. In Shopping, expand
+**Pantry additions** to see the receipt or undo it.
+
+[See the partial delivery comparison](images/plan-chat-delivery.png)
+
 With the kitchen server running and the model offline, Chef can explain measured
 shortages, suggest dinners, move or swap them, change portions, adjust pantry
 stock, check off groceries, and review purchases or cooking completion. A
@@ -721,9 +731,19 @@ suggestion explains its review status, pantry coverage and remaining shopping ne
 Past days remain manually editable; locked, cooked and saved dinners stay intact.
 
 Use **Cook for** when the source provides an explicit serving count. Unknown
-yields remain **Recipe batches**. **Adjust amounts** corrects a particular dinner
-without rewriting the source. Entered ingredient overrides are final amounts,
-applied after scaling. Locking and copying are under **More options**.
+yields use **Recipe batches**, in quarter-batch steps. In Plan, enter a new
+amount to review the weekly list and any dinner whose shortage changes.
+For example, making less rice on Thursday can leave enough for Friday.
+Choose **Save portions** to apply the change. **Cancel** or Escape returns
+to the original amount. If another edit changes the week, review the updated
+amounts before saving. When offline, choose **Save offline** to queue the
+change in this browser until it reconnects.
+
+[See how changing servings affects Friday](images/plan-portions.png)
+
+**Adjust amounts** corrects a particular dinner without rewriting the source.
+Entered ingredient overrides are final amounts, applied after scaling.
+Locking and copying are under **More options**.
 
 Shopping counts each planned dinner and combines compatible quantities. Unknown
 pantry amounts never count as sufficient stock. Missing measures, ranges, and

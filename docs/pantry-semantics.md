@@ -526,7 +526,26 @@ Neither undo mechanism is a persistent inventory journal. Edits and successful
 undo use normal kitchen persistence; only the undo record is transient. Follow
 the kitchen save indicator for persistence/sync status.
 
+## Reviewing portions in Plan
+
+[The portion preview](../app/lib/portion-preview.ts) applies the dinner change
+to a temporary kitchen and compares the saved and proposed weeks. For each
+affected night it uses the stock left after the earlier dinners in that version
+of the week. A shortage that disappears from one dinner can move to another
+without changing the weekly total. Unknown amounts still require review.
+
+Changing a field keeps the draft in that editor. Cancel discards it. Saving
+checks the current kitchen, including local edits that may have arrived while
+the check was running. A changed week needs another review. An explicit
+offline save uses the normal command queue with conflict handling on reconnect.
+
 ## Purchases, new cycles, and guarded undo
+
+A Plan chat delivery question compares the saved week with each possible
+delivery separately. The full purchase and a partial delivery are alternatives.
+A correction changes the proposal. Only **Apply changes** records the purchase.
+If the response is lost, **Check save** reuses the same command ID and review.
+
 
 A shopping check marks an item bought but does not add pantry stock. **Add bought
 items to pantry** opens a review of actual purchased amounts, editable suggested
@@ -573,8 +592,11 @@ Actual quantity changes, renaming, date or location changes, removed batches, or
 consumption block the whole receipt's undo. Cooking followed by **Undo cooked**
 can restore the original quantity with normalized formatting, making purchase
 undo available again. This does not authorize undoing later substantive changes.
-Purchase undo leaves shopping checks/cycles and unrelated stock alone; it is not
-an append-only audit journal.
+When Plan chat marked a row Bought as part of the purchase, undo clears that
+check only if its original shopping cycle is still current. This puts a
+returning shortage back on the to-buy list. Separate checks, later cycles and
+unrelated stock stay intact. Undo keeps the check for older receipts where
+it cannot distinguish an automatic check from a separate one.
 
 ## Chef: cook now is not planned-week availability
 
