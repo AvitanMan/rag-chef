@@ -211,7 +211,7 @@ export default function RagChefApp() {
   } = catalog;
   const [backupExportError, setBackupExportError] = useState("");
   const chefRequest = useChefRequest({
-    state: kitchen.state, kitchenRef, settings, today, catalogRecipes, cookingSession,
+    state: kitchen.state, kitchenRef, settings, today, catalogRecipes, cookingSession: cooking ? cookingSession : null,
     pinnedRecipe, chefMealDate, selectionDate, chefPortions, mergeChefMetadata,
     onDiscussion: (recipe, mealDate) => setChefFlow(current => ({ ...current, kind: "discussion", recipe, mealDate })),
   });
@@ -630,6 +630,7 @@ export default function RagChefApp() {
             resume={workspace.resume}
             discard={requestDiscard}
             chefBusy={askingChef}
+            earlierAdvice={chefRequest.earlierAdvice}
             chefUnavailable={kitchen.saveState === "saved" ? "" : kitchen.status}
             chefError={chefError?.message ?? ""}
             chefReply={chefResult?.resolvedContext?.purpose === "cooking" && chefResult.resolvedContext.recipeId === cookingSession.recipe.id
@@ -667,6 +668,7 @@ export default function RagChefApp() {
           {showChosenDinner && chosenDinner ? <div className="dinner-spread">
             {planningNotice && <p role="status">{planningNotice}</p>}
             <ChosenDinner key={chosenDinner.id} meal={chosenDinner} today={today} readiness={chosenReadiness} heading={chosenDinnerHeading}
+              confirmedKitchen={kitchen.saveState === "saved" ? kitchen.state : null}
               focusOnMount={!cookingSession || Boolean(selectionDate || chefOrigin)}
               eligibility={chosenDinner.recipe ? eligibilityFor(chosenDinner.recipe) : undefined}
               saveCitrus={(review, count) => kitchen.command({ type: "SetDinnerCitrusChoice", date: chosenDinner.date, expectedMealId: chosenDinner.id, fruit: review.fruit, basis: review.basis, count, today })}
