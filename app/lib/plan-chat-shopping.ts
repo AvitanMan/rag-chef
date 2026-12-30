@@ -1,5 +1,7 @@
 import type { KitchenState } from "./kitchen-types";
-import { canonicalIngredient } from "./quantities";
+import { unitAmountPattern } from "./measures";
+import type { PlanChatAction } from "./plan-chat-actions";
+import { canonicalIngredient, parseMeasure } from "./quantities";
 import { shoppingForWeek } from "./shopping-purchases";
 
 // A saved-list lookup must not discard a trailing condition, e.g. “how much
@@ -21,10 +23,63 @@ function deliveryScope(wording: string) {
   if (late) return /\bpurchased_item $/.test(wording.slice(0, late.index)) ? "exclude" : "unsupported";
 }
 
-export function pendingPurchaseShoppingScope(message: string, name: string): "include" | "exclude" | "both" | "unsupported" | undefined {
+function markPurchasedItem(message: string, name: string) {
   const item = name.toLowerCase().replaceAll("’", "'").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const namedItem = new RegExp("(?<![\\p{L}\\p{N}])" + item + "(?![\\p{L}\\p{N}])", "gu");
-  const wording = message.trim().replaceAll("’", "'").toLowerCase().replace(namedItem, "purchased_item");
+  return message.trim().replaceAll("’", "'").toLowerCase().replace(namedItem, "purchased_item");
+}
+
+const deliveryVerb = /\b(?:deliver(?:s|ed|y)?|arriv(?:e[ds]?|ing)|receive[ds]?|(?:i|we) (?:only |just )?(?:get|got))\b/;
+const deliveryAmount = new RegExp("(?<![\\w./-])" + unitAmountPattern + "\\b", "gi");
+
+// Keep the target attached to the delivery clause. In “30 g of lentils
+// arrived, how much rice do I need?” the rice is not the delivery.
+function deliveryPhrase(clause: string) {
+  const text = clause.replace(/\b(?:only|just|actually|the|my|our|that|this|full|pending|proposed|reviewed) /g, "")
+    .replace(/ (?:instead of|rather than) measured(?: purchased_item)?$/, "");
+  if (/^compare no delivery,? measured,? (?:and |or )?measured$/.test(text) || text === "no delivery") return true;
+  const passive = /^(.+?) (?:(?:is|are|was|were|gets?|got|will be) )?(?:delivered|received|arrive[ds]?)$/.exec(text);
+  const active = /^(?:(?:shop|store|they|i|we) )?(?:deliver(?:s|ed)?|receive[ds]?|get|got) (.+)$/.exec(text);
+  const amount = passive?.[1] ?? active?.[1] ?? /^(?:purchased_item )?delivery (?:is |was |of )?(.+)$/.exec(text)?.[1];
+  if (!amount) return false;
+  if (amount === "no purchased_item" || (clause.includes("full ") && /^(?:purchased_item )?(?:purchase|order)$/.test(amount))) return true;
+  const [delivered, ...references] = amount.split(/ (?:out of|of) /);
+  return /^(?:nothing|none|measured(?: purchased_item)?)$/.test(delivered) && references.every(reference =>
+    /^(?:(?:measured )?purchased_item(?: purchase| order)?|measured(?: purchase| order)?|it|purchase|order)$/.test(reference));
+}
+
+export function pendingDelivery(message: string, actions: PlanChatAction[]) {
+  const purchases = actions.filter(action => action.kind === "purchase");
+  const query = message.trim().toLowerCase().replace(/\s+/g, " ").replace(/[.!?]+$/, "");
+  if (!purchases.length || !/[?]|\b(?:what|how|if|suppose|compare|would we|would i)\b/i.test(message)) return;
+  const clause = /^compare no delivery\b/.test(query) ? query
+    : query.split(/[,!?;]|\.(?!\d)|\b(?:if|how|what|when|suppose)\b/).find(part => deliveryVerb.test(part));
+  if (!clause) return;
+  const measures: string[] = [];
+  const wording = clause.replace(deliveryAmount, measure => { measures.push(measure); return "measured"; });
+  if (!measures.length && !/\b(?:part|partial|some|only|just|none|nothing|full|no)\b/.test(wording)) return;
+  const named = purchases.filter(action => markPurchasedItem(wording, action.name).includes("purchased_item"));
+  const matches = named.length ? named : purchases;
+  if (matches.length !== 1) return { problem: "Which ingredient should I compare? Include its name and the amount delivered." };
+  const purchase = matches[0];
+  const problem = "How much of the pending " + purchase.name + " purchase would arrive in time for the dinners?";
+  const full = parseMeasure(purchase.measure);
+  if (!full?.quantity || !deliveryPhrase(markPurchasedItem(wording, purchase.name))
+    || /\b(?:skip|remove|resize|move|change|cancel|make|missing)\b/.test(query)) return { problem };
+  // A second amount can specify the original purchase, e.g. “30 g of 75 g”.
+  let partial: string | undefined;
+  for (const measure of measures) {
+    const parsed = parseMeasure(measure);
+    if (!parsed || parsed.dimension !== full.dimension || parsed.quantity > full.quantity) return { problem };
+    if (parsed.quantity === 0 || parsed.quantity === full.quantity) continue;
+    if (partial) return { problem };
+    partial = measure;
+  }
+  return { purchase, partial };
+}
+
+export function pendingPurchaseShoppingScope(message: string, name: string): "include" | "exclude" | "both" | "unsupported" | undefined {
+  const wording = markPurchasedItem(message, name);
   // Keep the item attached to delivery problems, but treat “the rice purchase”
   // like “the purchase” in explicit apply/skip comparisons.
   const query = wording.replace(/\bpurchased_item (?=purchase\b|order\b|draft\b|receipt\b)/g, "");
