@@ -22,7 +22,7 @@ export function RecipeCard({
   details,
   featured,
   open,
-  add,
+  add, compare,
   addLabel = "Add to plan",
   dietUnknowns = [],
   recommendation,
@@ -40,6 +40,7 @@ export function RecipeCard({
   featured: boolean;
   open: () => void;
   add?: () => void;
+  compare?: (trigger: HTMLButtonElement) => void;
   addLabel?: string;
   dietUnknowns?: string[];
   recommendation?: ChefRecommendation;
@@ -113,6 +114,7 @@ export function RecipeCard({
           Source: {sourceLabel(recipe)}
         </a>
         <button className="text-button" onClick={open} aria-label={`View ${recipe.title}`}>View recipe</button>
+        {compare && <button className="text-button" onClick={event => compare(event.currentTarget)} aria-label={`Compare ${recipe.title}`}>Compare dinners</button>}
         {askAboutRecipe && <button className="text-button recipe-question-action" onClick={askAboutRecipe} aria-label={`Ask about ${recipe.title}`}>Ask about this recipe</button>}
       </div>
     </article>

@@ -28,7 +28,7 @@ interface DinnerSelectionOptions {
   flow: ChefFlow;
   chefPortions: string;
   recipeDrawer: OpenRecipeDetail | null;
-  recipeAllowed: (recipe: Recipe) => boolean;
+  recipeAllowed: (recipe: Recipe, date?: string) => boolean;
   instant?: InstantDinnerContext;
   instantCandidates: DinnerCandidate[] | null;
   pantry?: { keys: string[]; matches: DinnerCandidate[] };
@@ -134,7 +134,7 @@ export function useDinnerSelection({
   }
 
   function chooseMeal(date: string, recipe: Recipe, template?: PlannedMeal, expectedId: string | null = null): boolean {
-    if (dinnerSelectionStatus(kitchen.state.meals, date, expectedId) !== "available" || !recipeAllowed(recipe)) {
+    if (dinnerSelectionStatus(kitchen.state.meals, date, expectedId) !== "available" || !recipeAllowed(recipe, date)) {
       setSelectionNotice("This dinner or your exclusions changed. Choose again; the saved dinner is unchanged."); return false;
     }
     const portions = Number(chefPortions);

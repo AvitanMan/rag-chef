@@ -3,9 +3,11 @@
 import { useState, type ReactNode } from "react";
 import type { PantryDinnerMatch, PantryPick } from "../lib/pantry-dinner";
 import { isBasicSeasoning } from "../lib/pantry-recipe-fit";
+import type { Recipe } from "../lib/recipe-types";
+import { PantryComparison, type ComparisonOptions } from "./PantryComparison";
 import { PantrySelectionChips } from "./PantrySelectionChips";
 
-export function PantryDinnerResults({ picks, matches, removePick, catalogState, setup, change, browse, retry, renderCard, context, title = "Dinner ideas for tonight" }: {
+export function PantryDinnerResults({ picks, matches, removePick, catalogState, setup, change, browse, retry, renderCard, comparison, context, title = "Dinner ideas for tonight" }: {
   picks: PantryPick[];
   matches: PantryDinnerMatch[];
   removePick: (key: string) => void;
@@ -14,10 +16,16 @@ export function PantryDinnerResults({ picks, matches, removePick, catalogState, 
   change: () => void;
   browse: () => void;
   retry: () => void;
-  renderCard: (match: PantryDinnerMatch) => ReactNode;
+  comparison?: ComparisonOptions;
+  renderCard: (match: PantryDinnerMatch, compare?: (trigger: HTMLButtonElement) => void) => ReactNode;
   context?: ReactNode;
   title?: string;
 }) {
+  const [pair, setPair] = useState<{ first: Recipe; alternatives: Recipe[]; trigger: HTMLButtonElement } | null>(null);
+  function startComparison(first: Recipe, trigger: HTMLButtonElement) {
+    const alternatives = matches.filter(match => match.recipe.id !== first.id).map(match => match.recipe);
+    setPair({ first, alternatives, trigger });
+  }
   const selection = JSON.stringify(picks.map(pick => pick.key));
   const [page, setPage] = useState({ selection, limit: 3 });
   const limit = page.selection === selection ? page.limit : 3;
@@ -40,7 +48,12 @@ export function PantryDinnerResults({ picks, matches, removePick, catalogState, 
         : <div className="empty-state"><strong>No dinners use these picks with your saved requirements.</strong><p>Choose other ingredients or browse your dinners.</p></div>}
     </div>
     {catalogState === "ready" && setup}
-    {hasFood && catalogState === "ready" && <div className="recipe-grid">{matches.slice(0, limit).map(match => <div key={match.recipe.id}>{renderCard(match)}</div>)}</div>}
+    {hasFood && catalogState === "ready" && <div className="recipe-grid">
+      {matches.slice(0, limit).map(match => <div key={match.recipe.id}>
+        {renderCard(match, comparison && matches.length > 1 ? trigger => startComparison(match.recipe, trigger) : undefined)}
+      </div>)}
+    </div>}
     {hasFood && catalogState === "ready" && matches.length > limit && <button className="secondary-button" onClick={() => setPage({ selection, limit: limit + 3 })}>Show more dinners</button>}
+    {comparison && pair && <PantryComparison options={comparison} {...pair} close={() => setPair(null)} />}
   </section>;
 }

@@ -170,6 +170,13 @@ confirmation refreshes when relevant inputs change. Existing protected-date and
 rejected-command handling remain in effect. These derived previews add no stored
 fields, database migrations, or HTTP API changes.
 
+**Compare dinners** uses each candidate's planned amounts to calculate a
+separate Shopping delta against the remaining week. Neither option reserves
+stock for the other. Unknown amounts carry a review warning. Dismissing the
+dialog discards the date, portion and option drafts. Selection rechecks the
+kitchen revision and sends one PlaceDinner command with the displayed meal
+and the reviewed outgoing dinner ID.
+
 Removable **Remove NAME from picks** chips expose the shared picks across
 storage changes, search, and results. Removing a result chip refreshes the options
 in place and resets the visible shortlist to three cards; removing the final
@@ -443,10 +450,22 @@ retains the same draft state. Valid drafts still follow the normal blur-commit r
 retention within the same filter/search/sort context, not draft recovery across
 context changes, navigation, or reload.
 
+For a week with uncooked dinners, the amount and date fields and **Edit batch**
+show the Shopping change before applying a valid draft. The weekly total comes
+from Shopping's full allocation. Each dated shortage compares the stock remaining
+after earlier meals in the original and edited weeks. Inline edits check the
+locally reviewed kitchen and enter the revision-checked queue on blur, even
+when that blur navigates to Shopping. The dialog waits for pending saves
+and rechecks the saved kitchen before committing. If a refresh fails, the draft
+stays open for retry. Weeks without reservations retain ordinary offline edits.
+
 Both inline edits and **Edit batch** compare the current batch with the snapshot
 being edited inside the functional kitchen update. A changed name, amount, date,
 location, or ID, or a removed batch, blocks a stale replacement. The editor offers
-**Load current batch** when it still exists; it never recreates a removed batch.
+**Load current batch** when it still exists. For a correction to a batch with
+the same name and ID, **Review my correction** preserves edited fields, takes
+the latest remaining fields and recomputes the preview. Undo then restores
+that newer snapshot. The editor never recreates a removed batch.
 If another tab replaces an applied correction or move while its dialog stays open,
 the dialog offers the same recovery even when the original values are restored.
 

@@ -2468,3 +2468,34 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--selected-ink);
   .plan-week .week-grid.durable-week { grid-template-columns: repeat(auto-fit, minmax(min(100%, 208px), 1fr)); }
   .plan-week .week-range, .plan-week .planner-actions, .plan-week .week-navigation { flex-wrap: wrap; }
 }
+
+.pantry-impact, .pantry-options > section {
+  min-width: 0; padding: var(--space-md); background: var(--cream); border-radius: 12px;
+  font-size: var(--text-sm); overflow-wrap: anywhere;
+}
+.pantry-batch-editor form:has(.pantry-impact) .modal-actions { position: static; }
+.pantry-batch-conflict button { margin: 4px 8px 4px 0; min-height: 44px; }
+.pantry-impact { border-inline-start: 3px solid var(--green); margin-block: var(--space-sm); }
+.pantry-impact p, .pantry-options p { margin: 4px 0; }
+.pantry-compare { width: min(100%, 690px); max-height: calc(100dvh - 48px); overflow-wrap: anywhere; }
+.pantry-compare header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
+.pantry-compare header h2, .pantry-options h3 { margin: 0; }
+.pantry-compare :is(fieldset, .pantry-options) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pantry-compare fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
+.pantry-compare label { min-width: 0; }
+.pantry-compare label:has(select) { grid-column: 1 / -1; }
+.pantry-compare :is(input, select) {
+  width: 100%; min-width: 0; min-height: 44px; display: block; box-sizing: border-box;
+  font-size: 16px; padding: 8px; margin-top: 4px; border: 1px solid var(--field-edge); border-radius: 8px; background: var(--paper);
+}
+.pantry-options > section { display: flex; flex-direction: column; }
+.pantry-extra { margin-block: var(--space-sm) var(--space-md); }
+.pantry-options button { margin-top: auto; white-space: normal; min-height: 44px; }
+@media (max-width: 600px) {
+  .accessible-modal.pantry-compare-backdrop { padding: 12px; }
+  .pantry-compare { padding: 16px; max-height: calc(100dvh - 24px); }
+  .pantry-compare fieldset { grid-template-columns: 1.3fr 1fr; }
+  .pantry-compare .pantry-options { grid-template-columns: minmax(0, 1fr); }
+  .pantry-options > section { padding: 12px; }
+  .pantry-extra { margin-block: 2px 8px; }
+}

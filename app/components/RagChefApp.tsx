@@ -283,8 +283,8 @@ export default function RagChefApp() {
   const weekDates = useMemo(() => Array.from({ length: 7 }, (_, index) => addDateDays(week, index)), [week]);
   const weekMeals = useMemo(() => weekDates.flatMap((date) => kitchen.state.meals[date] ? [kitchen.state.meals[date]] : []), [kitchen.state.meals, weekDates]);
   const pantryBadge = { value: pantry.length, text: `${pantry.length} ${pantry.length === 1 ? "ingredient" : "ingredients"}` };
-  function recipeAllowed(recipe: Recipe) {
-    if (view === "chef" && chefFlow.kind === "pantry") return findPantryDinners([recipe], chefFlow.ingredients, kitchen.state.pantry, today, metadataByRecipeId, constraints, { date: dinnerDate }).matches.length > 0;
+  function recipeAllowed(recipe: Recipe, date = dinnerDate) {
+    if (view === "chef" && chefFlow.kind === "pantry") return findPantryDinners([recipe], chefFlow.ingredients, kitchen.state.pantry, today, metadataByRecipeId, constraints, { date }).matches.length > 0;
     return evaluateRecipeConstraints(recipe, metadataForRecipe(recipe), view === "chef" && !pinnedRecipe ? refinedConstraints : constraints).eligible;
   }
 
@@ -492,7 +492,7 @@ export default function RagChefApp() {
     chefResult?.recommendations.map((item) => item.recipeId) ?? [],
   );
   const visibleRecipes = view !== "chef" || chefFlow.kind === "pantry" ? [] : pinnedRecipe
-    ? [pinnedRecipe].filter(recipeAllowed)
+    ? [pinnedRecipe].filter(recipe => recipeAllowed(recipe))
     : chefResult
     ? chefResult.recipes.filter((recipe) => recommendationIds.has(recipe.id) && recipeAllowed(recipe))
     : instantCandidates?.map(candidate => candidate.recipe) ?? [];
@@ -687,7 +687,9 @@ export default function RagChefApp() {
             catalogState={catalogState} change={() => navigate("pantry")} retry={() => void loadPlanningCatalog()}
             browse={() => { resetRecipeBrowser(); navigate("recipes"); }}
             setup={catalogRecipes.length === 0 ? <CatalogSetup loaded={loadPlanningCatalog} /> : undefined}
-            renderCard={candidate => <RecipeCard recipe={candidate.recipe} details={pantryDetails(candidate.recipe, selectedTonightPantry)} pantryFit={pantryRecipeFit(candidate.recipe, selectedTonightPantry, dinnerFreezerPantry)} pantryPicks={candidate} candidate={candidate} featured={false}
+            comparison={{ kitchen, date: dinnerDate, today, portions: instantContext.portions, choose: chooseMeal, selectedKeys: pantryDinnerKeys,
+              metadata: metadataByRecipeId, constraints, contentHashesByRecipeId }}
+            renderCard={(candidate, compare) => <RecipeCard compare={compare} recipe={candidate.recipe} details={pantryDetails(candidate.recipe, selectedTonightPantry)} pantryFit={pantryRecipeFit(candidate.recipe, selectedTonightPantry, dinnerFreezerPantry)} pantryPicks={candidate} candidate={candidate} featured={false}
               metadata={metadataByRecipeId[candidate.recipe.id]} dietUnknowns={eligibilityFor(candidate.recipe).dietUnknowns}
               open={() => openRecipe(candidate.recipe)} add={() => addRecipeToPlan(candidate.recipe)} addLabel={addDinnerLabel}
               favorite={kitchen.state.favoriteRecipeIds?.includes(candidate.recipe.id)} toggleFavorite={() => toggleFavorite(candidate.recipe.id)} />} /> : useSoonResult ? <>
@@ -742,7 +744,7 @@ export default function RagChefApp() {
         </>)}
 
         {view === "pantry" && (
-          <PantryView
+          <PantryView kitchen={kitchen}
             pantry={kitchen.state.pantry} meals={Object.values(kitchen.state.meals)} week={week}
             setWeek={(value) => { setWeek(value); setPlanningNotice(""); reviewed.clearReasons(); setReviewDate(null); }}
             reviewMeal={(date) => showDinner(date)}
@@ -893,7 +895,7 @@ export default function RagChefApp() {
         confirm={pantryAdd.confirmPreview}
       />}
       {purchaseItems && <PurchasePreview items={purchaseItems} state={kitchen.state} week={week} today={today} close={purchases.closePreview} confirm={purchases.confirmPurchases} />}
-      {batchToIdentify && <PantryBatchEditor key={`${batchToIdentify.snapshot.id}/${batchToIdentify.version}`} snapshot={batchToIdentify.snapshot}
+      {batchToIdentify && <PantryBatchEditor preview={{ kitchen, week, today }} key={`${batchToIdentify.snapshot.id}/${batchToIdentify.version}`} snapshot={batchToIdentify.snapshot}
         current={kitchen.state.pantry.find(item => item.id === batchToIdentify.snapshot.id)} command={kitchen.command} returnFocus={identifyReturnFocus}
         close={closeBatchIdentification} done={closeBatchIdentification} reload={() => {
           const snapshot = kitchen.state.pantry.find(item => item.id === batchToIdentify.snapshot.id);
