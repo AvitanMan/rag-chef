@@ -468,6 +468,19 @@ while replacement confirmation is open, the preview refreshes before acceptance.
 Comparing cards, changing the day or portions, and opening shopping details do not
 write kitchen state or call an AI model.
 
+When you have at least two matching dinners, choose **Compare dinners** on
+a card. Pick the other recipe under **Compare with** if there are more than two.
+Change the dinner date or portions to see **Extra to buy** for each option.
+For example, if another dinner needs 200 g of your 300 g of rice, a 150 g
+pilaf adds 50 g to Shopping. A dinner without rice adds 0 g of rice.
+
+[See the dinner comparison](images/pantry-compare-options.png)
+
+Use **Close** or Escape to return to the card without saving. Choose one meal
+to save it. On an occupied day, the button names the replacement. Locked and
+cooked dinners stay in place. If another editor saves first, review the updated
+options before choosing again.
+
 Your picks appear as removable chips above the pantry list and on the results
 screen. Picks survive location changes and search, and each chip removes only that
 pick. Removing a result chip updates options in place; removing the last returns
@@ -625,8 +638,18 @@ unknown.
   text, such as `0 kg`, without replacing an earlier edit undo. It does not
   remove the batch or create a journal entry.
 
-Review the resulting amount before confirming. A changed batch must be reloaded
-in the editor; a removed batch is not recreated.
+Check **Weekly Shopping** before confirming. With planned dinners in the
+selected week, the preview shows the change in what you need to buy and
+lists the affected dinners by date. Earlier dinners reserve stock first.
+For example, when two dinners need 200 g each and you correct 500 g of rice
+to 300 g, the later dinner runs short by 100 g. **Cancel** keeps the week as is.
+
+[See the later dinner and the Shopping change](images/pantry-batch-impact.png)
+
+If someone changes the same batch, **Review my correction** keeps the fields
+you edited and refreshes the others. Check the revised preview before saving.
+**Load current batch** discards your draft. Use it if the batch was renamed.
+An editor cannot recreate a removed batch.
 
 After an applied correction, usage subtraction, or Mark finished, **Undo last
 batch edit** restores just that batch's exact previous name, amount text, and

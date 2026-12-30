@@ -41,7 +41,7 @@ function watch(page: Page) {
 async function snapshot(page: Page, info: TestInfo, dialog: Locator, name: string) {
   expect(page.viewportSize()?.width).toBe(info.project.name === "mobile" ? 390 : 1280);
   expect(await dialog.locator(".kitchen-modal").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath(name + ".png"), animations: "disabled" });
+  await page.screenshot({ path: info.outputPath(name + ".png"), animations: "disabled", scale: "css" });
 }
 async function edit(page: Page) {
   await page.locator("#pantry-row-rice").getByRole("button", { name: "Edit batch rice", exact: true }).click();
@@ -250,4 +250,33 @@ test("closing a correction while the saved kitchen is being checked cancels the 
   await page.clock.runFor(750);
   expect(await saved(request)).toEqual(before);
   expect(writes).toHaveLength(0);
+});
+
+test("a narrow comparison keeps keyboard focus on reachable actions at enlarged text", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await write(request, kitchen("300 g", false));
+  const { trigger, dialog, beans } = await compare(page);
+  await page.addStyleTag({ content: "html { font-size: 150% !important; }" });
+  const panel = dialog.locator(".kitchen-modal");
+  expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await page.keyboard.press("Shift+Tab");
+  const last = beans.getByRole("button", { name: "Choose Garlic Beans" });
+  const close = dialog.getByRole("button", { name: "Close", exact: true });
+  for (const control of [last, close]) {
+    await expect(control).toBeFocused();
+    await expect(control).toBeInViewport({ ratio: 1 });
+    expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await control.evaluate(node => {
+      const bounds = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
+    })).toBe(true);
+    if (control === last) {
+      await page.screenshot({ path: info.outputPath("keyboard.png"), animations: "disabled", scale: "css" });
+      await page.keyboard.press("Tab");
+    }
+  }
+  await close.press("Enter");
+  await expect(trigger).toBeFocused();
+  expect((await trigger.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });
