@@ -7,11 +7,12 @@ import type { Recipe } from "../../../app/lib/recipe-types";
 import { navigate, saved } from "./pending-kitchen-outbox";
 
 const week = "2026-10-19";
-async function setup(page: Page, request: APIRequestContext) {
+async function setup(page: Page, request: APIRequestContext, savedInstructions?: string[]) {
   await page.clock.install({ time: new Date(week + "T12:00:00+03:00") });
   const catalog = await (await request.get("/api/recipes/catalog")).json() as { recipes: Recipe[] };
   const salmon = createPlannedMeal(week, catalog.recipes.find(recipe => recipe.id === "fixture-fish-bowl")!);
   const tomato = createPlannedMeal("2026-10-20", catalog.recipes.find(recipe => recipe.id === "fixture-tomato-rice")!);
+  if (savedInstructions) tomato.recipe!.instructions = savedInstructions;
   const start = await saved(request);
   const seed = await request.put("/api/kitchen", { data: { revision: start.revision, state: {
     schemaVersion: 2, migratedLegacy: true, meals: { [week]: salmon, [tomato.date]: tomato }, shoppingChecked: {},
@@ -40,6 +41,23 @@ async function send(page: Page, message: string, expectedDraft = "") {
   return await response.json() as PlanChatTurnResponse;
 }
 const control = () => process.env.RAG_CHEF_TEST_MODEL_URL + "/__test/control";
+
+test("Plan chat directs changed versions to the saved recipe and still lets me plan another day", async ({ page, request }) => {
+  await setup(page, request, ["Toast the rice before simmering."]);
+  const before = await saved(request);
+  const reply = await send(page, "Plan Tomato Rice for Tuesday");
+  expect(reply.kind).toBe("clarification");
+  const log = page.getByRole("log", { name: "Conversation with Chef" });
+  await expect(log).toContainText("The recipe saved for Tue, Oct 20 has different cooking details");
+  await expect(log).toContainText("View saved dinner and Compare with catalog");
+  const review = page.getByRole("region", { name: "Proposed changes" });
+  await expect(review).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Apply changes" })).toHaveCount(0);
+  await send(page, "Plan Tomato Rice for Thursday");
+  await expect(review).toContainText("2026-10-22: empty → Tomato Rice");
+  await expect(review.getByRole("button", { name: "Apply changes" })).toBeEnabled();
+  expect(await saved(request)).toEqual(before);
+});
 
 const included = "To buy after Apply: rice 25 g.";
 const excluded = "To buy without applying the purchase: rice 100 g.";

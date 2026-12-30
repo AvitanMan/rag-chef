@@ -105,6 +105,15 @@ cache permissions. Kitchen returns no comparison for unavailable records.
 The preview calculates the weekly change without writing a receipt or
 changing the kitchen.
 
+`POST /api/kitchen/recipe-update/apply` takes the reviewed scope and command
+ID. Kitchen rebuilds the dinner from Catalog, checks the review against the
+actor, household, date and saved dinner, and commits under the same SQL
+revision and expiry guards as Fill empty days. Retrying that command returns
+the existing receipt. Ordinary placement cannot replace a recipe with a
+changed version of the same ID. The browser separately checks cooking
+progress for this dinner in the current tab and shared browser storage.
+Sessions on another device remain local to that device.
+
 ## Command API and retries
 
 Send a JSON `KitchenCommand` directly to `POST /api/kitchen/commands`, for example:

@@ -1,6 +1,6 @@
 import type { FillEmptyDaysApplyRequest, FillEmptyDaysPreviewRequest, FillEmptyDaysReview } from "./fill-empty-days-contract";
 import type { KitchenCommand } from "./kitchen-commands";
-import type { RecipeUpdatePreviewRequest } from "./recipe-update-contract";
+import type { RecipeUpdateApplyRequest, RecipeUpdatePreviewRequest, RecipeUpdateReview } from "./recipe-update-contract";
 import { EMPTY_KITCHEN, isChickpeaForm } from "./kitchen-types";
 import { KitchenValidationError, MAX_KITCHEN_BODY_BYTES, measureInputProblem, pantryLocationInputProblem, validateCitrusChoice, validateCookingProfile, validateKitchenState } from "./kitchen-validation";
 
@@ -175,12 +175,17 @@ export function checkPlanningScope(entry: Entry) {
   checkReviewScope(entry);
 }
 
-export function parseRecipeUpdatePreview(value: unknown): RecipeUpdatePreviewRequest {
-  const entry = object(value);
-  fields(entry, ["date", "expectedMealId", "expectedRevision"], ["timezone"]);
+const recipeUpdateFields = ["date", "expectedMealId", "expectedRevision"];
+function checkRecipeUpdate(entry: Entry) {
   date(entry.date);
   id(entry.expectedMealId);
   checkReviewScope(entry);
+}
+
+export function parseRecipeUpdatePreview(value: unknown): RecipeUpdatePreviewRequest {
+  const entry = object(value);
+  fields(entry, recipeUpdateFields, ["timezone"]);
+  checkRecipeUpdate(entry);
   return entry as unknown as RecipeUpdatePreviewRequest;
 }
 
@@ -197,17 +202,28 @@ export function parseFillEmptyDaysPreview(value: unknown): FillEmptyDaysPreviewR
   return entry as unknown as FillEmptyDaysPreviewRequest;
 }
 
-export function parseFillEmptyDaysApply(value: unknown): FillEmptyDaysApplyRequest {
+function parseReview(value: unknown, required: string[]) {
   const entry = object(value);
   fields(entry, ["commandId", "review"]);
   id(entry.commandId);
   const review = object(entry.review);
-  fields(review, [...previewFields, "timezone", "today", "catalogRevision", "digest"]);
-  checkPlanOptions(review);
+  fields(review, [...required, "timezone", "today", "catalogRevision", "digest"]);
   date(review.today);
   if (typeof review.catalogRevision !== "number" || !Number.isSafeInteger(review.catalogRevision) || review.catalogRevision < 0) invalid("Invalid reviewed catalog revision.");
   if (typeof review.digest !== "string" || !/^[a-f0-9]{64}$/.test(review.digest)) invalid("Invalid plan review.");
-  return { commandId: entry.commandId as string, review: review as unknown as FillEmptyDaysReview };
+  return { commandId: entry.commandId as string, review };
+}
+
+export function parseFillEmptyDaysApply(value: unknown): FillEmptyDaysApplyRequest {
+  const { commandId, review } = parseReview(value, previewFields);
+  checkPlanOptions(review);
+  return { commandId, review: review as unknown as FillEmptyDaysReview };
+}
+
+export function parseRecipeUpdateApply(value: unknown): RecipeUpdateApplyRequest {
+  const { commandId, review } = parseReview(value, recipeUpdateFields);
+  checkRecipeUpdate(review);
+  return { commandId, review: review as unknown as RecipeUpdateReview };
 }
 
 /** Stable across JSON object-key order; arrays and every precondition retain identity. */

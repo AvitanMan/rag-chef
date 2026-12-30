@@ -6,6 +6,7 @@ import { allocateStockForMeals, chickpeaFormMeasure, citrusPreparation, complete
 import { applyBoughtItems, beginShoppingPurchaseCycle, canUndoShoppingCheck, placeDinnersInWeek, setShoppingItemBought, undoPurchase, type PurchaseDraft, type ShoppingPurchaseSelection } from "./shopping-purchases";
 import { replacePantryBatch, samePantryBatch, undoPantryBatch, type PantryBatchChange } from "./pantry-browser";
 import { pantryInputProblem } from "./pantry-input";
+import { recipePlacementProblem } from "./recipe-comparison";
 import { chickpeaAmountInputProblem, isCitrusFruit, validateKitchenState } from "./kitchen-validation";
 
 export type DinnerAmountsPatch = Partial<Pick<PlannedMeal, "baseServings" | "servings" | "batches" | "ingredientOverrides">> & {
@@ -154,7 +155,8 @@ function reduceKitchenCommand(state: KitchenState, command: KitchenCommand, cont
       const meal = structuredClone(command.meal);
       if (!validId(meal.id) || !validDate(meal.date) || meal.id === command.expectedMealId
         || (command.today !== undefined && !validDate(command.today))
-        || dinnerSelectionStatus(state.meals, meal.date, command.expectedMealId) !== "available") return state;
+        || dinnerSelectionStatus(state.meals, meal.date, command.expectedMealId) !== "available"
+        || recipePlacementProblem(state.meals[meal.date], meal.recipe)) return state;
       meal.status = "planned"; meal.locked = false; delete meal.completion; delete meal.citrusChoices; delete meal.chickpeaChoices;
       return placeDinnersInWeek(state, [meal], weekStart(meal.date), command.today);
     }

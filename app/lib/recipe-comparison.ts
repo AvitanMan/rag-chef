@@ -1,3 +1,5 @@
+import { dateLabel } from "./date-label";
+import type { PlannedMeal } from "./kitchen-types";
 import { instructionSections } from "./recipe-instructions";
 import type { Recipe } from "./recipe-types";
 
@@ -58,6 +60,17 @@ function yieldLabel(recipe: Recipe) {
  * a search result or a matching ID alone cannot grant access to a version. */
 export function compareRecipeVersions(saved: Recipe | null, current: Recipe | null | undefined, approved: boolean): RecipeComparison | null {
   if (approved !== true || !saved || !current || current.id !== saved.id || !current.source?.name || !current.sourceUrl) return null;
+  const changes = cookingChanges(saved, current);
+  return changes.length ? { saved, current, changes } : null;
+}
+
+/** A selection or a copy can tell us to stop, but cannot authorize or preview a catalog update. */
+export function recipePlacementProblem(saved: PlannedMeal | undefined, candidate: Recipe | null): string | null {
+  if (!saved?.recipe || !candidate || candidate.id !== saved.recipeId || !cookingChanges(saved.recipe, candidate).length) return null;
+  return `The recipe saved for ${dateLabel(saved.date)} has different cooking details. Open it in Plan, then choose View saved dinner and Compare with catalog.`;
+}
+
+function cookingChanges(saved: Recipe, current: Recipe): RecipeDifference[] {
   const changes: RecipeDifference[] = [];
   function change(kind: RecipeDifference["kind"], label: string, before: string | null, after: string | null) {
     if (before !== after) changes.push({ kind, label, before, after });
@@ -87,5 +100,5 @@ export function compareRecipeVersions(saved: Recipe | null, current: Recipe | nu
   // The intro is card copy. Other source notes can supply times or preparation advice.
   const notes = (recipe: Recipe) => (recipe.sourceNotes ?? []).filter(note => !note.startsWith("About this dish: "));
   lines("note", "Source note", notes(saved), notes(current));
-  return changes.length ? { saved, current, changes } : null;
+  return changes;
 }

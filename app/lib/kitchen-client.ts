@@ -8,7 +8,7 @@ import { cancelProviderBody } from "./provider-response";
 import { compatibleServiceResponse, serviceRequestHeaders } from "./service-observability";
 
 export type KitchenPath = "/read" | "/save" | "/command" | "/fill/preview" | "/fill/apply"
-  | "/recipe-update/preview"
+  | "/recipe-update/preview" | "/recipe-update/apply"
   | "/plan/context" | "/plan/review" | "/plan/confirm" | "/plan/apply";
 
 /** Browser-supplied headers never become the private request's authority. */

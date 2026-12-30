@@ -6,6 +6,7 @@ import type { DinnerCandidateOptions } from "../lib/dinner-candidates";
 import type { PlannedMeal } from "../lib/kitchen-types";
 import { previewPantryChoices } from "../lib/pantry-previews";
 import { formatMeasure, parseMeasure, type ShoppingDelta } from "../lib/quantities";
+import { recipePlacementProblem } from "../lib/recipe-comparison";
 import type { Recipe } from "../lib/recipe-types";
 import { usePantryPreview, type PreviewKitchen } from "../lib/use-pantry-preview";
 import { Modal } from "./Modal";
@@ -71,9 +72,11 @@ export function PantryComparison({ options, first, alternatives, trigger, close 
             <div className="pantry-options">{recipes.map((recipe, index) => {
               const choice = result.choices[index];
               const meal = choice?.candidate.meal;
-              return <section key={recipe.id} aria-label={recipe.title}>
-                <h3>{recipe.title}</h3>
-                {choice && meal ? <>
+              const review = meal && recipePlacementProblem(result.current, meal.recipe);
+              const title = review ? result.current.title : recipe.title;
+              return <section key={recipe.id} aria-label={title}>
+                <h3>{title}</h3>
+                {review ? <p>{review}</p> : choice && meal ? <>
                   <p>{meal.baseServings ? `${meal.servings} ${meal.servings === 1 ? "portion" : "portions"}` : "1 batch · portions unknown"}</p>
                   <Purchases {...choice} other={result.choices[1 - index]?.shopping ?? []} />
                   <button className="primary-button" disabled={guard.changed || guard.checking || guard.saving} onClick={() => {

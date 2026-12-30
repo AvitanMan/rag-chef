@@ -184,6 +184,32 @@ test("keyboard comparison refreshes both portions and day, dismisses to the card
   expect(writes).toHaveLength(1);
 });
 
+test("Pantry comparison and Plan copy keep a saved version with different cooking details", async ({ page, request }, info) => {
+  const state = kitchen();
+  state.meals[today] = createPlannedMeal(today, recipe("Pilaf", "200 g"));
+  state.meals[friday] = createPlannedMeal(friday, recipe("Pilaf", "150 g"));
+  const before = await write(request, state);
+  const writes = watch(page);
+  const { dialog, pilaf, beans } = await compare(page);
+  await expect(pilaf).toContainText("View saved dinner and Compare with catalog");
+  await expect(pilaf).not.toContainText("Extra to buy");
+  await expect(pilaf.getByRole("button")).toHaveCount(0);
+  await expect(beans.getByRole("button", { name: "Replace with Garlic Beans" })).toBeEnabled();
+  await snapshot(page, info, dialog, "pantry-saved-version");
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  await page.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("button", { name: /^Plan/ }).click();
+  await page.locator("#dinner-" + friday + " .meal-more > summary").click();
+  await page.getByRole("combobox", { name: "Copy Fri, Oct 23 dinner", exact: true }).selectOption(today);
+  const copy = page.getByRole("dialog", { name: "Replace dinner", exact: true });
+  await expect(copy).toContainText("View saved dinner and Compare with catalog");
+  await expect(copy.getByRole("button", { name: "Replace dinner" })).toHaveCount(0);
+  await snapshot(page, info, copy, "copy-saved-version");
+  await copy.getByRole("button", { name: "Keep current dinner" }).click();
+  expect(await saved(request)).toEqual(before);
+  expect(writes).toHaveLength(0);
+});
+
 test("a concurrent dinner save forces review before an explicit replacement", async ({ page, request }, info) => {
   await write(request, kitchen("300 g", false));
   const writes = watch(page);

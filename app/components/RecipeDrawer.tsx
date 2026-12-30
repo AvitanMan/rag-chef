@@ -19,7 +19,7 @@ import { dateLabel } from "../lib/date-label";
 
 export function RecipeDrawer({
   favorite, toggleFavorite,
-  personalAmountsEditor,
+  personalAmountsEditor, viewDinner,
   askAboutRecipe,
   recipe,
   candidate,
@@ -38,6 +38,7 @@ export function RecipeDrawer({
 }: {
   favorite?: boolean; toggleFavorite?: () => void;
   personalAmountsEditor?: ReactNode;
+  viewDinner?: () => void;
   askAboutRecipe?: () => void;
   recipe: Recipe;
   candidate?: DinnerCandidate;
@@ -95,6 +96,7 @@ export function RecipeDrawer({
             </div>
           )}
           {plannedMeal?.status === "cooked" && <p className="quantity-note">This dinner is already cooked. Starting again uses original recipe quantities; your saved dinner and pantry stay unchanged.</p>}
+          {viewDinner && <button type="button" className="text-button" onClick={viewDinner}>View saved dinner</button>}
           {selectionError && <p role="alert" className="field-error">{selectionError}</p>}
           <div className="drawer-actions">{askAboutRecipe && <button className="secondary-button" onClick={askAboutRecipe}>Ask Chef about this recipe</button>}<button className="primary-button" onClick={() => activeDirection && start(activeDirection.steps, activeDirection.title)} disabled={!activeDirection}>{plannedMeal?.status === "cooked" ? "Start cooking again" : "Start cooking"}{activeDirection && directions.length > 1 ? ` using ${activeDirection.title}` : ""}</button><button className="secondary-button" disabled={selectionUnavailable || eligibility && !eligibility.eligible} onClick={addToPlan}>{addLabel}</button></div>
           <p className="drawer-source-link">Source: <a href={recipe.sourceUrl} target={recipe.sourceUrl.startsWith("#") ? undefined : "_blank"} rel="noreferrer">{sourceLabel(recipe)}</a></p>

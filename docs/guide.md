@@ -876,7 +876,24 @@ the shopping list when you already have enough. **Keep saved recipe** returns
 to the dinner without changing the kitchen. Open **Recipe details** to see
 the directions you saved.
 
-[See an example with enough rice in Pantry](images/recipe-comparison.png) · Synthetic dinner
+For another day, open the recipe title in **Plan** and select **View saved
+dinner**. To switch versions, choose **Review replacement**. Check the
+portion count, recipe yield, new amounts and weekly shopping before you
+select **Replace recipe**. The saved servings (or batches) carry over when
+both versions use that unit. When the unit changes, the review starts with
+one batch of the updated recipe.
+
+The new dinner uses the catalog quantities. Dinner overrides and captured
+personal amounts drop out, and you may need to choose how to use citrus or
+chickpeas again. Your separate personal defaults stay saved. Pantry stock
+and other dinners stay unchanged.
+
+A locked dinner needs to be unlocked in Plan. If you started cooking, use
+**Resume cooking** to return to your saved method. A changed kitchen or
+catalog requires a fresh comparison. If confirmation is interrupted,
+**Retry save** checks the same update.
+
+[Compare a stocked dinner](images/recipe-comparison.png) · [Review changed dinner amounts](images/recipe-replacement.png) · Synthetic examples
 
 Cooking mode shows the same final amounts and overrides as the dinner details.
 The eight Everyday originals use portion-aware directions, including in saved
