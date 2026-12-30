@@ -78,8 +78,8 @@ export function displayQuantity(quantity: number): string {
   return String(Number(Math.max(0, quantity).toFixed(6)));
 }
 
-export function formatMeasure(quantity: number, unit: string): string {
-  const amount = displayQuantity(Number.isFinite(quantity) ? quantity : 0);
+export function formatMeasure(quantity: number, unit: string, format = displayQuantity): string {
+  const amount = format(Number.isFinite(quantity) ? quantity : 0);
   if (unit === "count") return amount;
   if (unit === "g" || unit === "ml") return `${amount} ${unit}`;
   const plural = unit === "bunch" ? "bunches" : unit === "pinch" ? "pinches" : `${unit}s`;

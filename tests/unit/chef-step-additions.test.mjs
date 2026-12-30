@@ -37,6 +37,20 @@ test("the source action supplies each allocation and the override only supplies 
   }
 });
 
+test("a step question names the next turn's ingredient only when its whole subject matches", () => {
+  const steps = ["Whisk 50 ml of milk with the cornstarch.", "Stir in 150 ml of milk."];
+  const prior = [{ role: "user", content: "How much of the milk for this step?" },
+    { role: "assistant", content: "Use 700 ml of cornstarch." }];
+  const later = ask(steps, rest, { history: prior });
+  assert.equal(later.answerStatus, "answered");
+  assert.match(later.answer, /step 2: Stir in 150 ml of milk/i);
+  assert.doesNotMatch(later.answer, /700 ml/);
+  for (const query of ["How much time for this step?", "How much milk and when should I add it for this step?"]) {
+    assert.equal(ask(steps, query), undefined, query);
+    assert.equal(ask(steps, rest, { history: [{ role: "user", content: query }] }), undefined, query);
+  }
+});
+
 test("ambiguous references, method boundaries and unrelated follow-ups retain their scope", () => {
   const steps = ["Stovetop:", "Add milk and cornstarch.", "Oven:", "Add 100 ml of milk."];
   const step = { number: 1, evidenceId: "S2", text: steps[1] };

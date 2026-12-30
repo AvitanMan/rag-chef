@@ -2,7 +2,7 @@ import { cookingStepText, methodDirections, type SourceDirection } from "./recip
 import type { Recipe, RecipeMetadata } from "./recipe-types";
 import { lacksRequestedNutrition, lacksRequestedTotalTime } from "./chef-grounding";
 import type { PlannedMeal } from "./kitchen-types";
-import type { ChefPlanningFact } from "./chef-schema";
+import type { ChefPlanningFact, ChefRequest } from "./chef-schema";
 import { originalIngredientAnswer, isPlanningQuantityQuestion, planningQuantityAnswer } from "./chef-planning-answer";
 
 export function recipeQuestionParts(query: string): string[] {
@@ -47,7 +47,7 @@ function untimedBakeWithRest(directions: SourceDirection[]) {
 
 /** Only extract details attached to one affirmative instruction. More complex
  * grammar stays on the verified evidence path rather than guessing a duration. */
-export function focusedCookingFact(step: SourceDirection, query: string): StepFact | undefined {
+export function focusedCookingFact(step: SourceDirection, query: string, history?: ChefRequest["history"]): StepFact | undefined {
   const text = cookingStepText(step.text);
   const q = query.toLowerCase().trim().replaceAll("’", "'").replace(/^please\s+/, "").replace(/[?.!\s]+$/, "")
     .replace(/\b(?:step|direction|instruction)\s*#?\s*\d+\b/g, "this step");
@@ -62,7 +62,15 @@ export function focusedCookingFact(step: SourceDirection, query: string): StepFa
   const stepTime = /^(?:how long(?: (?:does|should|will) (?:this step|this|it) take)?|(?:how much time|what duration) (?:for|does) this step(?: take)?)$/.test(q);
   const timeAction = stepTime ? null : q.match(/^how long (?:do|should|must) (?:i|we) ([a-z]+)(?: (.+?))?$/)
     ?? q.match(/^how long (?:does|should|will) (?:it|this|(?:this|the) (?:dish|recipe)) ([a-z]+)$/);
-  const time = Boolean(timeAction) || stepTime;
+  const followUp = /^(?:(?:and )?for how long|and how long|(?:and )?how many minutes(?: (?:do|should) (?:i|we) give it)?)$/.test(q);
+  let question = q;
+  if (followUp) {
+    const [previous, reply] = history?.slice(-2) ?? [];
+    if (previous?.role !== "user" || reply?.role !== "assistant") return undefined;
+    question = previous.content;
+  }
+  const subject = /^what (?:do|should) (?:i|we) do with (the [a-z-]+(?: [a-z-]+)*)[?.!]*$/i.exec(question.trim())?.[1].toLowerCase();
+  const time = Boolean(timeAction) || stepTime || Boolean(subject);
   if (requestedTimedAction(q) === "bake") {
     const gap = untimedBakeWithRest([step]);
     if (gap) return { answer: gap, answerStatus: "unsupported" };
@@ -76,7 +84,13 @@ export function focusedCookingFact(step: SourceDirection, query: string): StepFa
   // the requested fact. Never split conditionals or alternatives into advice.
   if (/\b(?:if|unless|otherwise|while|before|after|or|but|instead|except|however|whereas|meanwhile|not|never|without|avoid|cannot|rather than)\b|n['’]t\b/i.test(text)) return undefined;
   const clauses = text.trim().replace(/[.!?]+$/, "").split(/[.;!?]\s*|,?\s+(?:and\s+)?then\s+/i);
+  // The preceding question can identify the food. Only the selected step
+  // can identify its action and duration. A separate rest has its own clock.
   const matches = clauses.filter(clause => {
+    if (subject) {
+      const object = clause.toLowerCase().trim().replace(/^\S+\s+/, "");
+      return object === subject || object.startsWith(subject + " for ") || object.startsWith(subject + " until ");
+    }
     if (!timeAction) return true;
     const [verb] = clause.toLowerCase().split(/\W+/);
     if (verb !== timeAction[1]) return false;
@@ -85,6 +99,7 @@ export function focusedCookingFact(step: SourceDirection, query: string): StepFa
       || /^the [\w -]+$/.test(object) && clause.toLowerCase().startsWith(`${verb} ${object} `);
   });
   if (matches.length !== 1) return undefined;
+  if (subject && clauses.some(clause => clause !== matches[0] && !/^(?:let (?:it|them) )?rest(?: for \d+ minutes?)?$/i.test(clause.trim()))) return undefined;
   const clause = matches[0].trim();
   // This small grammar is sufficient for unambiguous actions. A coordinated
   // instruction might time only its final action, even inside a single clause.
@@ -100,6 +115,7 @@ export function focusedCookingFact(step: SourceDirection, query: string): StepFa
     if (endpoint && /^\s*(?:the|a|an)\s/i.test(endpoint) && !endpoint.trimStart().toLowerCase().startsWith(`${subject} `)) return undefined;
   }
   if (time) {
+    if (subject && !followUp) return { answer: text, answerStatus: "answered" };
     const duration = action.match(/\bfor\s+((?:(?:about|around|approximately|at least|up to)\s+)?\d+(?:\s*(?:[-–]|to)\s*\d+)?\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?))\s*,?\s*$/i)?.[1];
     if (duration) {
       // A stated heat setting, lid position, or named attachment qualifies the
@@ -110,6 +126,10 @@ export function focusedCookingFact(step: SourceDirection, query: string): StepFa
       return { answer: `${lead} ${duration}${endpoint ? `, until ${endpoint.trim()}` : ""}.`, answerStatus: "answered" };
     }
     if (/\b(?:for|seconds?|secs?|minutes?|mins?|hours?|hrs?|overnight|briefly|moments?|days?|hourly)\b|\d/i.test(clause)) return undefined;
+    if (subject) {
+      const verb = action.split(/\s+/)[0].toLowerCase();
+      return { answer: `This step does not specify how long to ${verb} ${subject}. ${instruction}`, answerStatus: "unsupported" };
+    }
     return { answer: `This step does not specify a duration for this action. ${instruction}`, answerStatus: "unsupported" };
   }
   if (heat) {

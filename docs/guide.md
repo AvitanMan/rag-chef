@@ -761,6 +761,11 @@ the remaining 150 g. Use **Back to dinner** to return to that meal or **Whole we
 to review purchases across all dinners, uncheck all items, or undo a pantry
 addition from its receipt.
 
+If you buy rice, confirm it in Pantry, and cook it all, saving another dinner
+that needs rice puts the new shortage in **To buy**. This also applies when you
+choose **Apply dinners** in Fill empty days or apply a dinner suggestion in Plan
+Chat. Copy and Print include the rice on your next shopping list.
+
 For a bought item still on the shopping list whose current cycle was already
 added to Pantry, **Need to buy again** returns it to To buy, while **Record another
 purchase** keeps it bought under a new cycle. Neither action adds stock: review

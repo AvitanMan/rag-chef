@@ -2,7 +2,7 @@ import { catalogReadScope, compatibleCatalogScope } from "./catalog-read-service
 import { ChefServiceError } from "./chef-errors";
 import { ChefValidationError } from "./chef-schema";
 import { RuntimeAdmissionError } from "./runtime-admission-types";
-import { cancelProviderBody } from "./provider-response";
+import { MAX_CHEF_REQUEST_BYTES, readChefBody } from "./chef-reply";
 import { householdError, HouseholdAuthError, isPrivateHousehold, type HouseholdContext } from "./household";
 
 export type ChefOperation = "answer" | "health" | "plan-intent";
@@ -15,7 +15,7 @@ export interface ChefEnvelope {
   input?: unknown;
   query?: ChefHealthQuery;
 }
-export const MAX_CHEF_REQUEST_BYTES = 1_500_000;
+export { CHEF_STREAM_TYPE, MAX_CHEF_REQUEST_BYTES, readChefBody } from "./chef-reply";
 const MAX_CHEF_ENVELOPE_BYTES = MAX_CHEF_REQUEST_BYTES + 100_000;
 
 export function chefOperationTimeoutMs(operation: ChefOperation): number {
@@ -44,36 +44,6 @@ export function chefErrorResponse(error: unknown, signal?: AbortSignal): Respons
   if (error instanceof Error && error.name === "AbortError") return chefJsonError(499, "cancelled", "Request cancelled.");
   if (error instanceof Error && error.name === "TimeoutError") return chefJsonError(504, "chef_timeout", "Chef took too long to answer. Retry when it is running; your kitchen is unchanged.");
   return chefJsonError(503, "chef_unavailable", "Chef could not answer right now. Retry when it is running; your kitchen is unchanged.");
-}
-
-export async function readChefBody(request: Pick<Request, "headers" | "signal" | "body">, maximum = MAX_CHEF_REQUEST_BYTES): Promise<string> {
-  const tooLarge = () => new ChefServiceError(413, "request_too_large", "Request body is too large.");
-  if (Number(request.headers.get("content-length")) > maximum) { cancelProviderBody(request); throw tooLarge(); }
-  if (request.signal.aborted) cancelProviderBody(request);
-  request.signal.throwIfAborted();
-  const reader = request.body?.getReader();
-  if (!reader) return "";
-  const cancel = () => { void reader.cancel(request.signal.reason).catch(() => {}); };
-  request.signal.addEventListener("abort", cancel, { once: true });
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let text = "", bytes = 0;
-  try {
-    while (true) {
-      request.signal.throwIfAborted();
-      const chunk = await reader.read();
-      request.signal.throwIfAborted();
-      if (chunk.done) break;
-      bytes += chunk.value.byteLength;
-      if (bytes > maximum) throw tooLarge();
-      text += decoder.decode(chunk.value, { stream: true });
-    }
-    return text + decoder.decode();
-  } catch (error) {
-    // Invalid UTF-8 and size errors can arrive before the producer closes.
-    // Cancel every rejected stream, without waiting for its cleanup promise.
-    void reader.cancel(error).catch(() => {});
-    throw error;
-  } finally { request.signal.removeEventListener("abort", cancel); reader.releaseLock(); }
 }
 
 /** Private binding protocol. Public JSON can never select its household. */

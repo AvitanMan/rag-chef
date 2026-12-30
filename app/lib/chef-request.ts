@@ -7,14 +7,15 @@ import type { Recipe } from "./recipe-types";
 import type { AISettings } from "./use-chef-connection";
 
 export const DEFAULT_CHEF_PROMPT = "What can I cook with what I have?";
-export type ChefTurn = { query: string; answer: string; cookingScope?: string };
+type CookingScope = { sessionKey: string; stepEvidenceId?: string };
+export type ChefTurn = { query: string; answer: string; cookingScope?: CookingScope };
 
 export type ChefResponse = ChefStructuredAnswer & Pick<ChefApiResponse, "recipes" | "generation"> &
   Partial<Pick<ChefApiResponse,
     "answerKind" | "planningFacts" | "cookingTechniques" | "cookingInstruction" | "cookingTip" |
     "verification" | "evidenceRetrieval" | "resolvedContext" | "readinessByRecipeId" |
     "selectedEvidenceByRecipeId" | "retrieval" | "metadataByRecipeId" | "outcome"
-  >> & { requestQuery?: string };
+  >> & { requestQuery?: string; checkingTip?: boolean };
 
 // The server normalizes the saved cooking profile and supplies its own candidates.
 type ChefRequestBody = Omit<ChefRequest, "candidates" | "profile"> & { profile: CookingProfile };
@@ -23,7 +24,7 @@ export interface ChefRequestContext {
   settings: AISettings;
   today: string;
   catalogRecipes: Recipe[];
-  cookingSession?: Pick<CookingSession, "id" | "method" | "recipe"> | null;
+  cookingSession?: Pick<CookingSession, "id" | "method" | "recipe" | "step"> | null;
   pinnedRecipe: Recipe | null;
   chefMealDate: string | null;
   selectionDate: string | null;
@@ -87,15 +88,20 @@ export async function buildChefRequest({
     }),
   };
   // A reservation can carry into the next step, but not a different cooking session.
-  // Keep this key local. The API receives only the matching question/answer pairs.
+  // Match on the local session key and keep the original step for clarifying questions.
   const cookingScope = context.purpose === "cooking"
-    ? JSON.stringify([cookingSession?.id, cookingSession?.method, context.recipeId, context.recipeHash, context.mealId, context.mealHash])
+    ? {
+      sessionKey: JSON.stringify([cookingSession?.id, cookingSession?.method, context.recipeId, context.recipeHash, context.mealId, context.mealHash]),
+      stepEvidenceId: context.methodStep?.evidenceId ?? context.stepEvidenceId,
+    }
     : undefined;
   const continuingDiscussion = (!override || (target?.id === pinnedRecipe?.id && (mealDate ?? null) === chefMealDate))
-    && chefTurns.every(turn => turn.cookingScope === cookingScope);
+    && chefTurns.every(turn => turn.cookingScope?.sessionKey === cookingScope?.sessionKey);
   const history = continuingDiscussion ? chefTurns.flatMap(turn => [
     { role: "user" as const, content: turn.query },
-    { role: "assistant" as const, content: turn.answer },
+    { role: "assistant" as const, content: turn.answer,
+      ...(turn.cookingScope?.stepEvidenceId && turn.answer.trimEnd().endsWith("?")
+        ? { stepEvidenceId: turn.cookingScope.stepEvidenceId } : {}) },
   ]).slice(-6) : [];
   const body: ChefRequestBody = {
     query,

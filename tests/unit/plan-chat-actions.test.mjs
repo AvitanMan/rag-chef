@@ -38,6 +38,25 @@ test("purchase records the reviewed actual amount and produces the remaining sha
   assert.deepEqual(revised.shoppingDelta.map(d => [d.name, d.before, d.after]), [["rice", "100 g", "25 g"]]);
 });
 
+test("placing or filling dinners reopens only a returning purchased shortage in the preview", async () => {
+  const { shoppingForWeek } = await sources.import("app/lib/shopping-purchases");
+  for (const action of [{ kind: "place", date: today, recipeId: "tomato" }, { kind: "fill" }]) {
+    const state = { ...kitchen(), meals: {}, pantry: [] };
+    const [row] = shoppingForWeek(preview(state, [action]).next, week, today);
+    state.shoppingChecked[row.key] = true;
+    state.shoppingCycles = { [row.key]: "first" };
+    state.shoppingPurchases = [{ id: "old", week, at: today + "T12:00:00.000Z", items: [
+      { key: row.key, cycleId: "first", pantry: { id: "used", name: row.name, measure: row.measure } },
+    ] }];
+    const before = structuredClone(state);
+    const result = preview(state, [action]);
+    assert.equal(Boolean(result.next.shoppingChecked[row.key]), false, action.kind);
+    assert.deepEqual(result.next.shoppingPurchases, state.shoppingPurchases);
+    assert.deepEqual(state, before);
+    assert.deepEqual(preview(state, [action]), result);
+  }
+});
+
 test("room in the calendar, saved identities and protection for move, swap and resize", () => {
   const state = kitchen(), before = structuredClone(state);
   const empty = "2026-11-28";

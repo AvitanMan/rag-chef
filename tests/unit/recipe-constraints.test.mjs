@@ -71,6 +71,46 @@ test("generic nut allergies cover peanuts and tree nuts without broadening expli
   assert.equal(decide(["walnuts"], { allergies: ["tree nuts"] }).eligible, false);
 });
 
+test("individual allergies match known singular and plural forms while preserving the saved label", () => {
+  for (const [allergy, ingredient] of [
+    ["almond", "sliced almonds"], ["Almonds", "almond flour"],
+    ["walnut allergy", "crushed walnuts"], ["hazelnuts", "hazelnut paste"],
+    ["pecan", "roasted pecans"], ["pistachios", "pistachio oil"], ["macadamia", "macadamias"],
+    ["anchovies", "anchovy paste"], ["sardine", "sardines"], ["scallops", "scallop"],
+  ]) {
+    const result = decide([ingredient], { allergies: [allergy] });
+    assert.equal(result.eligible, false, ingredient);
+    assert.deepEqual(result.allergyMatches, [allergy]);
+  }
+  const declared = { ...recipe("topping"), allergens: ["almonds"] };
+  assert.equal(evaluateRecipeConstraints(declared, undefined, normalizeConstraints({ allergies: ["almond"] })).eligible, false);
+  assert.equal(decide(["walnuts", "peanuts", "nutmeg"], { allergies: ["almonds"] }).eligible, true);
+});
+
+test("allergy and request phrases cannot span ingredients or declared allergens", () => {
+  const constraints = normalizeConstraints({ allergies: ["wheat", "gluten"], excludedIngredients: ["soy sauce"] });
+  for (const source of [
+    recipe("soy", "sauce"),
+    { ...recipe("soy"), allergens: ["sauce"] },
+    { ...recipe("rice"), allergens: ["soy", "sauce"] },
+  ]) assert.equal(evaluateRecipeConstraints(source, undefined, constraints).eligible, true);
+  const combined = evaluateRecipeConstraints(recipe("soy sauce"), undefined, constraints);
+  assert.deepEqual(combined.allergyMatches, ["wheat", "gluten"]);
+  assert.deepEqual(combined.excludedIngredientMatches, ["soy sauce"]);
+});
+
+test("request exclusions retain aliases, specific terms and literal custom names", () => {
+  for (const [excluded, matching, unrelated] of [
+    ["tomatoes", "passata", "potatoes"], ["dairy", "cheddar", "almond milk"],
+    ["tree nuts", "pecans", "peanuts"], ["pistachios", "pistachio paste", "cashews"],
+    ["anchovy", "anchovies", "sardines"], ["constructor", "constructor", "rice"],
+  ]) {
+    const profile = { excludedIngredients: [excluded] };
+    assert.deepEqual(decide([matching], profile).excludedIngredientMatches, [excluded]);
+    assert.equal(decide([unrelated], profile).eligible, true, excluded);
+  }
+});
+
 test("known diet conflicts are excluded while unknowns stay eligible and labeled", () => {
   for (const [diet, names] of [["Vegetarian", ["chicken stock"]], ["Vegan", ["butter"]], ["Vegan", ["mozzarella"]], ["Gluten-free", ["farfalle"]]]) assert.equal(decide(names, { diet }).eligible, false);
   const unknown = decide(["rice", "tomatoes"], { diet: "Vegan" });
@@ -79,6 +119,19 @@ test("known diet conflicts are excluded while unknowns stay eligible and labeled
   assert.deepEqual(decide(["rice"], { diet: "Low-carb" }).dietUnknowns, ["low_carb"]);
   assert.equal(ingredientDietConflicts(recipe("coconut milk", "peanut butter", "vegan cheese"), "vegan"), false);
   assert.equal(ingredientDietConflicts(recipe("rice flour", "gluten-free pasta"), "gluten_free"), false);
+});
+
+test("diet checks recognize ingredient phrases only within a single row", () => {
+  for (const [diet, first, second] of [
+    ["Vegan", "rice", "milk"], ["Vegan", "peanut", "butter"],
+    ["Gluten-free", "rice", "flour"], ["Vegetarian", "plant-based", "chicken"],
+  ]) {
+    assert.equal(decide([first, second], { diet }).eligible, false);
+    assert.equal(decide([second, first], { diet }).eligible, false);
+    assert.equal(decide([`${first} ${second}`], { diet }).eligible, true);
+  }
+  assert.equal(decide(["flax egg", "commercial egg replacer"], { diet: "Vegan" }).eligible, false);
+  assert.equal(decide(["soy", "sauce"], { diet: "Gluten-free" }).eligible, true);
 });
 
 test("ingredient evidence overrides reviewed fits and a diet review never overrides an allergy", () => {

@@ -7,7 +7,8 @@ import { parseChefRequest } from "../app/lib/chef-schema";
 import { readPrivateKitchen } from "../app/lib/kitchen-client";
 import { catalogReadService } from "../app/lib/catalog-read-service";
 import { configureHouseholdRuntime, validateHouseholdContext } from "../app/lib/household";
-import { chefErrorResponse, chefOperationTimeoutMs, readChefEnvelope } from "../app/lib/chef-protocol";
+import { CHEF_STREAM_TYPE, chefErrorResponse, chefOperationTimeoutMs, readChefEnvelope } from "../app/lib/chef-protocol";
+import { streamChefAnswer } from "../app/lib/chef-stream";
 import { authorizeChefUsage } from "../app/lib/runtime-admission";
 import { createRuntimeModelAdmission } from "../app/lib/runtime-model-admission";
 import { recordServiceEvent, requestedControlsSupported, withInternalTrace } from "../app/lib/service-observability";
@@ -44,32 +45,44 @@ export function createChefWorker(dependencies: ChefWorkerDependencies = {}) {
           signal.throwIfAborted();
           const envelope = await readChefEnvelope(new Request(request, { signal }));
           const household = await validateContext(envelope.household);
-          let result: { status: number; body: unknown };
-          try {
-            signal.throwIfAborted();
-            const authorize = dependencies.authorizeUsage ?? authorizeChefUsage;
-            if (operation === "health") {
-              result = await health(envelope.query!, { household, signal });
-            } else if (operation === "plan-intent") {
-              const input = parseChefPlanIntent(envelope.input);
-              await authorize(household);
-              result = { status: 200, body: await (dependencies.planIntent ?? interpretChefPlanIntent)(input, models, signal) };
-            } else {
+          const authorize = dependencies.authorizeUsage ?? authorizeChefUsage;
+          const checked = async <T>(operation: () => Promise<T>) => {
+            try {
+              signal.throwIfAborted();
+              return await operation();
+            } finally {
+              // A valid initial session cannot authorize output after revocation.
+              await validateContext(household);
+            }
+          };
+          if (operation === "answer") {
+            const answer = (active: AbortSignal, publish?: (answer: unknown) => void) => checked(async () => {
               const input = parseChefRequest(envelope.input);
               await authorize(household);
-              result = { status: 200, body: await chef.answer(input, { household, signal }) };
+              const response = await chef.answer(input, {
+                household, signal: active,
+                onCheckedAnswer: input.context?.purpose === "cooking" && publish ? async sourceAnswer => {
+                  await validateContext(household);
+                  publish(sourceAnswer);
+                } : undefined,
+              });
+              if (response.timings) recordServiceEvent({ operation: "chef.stages", status: 200, durationMs: response.timings.totalMs, timings: response.timings });
+              return response;
+            });
+            if (request.headers.get("accept") === CHEF_STREAM_TYPE) {
+              return await streamChefAnswer(signal, (publish, active) => answer(active, publish));
             }
-          } finally {
-            // A valid initial session cannot authorize output after revocation,
-            // including deterministic answers with no ranked recipe candidates.
-            await validateContext(household);
+            const response = await answer(signal);
+            signal.throwIfAborted();
+            return Response.json(response, { headers: { "Cache-Control": "no-store" } });
           }
+          const result = await checked(async () => {
+            if (operation === "health") return health(envelope.query!, { household, signal });
+            const input = parseChefPlanIntent(envelope.input);
+            await authorize(household);
+            return { status: 200, body: await (dependencies.planIntent ?? interpretChefPlanIntent)(input, models, signal) };
+          });
           signal.throwIfAborted();
-          if (operation === "answer" && result.body && typeof result.body === "object" && "timings" in result.body
-            && result.body.timings && typeof result.body.timings === "object") {
-            const timings = result.body.timings as Record<string, number>;
-            recordServiceEvent({ operation: "chef.stages", status: result.status, durationMs: timings.totalMs, timings });
-          }
           return Response.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
         } catch (error) { return chefErrorResponse(error, signal); }
       });

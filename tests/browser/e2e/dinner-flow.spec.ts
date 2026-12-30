@@ -389,7 +389,8 @@ for (const replacement of [true, false]) {
     // Simulate the second cook saving a pantry edit, followed by the first tab regaining focus.
     await save(request, { ...state, pantry: [original, unrelated] });
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(page.locator(".save-indicator")).toHaveAttribute("title", /Kitchen refreshed/);
+    // Behind the dialog, the Pantry count stays updated after the temporary refresh status clears.
+    await expect(page.getByRole("button", { name: "Pantry, 2 ingredients", exact: true, includeHidden: true }).first()).toBeAttached();
     await expect(deduct).toBeChecked();
     await expect(confirm).toBeEnabled();
 

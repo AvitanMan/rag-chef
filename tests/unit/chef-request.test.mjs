@@ -5,6 +5,7 @@ import { createSourceLoader } from "../../tools/testing/load-source.mjs";
 const loader = await createSourceLoader({ name: "chef-request" });
 after(() => loader.dispose());
 const { buildChefRequest, buildCookingContext } = await loader.import("app/lib/chef-request.ts");
+const { parseChefRequest } = await loader.import("app/lib/chef-schema.ts");
 const { chefMealHash, chefRecipeHash } = await loader.import("app/lib/chef-context.ts");
 const { createPlannedMeal } = await loader.import("app/lib/kitchen-state.ts");
 const { DEFAULT_COOKING_PROFILE } = await loader.import("app/lib/kitchen-types.ts");
@@ -112,6 +113,32 @@ test("cooking follows a reservation across steps only within the same dinner, me
   }
 });
 
+test("only assistant questions carry their original source step across a cooking step change", async () => {
+  const recipe = { ...recipes[0], instructions: ["Rinse the rice.", "Cook until tender."] };
+  const cookingSession = { id: "session-one", method: "Stovetop", recipe, instructions: recipe.instructions, step: 1 };
+  const query = "It looks clear.";
+  const request = { ...input, cookingSession, pinnedRecipe: recipe, query,
+    override: await buildCookingContext(cookingSession, query, today) };
+  const { cookingScope } = await buildChefRequest({
+    ...request, query: "How long?", override: await buildCookingContext({ ...cookingSession, step: 0 }, "How long?", today),
+  });
+  const { body } = await buildChefRequest({ ...request, chefTurns: [
+    { cookingScope, query: "What first?", answer: "Rinse the rice." },
+    { cookingScope, query: "How long?", answer: "Is the water clear?" },
+  ] });
+  assert.equal(body.context.stepEvidenceId, "S2");
+  const history = [
+    { role: "user", content: "What first?" }, { role: "assistant", content: "Rinse the rice." },
+    { role: "user", content: "How long?" }, { role: "assistant", content: "Is the water clear?", stepEvidenceId: "S1" },
+  ];
+  assert.deepEqual(body.history, history);
+  assert.deepEqual(parseChefRequest(body).history, history);
+  for (const stepEvidenceId of ["S0", "S01", "S1000", 1]) {
+    assert.throws(() => parseChefRequest({ ...body, history: [{ ...history[3], stepEvidenceId }] }), /Invalid discussion source step/);
+  }
+  assert.throws(() => parseChefRequest({ ...body, history: [{ ...history[0], stepEvidenceId: "S1" }] }), /Invalid discussion source step/);
+});
+
 test("cooking step help keeps the session hashes and source step when the catalog and plan change", async () => {
   const recipe = { ...recipes[0], instructions: ["Rinse the rice.", "Cook until tender."] };
   const plannedMeal = createPlannedMeal("2026-12-14", recipe, true, { id: "original" });
@@ -127,4 +154,29 @@ test("cooking step help keeps the session hashes and source step when the catalo
     mealId: plannedMeal.id, mealDate: plannedMeal.date, mealHash: await chefMealHash(plannedMeal),
     stepEvidenceId: "S2", methodStep: { number: 2, evidenceId: "S2" },
   });
+});
+
+test("the cooking reply accepts split UTF-8 and ignores incomplete, malformed or extra tip frames", async () => {
+  const { readChefStream } = await loader.import("app/lib/chef-reply.ts");
+  const checked = { answer: "Stir for ½ minute.", sourceFacts: [{ evidenceId: "S1", fact: "Stir for ½ minute." }] };
+  const tip = { cookingTip: "Sweep the edges of the pan." };
+  const frame = JSON.stringify(checked) + "\n";
+  const tail = JSON.stringify(tip) + "\n";
+  const signal = new AbortController().signal;
+  for (const suffix of [tail, "", tail.trim(), "{bad}\n", tail + tail, '{"tip":"draft"}\n']) {
+    const data = new TextEncoder().encode(frame + suffix);
+    const body = new ReadableStream({
+      start(controller) {
+        const half = data.indexOf(0xc2) + 1;
+        controller.enqueue(data.slice(0, half));
+        controller.enqueue(data.slice(half));
+        controller.close();
+      },
+    });
+    const seen = [];
+    const result = await readChefStream(new Response(body), signal, answer => seen.push(answer));
+    assert.deepEqual(seen, [checked]);
+    assert.deepEqual(result, suffix === tail ? tip : {});
+  }
+  await assert.rejects(readChefStream(new Response(JSON.stringify({ ...checked, ...tip }) + "\n"), signal, assert.fail), /Invalid Chef answer/);
 });

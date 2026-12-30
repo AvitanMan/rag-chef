@@ -24,6 +24,13 @@ export async function startModelStub() {
         if (mode === "hold") await new Promise((resolve) => pending.push(resolve));
         const prompt = body.messages?.find((item) => item.role === "user")?.content ?? "";
         const context = JSON.parse(prompt.startsWith("{") ? prompt : prompt.slice(prompt.lastIndexOf("\n\n") + 2));
+        if (mode.startsWith("tip_") && ["suggest_cooking_tip", "review_cooking_tip"].includes(context.task)) {
+          const review = context.task === "review_cooking_tip";
+          if (review && mode === "tip_hold") await new Promise(resolve => pending.push(resolve));
+          const reply = review ? { suitable: mode === "tip_approve" } : { tip: "Sweep the spoon around the edge of the pan." };
+          send(200, { done: true, done_reason: "stop", message: { content: JSON.stringify(reply) } });
+          return;
+        }
         if (mode === "focused_step") {
           let reply;
           if (context.task === "verify_recipe_answer") {

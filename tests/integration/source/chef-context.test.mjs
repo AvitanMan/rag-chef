@@ -359,6 +359,12 @@ test("mixed amount and cooking questions keep their entire request on the eviden
     "How much pasta do I need, and should it be drained?",
     "How much rice do I need? Is it rinsed first?",
     "How much rice do I need; explain the next step.",
+    "How much milk for the next instruction?",
+    "How much milk for here?",
+    "How much milk for now?",
+    "How much milk goes in now for this dinner?",
+    "How much milk for this step in my saved dinner now?",
+    "How much milk is in my saved dinner now, and when do I add it?",
     "How much rice do I need, could it be rinsed first?",
     "How much milk do I need, then stir it in?",
     "How much pasta do I need, help me get it tender?",
@@ -396,9 +402,9 @@ function chefHarness(t, state, source = routeRecipe, onGeneration) {
   t.mock.method(globalThis, "fetch", async (_url, request) => {
     const body = JSON.parse(request.body), text = body.messages.find(item => item.role === "user").content;
     const offset = text.indexOf("\n\n{");
-    assert.notEqual(offset, -1);
-    prompts.push({ text, data: JSON.parse(text.slice(offset + 2)) });
-    onGeneration?.(document);
+    prompts.push({ text, data: JSON.parse(offset === -1 ? text : text.slice(offset + 2)), schema: body.format });
+    const reply = onGeneration?.(document, prompts.length);
+    if (reply) return Response.json({ message: { content: JSON.stringify(reply) } });
     return Response.json({ error: "Provider deliberately offline in context tests" }, { status: 503 });
   });
   return { document, prompts, async ask(context, pantry = [{ name: "client-only", quantity: "999 kg" }], query = "Can I cook this dinner with my pantry?", history) {
@@ -431,6 +437,48 @@ test("a legacy cooking request resolves its source ID in the selected method", a
   ]);
   assert.match(rest.body.answer, /step 3: Add 150 ml milk/i);
   assert.ok(rest.body.sourceFacts.some(fact => fact.evidenceId === "S6"));
+  assert.equal(h.prompts.length, 0);
+});
+
+for (const [instruction, status] of [
+  ["Whisk 50 ml of milk with the cornstarch.", "answered"],
+  ["Whisk some of the milk with the cornstarch.", "unsupported"],
+]) test(`step-scoped ingredient quantities use the selected direction: ${instruction}`, async t => {
+  const source = { ...routeRecipe, ingredients: [{ name: "milk", measure: "200 ml" }, { name: "cornstarch", measure: "10 g" }],
+    instructions: [instruction, "Stir in the remaining milk."] };
+  const meal = { ...createPlannedMeal(today, source), ingredientOverrides: { "0": "300 ml" } };
+  const h = chefHarness(t, kitchenState([], [meal]), source);
+  const context = await savedContext(meal, { stepEvidenceId: "S1", methodStep: { number: 1, evidenceId: "S1" } });
+  for (const query of ["How much milk for this step?", "How much milk is used in this step?", "How much milk do I need for this step?"]) {
+    const { body } = await h.ask(context, [], query);
+    assert.equal(body.answerStatus, status, query);
+    assert.ok(body.answer.includes(instruction), query);
+    assert.equal(body.planningFacts[0].measure, "300 ml");
+    assert.equal(body.planningFacts[0].basis, "saved_override");
+    assert.deepEqual(body.sourceFacts.map(fact => fact.evidenceId), ["I1", "S1"]);
+    assert.match(body.answer, /saved dinner total: 300 ml milk for the whole dinner/i);
+    if (status === "unsupported") assert.match(body.answer, /no measured amount of milk for this step/i);
+  }
+  const { body: total } = await h.ask(context, [], "How much milk do I need for this dinner?");
+  assert.equal(total.answerKind, "planning_quantities");
+  assert.equal(total.planningFacts[0].measure, "300 ml");
+  assert.equal(h.prompts.length, 0);
+});
+
+test("explicit dinner totals stay available offline when the cook asks about the saved amount now", async t => {
+  const meal = savedDinner(today);
+  const h = chefHarness(t, kitchenState([], [meal]));
+  for (const context of [await savedContext(meal, { purpose: "planning" }), await savedContext(meal, { stepEvidenceId: "S1" })]) {
+    for (const query of [
+      "How much rice is in my saved dinner now?",
+      "How much rice is in the whole dinner here?",
+      "Now how much rice do I need for this dinner?",
+    ]) {
+      const { body } = await h.ask(context, [], query);
+      assert.equal(body.answerKind, "planning_quantities", query);
+      assert.equal(body.planningFacts[0].measure, "250 g", query);
+    }
+  }
   assert.equal(h.prompts.length, 0);
 });
 
@@ -649,11 +697,117 @@ test("stale kitchen revisions and meal hashes still reject before generation", a
 
 test("a kitchen revision change during the answer still rejects the result", async t => {
   const saved = savedDinner("2026-11-03"), state = kitchenState([{ id: "rice", name: "rice", measure: "500 g" }], [saved]);
-  const before = structuredClone(state), harness = chefHarness(t, state, routeRecipe, document => document.revision++);
+  const before = structuredClone(state), harness = chefHarness(t, state, routeRecipe, document => { document.revision++; });
   const result = await harness.ask(await savedContext(saved));
   assert.equal(result.status, 409); assert.equal(result.body.error.code, "context_changed");
   assert.equal(harness.prompts.length, 1); assert.equal(kitchenFixture.reads, 2);
   assert.deepEqual(state, before);
+});
+
+const observationRecipe = {
+  ...routeRecipe, id: "test:crepe", title: "Buckwheat crepe",
+  ingredients: [{ name: "buckwheat batter", measure: "60 ml" }],
+  instructions: [
+    "Spread the batter in a warm skillet.",
+    "Check the surface. If it is matte, lift the crepe onto a plate. If it is glossy, cook for 15 seconds and check again.",
+  ],
+};
+const observationHistory = [
+  { role: "user", content: "Can I take the crepe out yet?" },
+  { role: "assistant", content: "Check the surface. What does it look like?" },
+];
+
+async function askObservation(t, query, choices, changeDuringReview = false) {
+  const meal = createPlannedMeal(today, observationRecipe);
+  const h = chefHarness(t, kitchenState([], [meal]), observationRecipe, (document, call) => {
+    if (changeDuringReview && call === 2) document.revision++;
+    return { choice: choices[call - 1] };
+  });
+  const context = await savedContext(meal, { stepEvidenceId: "S2", methodStep: { number: 2, evidenceId: "S2" } });
+  const result = await h.ask(context, [], query, observationHistory);
+  assert.deepEqual(h.prompts.map(prompt => prompt.data.task), ["match_cooking_observation", "verify_cooking_observation"]);
+  const [draft, review] = h.prompts;
+  assert.deepEqual(review.schema, draft.schema);
+  for (const prompt of h.prompts) {
+    assert.ok(prompt.text.includes(query));
+    assert.ok(prompt.text.includes(observationHistory[1].content));
+  }
+  return result;
+}
+
+test("a short observation selects one action only when both readings agree despite reversed options", async t => {
+  for (const [query, choices, expected, contrary] of [
+    ["It looks dull.", ["A", "B"], /lift the crepe onto a plate/i, /cook|15 seconds/i],
+    ["It looks shiny.", ["B", "A"], /cook for 15 seconds and check again/i, /lift|plate/i],
+  ]) {
+    const { status, body } = await askObservation(t, query, choices);
+    assert.equal(status, 200);
+    assert.equal(body.answerStatus, "answered");
+    assert.match(body.answer, expected);
+    assert.doesNotMatch(body.answer, contrary);
+    assert.deepEqual(body.sourceFacts, [{ recipeId: observationRecipe.id, evidenceId: "S2", fact: observationRecipe.instructions[1] }]);
+    assert.deepEqual(body.chefChanges, []);
+    assert.deepEqual(body.recommendations, []);
+  }
+});
+
+test("disagreement or uncertainty asks about the two cues without directing either action", async t => {
+  for (const choices of [["A", "A"], ["A", "unclear"]]) {
+    const { status, body } = await askObservation(t, "It looks different.", choices);
+    assert.equal(status, 200);
+    assert.equal(body.answerStatus, "needs_clarification");
+    assert.match(body.answer, /matte/i);
+    assert.match(body.answer, /glossy/i);
+    assert.match(body.answer, /\?$/);
+    assert.doesNotMatch(body.answer, /lift|cook|15 seconds/i);
+    assert.deepEqual(body.chefChanges, []);
+  }
+});
+
+test("a matching cue cannot extend cooking past the step's total limit", async t => {
+  const limit = "Stop after 90 seconds total.";
+  const step = observationRecipe.instructions[1] + " " + limit;
+  const source = { ...observationRecipe, instructions: [observationRecipe.instructions[0], step] };
+  const meal = createPlannedMeal(today, source);
+  const h = chefHarness(t, kitchenState([], [meal]), source, (_document, call) => ({ choice: call % 2 ? "B" : "A" }));
+  const context = await savedContext(meal, { stepEvidenceId: "S2", methodStep: { number: 2, evidenceId: "S2" } });
+  for (const [query, expected, prior = observationHistory[0].content] of [
+    ["Still glossy after 90 seconds total.", "answered"],
+    ["Still glossy.", "answered", "I cooked it for 90 seconds total. Is it done?"],
+    ["Still glossy.", "answered", "I cooked it for 90 seconds total, is it done?"],
+    ["Still glossy.", "answered", "I've hit the time limit, should I stop?"],
+    ["Still glossy.", "needs_clarification", "I cooked it for 90 seconds. Is it done?"],
+    ["It's shiny and I've reached the time limit.", "answered"],
+    ["Still glossy after 15 more seconds.", "needs_clarification"],
+    ["Still glossy after a minute and a half.", "needs_clarification"],
+    ["It hasn't reached the time limit but is shiny.", "needs_clarification"],
+  ]) {
+    const { status, body } = await h.ask(context, [], query, [{ role: "user", content: prior }, observationHistory[1]]);
+    assert.equal(status, 200);
+    assert.equal(body.answerStatus, expected);
+    assert.ok(body.answer.startsWith(limit), body.answer);
+    if (expected === "answered") assert.equal(body.answer, limit);
+    else assert.match(body.answer, /total\?$/);
+    assert.doesNotMatch(body.answer, /cook for|15 seconds|check again/i);
+    assert.deepEqual(body.sourceFacts, [{ recipeId: source.id, evidenceId: "S2", fact: step }]);
+  }
+});
+
+test("a question from a different step cannot trigger the observation matcher", async t => {
+  const meal = createPlannedMeal(today, observationRecipe);
+  const h = chefHarness(t, kitchenState([], [meal]), observationRecipe);
+  const context = await savedContext(meal, { stepEvidenceId: "S2", methodStep: { number: 2, evidenceId: "S2" } });
+  const history = [observationHistory[0], { ...observationHistory[1], stepEvidenceId: "S1" }];
+  const result = await h.ask(context, [], "It looks glossy.", history);
+  assert.equal(result.status, 200);
+  assert.ok(h.prompts.length > 0);
+  assert.ok(h.prompts.every(prompt => prompt.data.task !== "match_cooking_observation"));
+});
+
+test("a kitchen change during observation review invalidates the selected action", async t => {
+  const { status, body } = await askObservation(t, "It looks dull.", ["A", "B"], true);
+  assert.equal(status, 409);
+  assert.equal(body.error.code, "context_changed");
 });
 
 test("focused cooking answers the action's time and cue even when generation is offline", async t => {
@@ -674,6 +828,29 @@ test("focused cooking answers the action's time and cue even when generation is 
     assert.equal(body.cookingTechniques, undefined, query);
     assert.equal(body.cookingTip, undefined);
     assert.equal(h.prompts.length, 0, query);
+  }
+});
+
+test("short timing follow-ups cite only the current simmer and never borrow the rest time", async t => {
+  for (const timed of [true, false]) {
+    const step = `Simmer the sauce${timed ? " for 8–10 minutes" : ""}. Rest for 5 minutes.`;
+    const source = { ...routeRecipe, instructions: [step] };
+    const h = chefHarness(t, kitchenState([], []), source);
+    const context = { purpose: "cooking", recipeId: source.id, stepEvidenceId: "S1", kitchenRevision: 7, today };
+    const question = "What do I do with the sauce?";
+    const first = await h.ask(context, [], question);
+    assert.equal(first.body.answer, step);
+    const history = [{ role: "user", content: question }, { role: "assistant", content: first.body.answer }];
+    for (const query of ["And for how long?", "How many minutes do I give it?"]) {
+      const { body } = await h.ask(context, [], query, history);
+      assert.equal(body.answerStatus, timed ? "answered" : "unsupported", query);
+      assert.match(body.answer, timed ? /simmer for 8–10 minutes/i : /does not specify how long to simmer the sauce/i);
+      assert.doesNotMatch(body.answer, /5 minutes/);
+      assert.deepEqual(body.sourceFacts.map(({ evidenceId, fact }) => [evidenceId, fact]), [["S1", step]]);
+      assert.equal(body.timings.generationMs, 0);
+      assert.equal(body.timings.verificationMs, 0);
+      assert.equal(h.prompts.length, 0);
+    }
   }
 });
 

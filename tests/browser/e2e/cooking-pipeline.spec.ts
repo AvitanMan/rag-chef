@@ -40,13 +40,19 @@ async function importRecipe(request: APIRequestContext, title: string, instructi
   const catalog = await (await request.get("/api/recipes/catalog")).json();
   return catalog.recipes.find((item: Recipe) => item.id === result.catalogId);
 }
-test.beforeEach(async ({ page, request }) => {
+test.beforeEach(async ({ page, request }, info) => {
   importedIds.length = 0;
   catalogCountBefore = (await (await request.get("/api/recipes/catalog")).json()).recipes.length;
-  await page.clock.install({ time: new Date(TODAY + "T12:00:00+03:00") });
+  const now = new Date(TODAY + "T12:00:00+03:00");
+  // Keep native performance.now() and animation frames for the sauce probe.
+  if (info.tags.includes("@sauce-timing")) await page.clock.setFixedTime(now);
+  else await page.clock.install({ time: now });
   await save(request, empty());
 });
-test.afterEach(async ({ request }) => {
+test.afterEach(async ({ request }, info) => {
+  if (info.tags.includes("@sauce-timing")) {
+    await request.post(process.env.RAG_CHEF_TEST_MODEL_URL + "/__test/control", { data: { mode: "valid", resetCalls: true } });
+  }
   if (!importedIds.length) return;
   // Remove only this test's imports from the harness's disposable database.
   const state = process.env.RAG_CHEF_TEST_STATE_DIR;
@@ -202,6 +208,97 @@ test("previously saved sessions attached to cooked dinners can finish without re
   expect((await read(request)).state.pantry).toEqual(pantry);
   expect(await page.evaluate(() => localStorage.getItem("rag-chef-cooking-v1"))).toBeNull();
 });
+test("a checked step answer stays usable while an optional Chef tip is reviewed", async ({ page, request }) => {
+  const source = await importRecipe(request, "Stirred Tomato Sauce", ["Stir for 45 seconds.", "Serve the sauce."],
+    [{ name: "tomatoes", measure: "400 g" }]);
+  await save(request, { ...empty(), meals: { [TODAY]: meal(source) } });
+  const before = await read(request);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Cook dinner", exact: true }).click();
+  const cooking = page.getByRole("dialog", { name: "Cooking " + source.title });
+  await cooking.getByRole("button", { name: "Set timer", exact: true }).click();
+  await page.clock.pauseAt(new Date(TODAY + "T12:10:00+03:00"));
+  await cooking.getByRole("button", { name: "Start 5 min timer", exact: true }).click();
+  await cooking.getByText("Ask about this step", { exact: true }).click();
+  const help = cooking.getByRole("region", { name: "Cooking step help" });
+  const reply = help.locator(".step-chef-reply");
+  const recipe = reply.locator(".step-explanation");
+  const tip = reply.getByRole("region", { name: "Chef tip" });
+  const waiting = reply.getByText("Checking an optional Chef tip…");
+  const timer = cooking.getByRole("timer", { name: "Time remaining" });
+  const control = process.env.RAG_CHEF_TEST_MODEL_URL + "/__test/control";
+  const path = resolve(process.env.RAG_CHEF_TEST_ARTIFACTS!, "tip-" + test.info().project.name);
+  const log: object[] = [];
+  async function model(mode: string) {
+    expect((await request.post(control, { data: { mode, release: true, resetCalls: true } })).ok()).toBeTruthy();
+  }
+  async function ask(question: string) {
+    await help.getByRole("textbox").fill(question);
+    await help.getByRole("button", { name: "Ask Chef about step" }).click();
+  }
+  async function holdReview() {
+    await model("tip_hold");
+    const start = performance.now();
+    await ask("What should it look like?");
+    await expect(waiting).toBeVisible();
+    await expect(recipe).toHaveText("Stir for 45 seconds. This step does not specify a more detailed doneness cue.");
+    const visibleMs = Math.round(performance.now() - start);
+    await expect.poll(async () => (await (await request.get(control)).json()).pending).toBe(1);
+    await expect(tip).toHaveCount(0);
+    await expect(reply).not.toContainText("Sweep the spoon");
+    return visibleMs;
+  }
+  try {
+    const visibleMs = await holdReview();
+    const held = performance.now();
+    await reply.getByText("Source for this answer").click();
+    await expect(reply.locator("blockquote")).toHaveText(source.instructions[0]);
+    await reply.screenshot({ path: path + "-pending.png", scale: "css" });
+    await page.clock.fastForward("00:00:05");
+    await expect(timer).toHaveText("04:55");
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, 5000 - (performance.now() - held))));
+    await expect(waiting).toBeVisible();
+    const heldMs = Math.round(performance.now() - held);
+    await model("tip_approve");
+    await expect(tip).toContainText("Sweep the spoon around the edge of the pan.");
+    await expect(recipe).toContainText("Stir for 45 seconds.");
+    await expect(waiting).toHaveCount(0);
+    await reply.screenshot({ path: path + "-reviewed.png", scale: "css" });
+    log.push({ visibleMs, heldMs, approved: await reply.innerText() });
+
+    await holdReview();
+    await model("tip_reject");
+    await expect(waiting).toHaveCount(0);
+    await expect(tip).toHaveCount(0);
+    await expect(recipe).toContainText("does not specify");
+    await reply.screenshot({ path: path + "-rejected.png", scale: "css" });
+    log.push({ rejected: await reply.innerText() });
+
+    await holdReview();
+    await ask("How long does this step take?");
+    await expect(recipe).toHaveText("Stir for 45 seconds.");
+    await model("tip_approve");
+    await page.clock.fastForward("00:00:05");
+    await expect(timer).toHaveText("04:50");
+    await expect(tip).toHaveCount(0);
+    log.push({ replacement: await reply.innerText(), timer: await timer.innerText() });
+
+    await holdReview();
+    await cooking.getByRole("button", { name: /Next step/ }).click();
+    await model("tip_approve");
+    await page.clock.fastForward("00:00:05");
+    await expect(timer).toHaveText("04:45");
+    await expect(reply).toHaveCount(0);
+    await cooking.getByRole("button", { name: "Previous", exact: true }).click();
+    await expect(reply).toHaveCount(0);
+    expect(await read(request)).toEqual(before);
+    log.push({ changedStep: true, staleTip: false, timer: await timer.innerText(), kitchenUnchanged: true });
+    await writeFile(path + ".json", JSON.stringify(log, null, 2));
+  } finally {
+    await model("valid");
+  }
+});
+
 test("numbered source directions keep their canonical step evidence IDs in cooking help", async ({ page, request }) => {
   const source = await importRecipe(request, "Cooking Review Numbered Rice", ["1. Rinse the rice.", "2. Simmer the rice for 10 minutes."]);
   expect(source.instructions[0]).toBe("1. Rinse the rice.");
@@ -304,10 +401,10 @@ test("cooking answers follow the selected method and a late reply stays on its o
     await submit.click();
     await waiting;
     await cooking.getByRole("button", { name: /Next step/ }).click();
-    const delivered = page.waitForResponse(response => response.url().endsWith("/api/chef"));
-    release();
-    await delivered;
+    // The new step is usable even before the intercepted old reply is released.
     await expect(submit).toHaveText("Ask Chef about step");
+    release();
+    await page.unrouteAll({ behavior: "wait" });
     await expect(reply).toHaveCount(0);
     await cooking.getByRole("button", { name: "Previous", exact: true }).click();
     await expect(reply).toHaveCount(0);
@@ -529,6 +626,49 @@ for (const fixture of [
   });
 }
 
+test("step history keeps the clarification's source ID and only the checked answer after a Chef tip", async ({ page, request }) => {
+  const source = await importRecipe(request, "Green Rice Probe", ["Warm the rice and peas.", "Stir for 45 seconds.", "Serve the rice."],
+    [{ name: "rice", measure: "200 g" }, { name: "peas", measure: "80 g" }]);
+  await save(request, { ...empty(), meals: { [TODAY]: meal(source) } });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Cook dinner", exact: true }).click();
+  const cooking = page.getByRole("dialog", { name: "Cooking " + source.title });
+  await cooking.getByText("Ask about this step", { exact: true }).click();
+  const help = cooking.getByRole("region", { name: "Cooking step help" });
+  const explanation = help.locator(".step-chef-reply .step-explanation");
+  const control = process.env.RAG_CHEF_TEST_MODEL_URL + "/__test/control";
+  const history: NonNullable<ChefRequest["history"]> = [];
+
+  async function ask(query: string, stepEvidenceId: string, answer: string) {
+    await help.getByRole("textbox").fill(query);
+    const pending = page.waitForResponse(response => response.url().endsWith("/api/chef") && response.request().method() === "POST");
+    await help.getByRole("button", { name: "Ask Chef about step" }).click();
+    const response = await pending;
+    expect(response.ok()).toBeTruthy();
+    const body: ChefRequest = response.request().postDataJSON();
+    expect(body.context?.stepEvidenceId).toBe(stepEvidenceId);
+    expect(body.history).toEqual(history);
+    await expect(explanation).toHaveText(answer);
+    history.push({ role: "user", content: query }, { role: "assistant", content: answer });
+    return response.headers()["content-type"];
+  }
+
+  try {
+    expect((await request.post(control, { data: { mode: "tip_approve" } })).ok()).toBeTruthy();
+    await ask("How much of that goes in now?", "S1", "Which ingredient in step 1 do you mean?");
+    history[1].stepEvidenceId = "S1";
+    await cooking.getByRole("button", { name: /Next step/ }).click();
+    const format = await ask("What should it look like?", "S2", "Stir for 45 seconds. This step does not specify a more detailed doneness cue.");
+    // The tip-enabled server streams the checked answer before delivering the optional tip.
+    if (format.startsWith("application/x-ndjson")) {
+      await expect(help.getByRole("region", { name: "Chef tip" })).toContainText("Sweep the spoon around the edge of the pan.");
+    }
+    await ask("How long does this step take?", "S2", "Stir for 45 seconds.");
+  } finally {
+    await request.post(control, { data: { mode: "valid", resetCalls: true } });
+  }
+});
+
 test("Chef adapts sauce advice as the cook adds water and reaches the spoon cue", async ({ page, request }) => {
   const step = "Stir in 1 tablespoon of reserved water at a time until the sauce coats the spoon.";
   const source = await importRecipe(request, "Tomato Pasta Sauce", [
@@ -591,4 +731,93 @@ test("Chef adapts sauce advice as the cook adds water and reaches the spoon cue"
     }
     await disclosure.click();
   }
+});
+
+const sauceQuestions = ["And for how long?", "How many minutes do I give it?"];
+const saucePrompt = "What do I do with the sauce?";
+
+test("Saved sauce follow-ups distinguish simmering from resting", { tag: "@sauce-timing" }, async ({ page, request, browser }, info) => {
+  test.setTimeout(120_000);
+  const control = process.env.RAG_CHEF_TEST_MODEL_URL + "/__test/control";
+  const report = { stub: "focused_step", browser: browser.version(), project: info.project.name, node: process.version, attempts: [] as object[] };
+  const path = resolve(process.env.RAG_CHEF_TEST_ARTIFACTS!, "sauce-" + info.project.name);
+  const misses: string[] = [];
+  for (const timed of [true, false]) {
+    if (!timed) await page.evaluate(() => localStorage.removeItem("rag-chef-cooking-v1"));
+    const step = timed ? "Simmer the sauce for 8–10 minutes. Rest for 5 minutes." : "Simmer the sauce. Rest for 5 minutes.";
+    const source = await importRecipe(request, timed ? "Timed Sauce" : "Untimed Sauce", [step], [{ name: "tomatoes", measure: "400 g" }]);
+    await save(request, { ...empty(), meals: { [TODAY]: meal(source) } });
+    await page.goto("/");
+    const before = await readAfterSave(page, request);
+    await page.getByRole("region", { name: "Chosen dinner" }).getByRole("button", { name: "Cook dinner" }).click();
+    const cooking = page.getByRole("dialog", { name: "Cooking " + source.title });
+    await cooking.getByText("Ask about this step", { exact: true }).click();
+    const help = cooking.getByRole("region", { name: "Cooking step help" });
+    const explanation = help.locator(".step-chef-reply .step-explanation");
+    const ask = help.getByRole("button", { name: "Ask Chef about step" });
+    async function submit(query: string) {
+      await help.getByRole("textbox").fill(query);
+      const pending = page.waitForResponse(response => response.url().endsWith("/api/chef") && response.request().method() === "POST", { timeout: 10_000 });
+      await ask.click();
+      const response = await pending;
+      expect(response.ok()).toBeTruthy();
+      const result: ChefApiResponse = await response.json();
+      await expect(explanation).toBeVisible();
+      return { result, body: response.request().postDataJSON() as ChefRequest };
+    }
+    expect((await request.post(control, { data: { mode: "focused_step" } })).ok()).toBeTruthy();
+    if (timed) await submit(saucePrompt);
+    for (let index = 0; index < (timed ? 10 : 2); index++) {
+      const query = sauceQuestions[index % 2];
+      const attempt = { timed, query, step, pass: false, underSecond: false };
+      report.attempts.push(attempt);
+      try {
+        const { result: previous } = await submit(saucePrompt);
+        await expect(page.locator(".save-indicator")).toHaveText("Saved");
+        expect((await request.post(control, { data: { mode: "focused_step", resetCalls: true } })).ok()).toBeTruthy();
+        // The cooking workspace replaces the reply on each submission. Ignore the
+        // previous node even when the stub returns the same text for both turns.
+        const clock = await help.evaluateHandle(region => ({
+          value: new Promise<number | null>(resolve => {
+            region.querySelector("form")!.addEventListener("submit", () => {
+              const start = performance.now();
+              const selector = ".step-chef-reply .step-explanation";
+              const previous = region.querySelector(selector);
+              function check() {
+                const reply = region.querySelector<HTMLElement>(selector);
+                if (reply && reply !== previous && reply.checkVisibility({ visibilityProperty: true }) && reply.innerText.trim()) {
+                  resolve(performance.now() - start);
+                } else if (performance.now() - start > 10_000) resolve(null);
+                else requestAnimationFrame(check);
+              }
+              requestAnimationFrame(check);
+            }, { capture: true, once: true });
+          }),
+        }));
+        const { result, body } = await submit(query);
+        const milliseconds = await clock.evaluate(handle => handle.value);
+        await clock.dispose();
+        const answer = await explanation.innerText();
+        const { calls } = await (await request.get(control)).json();
+        const modelCalls = calls.map((call: { path: string }) => call.path).filter((path: string) => path === "/api/chat" || path === "/api/embed");
+        const correct = timed
+          ? result.answerStatus === "answered" && /simmer[^.]*8\s*[-–]\s*10 minutes/i.test(answer)
+          : result.answerStatus === "unsupported" && /does not specify how long to simmer/i.test(answer) && !/5 minutes/i.test(answer);
+        const grounded = result.resolvedContext?.recipeId === source.id && result.resolvedContext?.stepEvidenceId === "S1"
+          && result.resolvedContext?.mealId === "review-dinner" && result.sourceFacts.some(fact => fact.recipeId === source.id && fact.evidenceId === "S1" && fact.fact === step);
+        const pass = correct && grounded && !modelCalls.length && milliseconds !== null && !result.chefChanges.length;
+        Object.assign(attempt, { history: body.history, answer, status: result.answerStatus, context: result.resolvedContext,
+          facts: result.sourceFacts, modelCalls, milliseconds, pass, underSecond: pass && milliseconds! < 1000 });
+        expect(body.history?.slice(-2)).toEqual([{ role: "user", content: saucePrompt }, { role: "assistant", content: previous.answer }]);
+        expect(await read(request)).toEqual(before);
+        if (index < 2) await help.screenshot({ path: path + "-" + (timed ? "timed" : "gap") + "-" + index + ".png" });
+      } catch (error) {
+        Object.assign(attempt, { error: String(error), pass: false, underSecond: false });
+      } finally {
+        await writeFile(path + ".json", JSON.stringify(report, null, 2));
+      }
+      if (!attempt.pass) misses.push(JSON.stringify(attempt));
+    }
+  }
+  expect(misses, "Every follow-up must be grounded, visible and free of model calls").toEqual([]);
 });

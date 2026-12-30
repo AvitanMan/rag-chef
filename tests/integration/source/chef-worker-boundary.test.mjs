@@ -308,6 +308,43 @@ test("the private-client deadline covers a stalled successful or error response 
   }
 });
 
+test("the cooking stream checks the session before each release and cancels pending work", { timeout: 5000 }, async () => {
+  const input = { query: "What should it look like?", context: { purpose: "cooking", recipeId: "rice", stepEvidenceId: "S1" } };
+  const checked = { ...emptyAnswer, answer: "Stir for 45 seconds.", sourceFacts: [] };
+  for (const outcome of ["revoked before answer", "revoked before tip", "cancelled"]) {
+    let validations = 0;
+    const cancelled = Promise.withResolvers();
+    const worker = createChefWorker({
+      authorizeUsage: async () => {},
+      validateContext: async () => {
+        validations++;
+        if (validations === (outcome === "revoked before answer" ? 2 : 3)) throw new Error("Revoked session");
+        return local;
+      },
+      chef: { async answer(_input, { signal, onCheckedAnswer }) {
+        await onCheckedAnswer(checked);
+        if (outcome === "cancelled") {
+          await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+          cancelled.resolve();
+        }
+        return { ...checked, cookingTip: "Move the spoon around the edge." };
+      } },
+    });
+    const response = await worker.fetch(rpc(envelope({ input }), "answer", { headers: { accept: "application/x-ndjson" } }), env);
+    if (outcome === "revoked before answer") {
+      assert.equal(response.status, 503);
+      assert.equal((await response.json()).error.code, "chef_unavailable");
+      continue;
+    }
+    const reader = response.body.getReader();
+    assert.deepEqual(JSON.parse(new TextDecoder().decode((await reader.read()).value)), checked);
+    if (outcome === "cancelled") {
+      await reader.cancel();
+      await cancelled.promise;
+    } else assert.equal((await reader.read()).done, true);
+  }
+});
+
 test("the private worker enforces its own deadline independently of the caller", async () => {
   let aborted = false;
   const worker = createChefWorker({ operationTimeoutMs: () => 20, chef: { answer: async (_input, { signal }) => {

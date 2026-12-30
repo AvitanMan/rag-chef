@@ -42,7 +42,6 @@ import { PurchasePreview } from "./PurchasePreview";
 import { PurchaseHistory } from "./PurchaseHistory";
 import { useShoppingPurchases } from "../lib/use-shopping-purchases";
 import { chefMealReadiness } from "../lib/chef-context";
-import { buildCookingContext } from "../lib/chef-request";
 import { cookingHasRunningTimer } from "../lib/cooking-session";
 import { LEGACY_RECIPES } from "../lib/legacy-recipes";
 import { useChefComposer } from "../lib/use-chef-composer";
@@ -640,7 +639,7 @@ export default function RagChefApp() {
               if (pinnedRecipe?.id !== cookingSession.recipe.id || chefMealDate !== (meal?.date ?? null)) { clearChefDiscussion(); }
               setChefFlow(current => ({ kind: "discussion", recipe: cookingSession.recipe, mealDate: meal?.date ?? null, date: meal?.date ?? today, origin: current.origin }));
               setChefPortions(meal?.servings ? String(meal.servings) : "");
-              void buildCookingContext(cookingSession, question, today).then(override => askChef(question, { override }));
+              void askChef(question, { cooking: cookingSession });
             }}
             onChange={persistCookingSession}
             completionReview={completionReview ?? undefined}

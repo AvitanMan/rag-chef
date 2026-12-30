@@ -120,6 +120,26 @@ test("partial timing keeps a stated bake duration with a qualifier or later rest
   }
 });
 
+test("short timing references require an immediate named question and one matching action", async () => {
+  const { focusedCookingFact } = await loader.import("app/lib/chef-question-plan");
+  const ask = (text, history) => focusedCookingFact({ evidenceId: "S4", number: 2, text }, "And for how long?", history);
+  const history = [{ role: "user", content: "What do I do with the sauce?" }, { role: "assistant", content: "Simmer for 20 minutes." }];
+  const current = "Simmer the sauce for 8–10 minutes.";
+  assert.equal(ask(current, history).answer, "Simmer for 8–10 minutes.");
+  const withRest = { evidenceId: "S4", number: 2, text: "Simmer the sauce for 8–10 minutes, then let it rest for 5 minutes." };
+  for (const query of ["For how long?", "And how long?", "How many minutes should I give it?"]) {
+    assert.equal(focusedCookingFact(withRest, query, history).answer, "Simmer for 8–10 minutes.");
+  }
+  assert.equal(ask("Simmer the sauce until thick. Rest for 5 minutes.", history).answerStatus, "unsupported");
+  for (const text of ["Simmer the soup for 6 minutes.", "Simmer the sauce base for 6 minutes.",
+    "If needed, simmer the sauce for 8 minutes.", "Do not simmer the sauce for 8 minutes.",
+    "Simmer the sauce for 8 minutes. Stir the sauce for 1 minute.", "Simmer the sauce and rest for 5 minutes."]) {
+    assert.equal(ask(text, history), undefined, text);
+  }
+  assert.equal(ask(current, []), undefined);
+  assert.equal(ask(current, [...history, { role: "user", content: "What about the soup?" }, history[1]]), undefined);
+});
+
 test("focused facts preserve duration ranges and never promote a second action's time", async () => {
   const { focusedCookingFact } = await loader.import("app/lib/chef-question-plan");
   const ask = (text, query) => focusedCookingFact({ evidenceId: "S4", number: 2, text }, query);

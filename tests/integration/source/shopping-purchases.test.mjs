@@ -172,7 +172,7 @@ test("purchase history is optional in old backups and validates duplicate identi
   assert.throws(() => validateKitchenState({ ...added, shoppingPurchases: [added.shoppingPurchases[0], added.shoppingPurchases[0]] }));
 });
 
-test("a fresh shopping cycle allows the same shortage again after the earlier dinner is cooked", () => {
+test("saving a dinner returns a previously purchased shortage to To buy and export, ready for a fresh purchase cycle", () => {
   const monday = week, tuesday = today;
   let state = { ...kitchen(), pantry: [], meals: { [monday]: createPlannedMeal(monday, recipe) } };
   const first = shoppingForWeek(state, week, monday)[0];
@@ -180,12 +180,35 @@ test("a fresh shopping cycle allows the same shortage again after the earlier di
   const firstDraft = { key: first.key, cycleId: "cycle-one", name: first.name, measure: first.measure, pantryId: "first-purchase" };
   state = applyBoughtItems(state, week, monday, [firstDraft], "receipt-one", "2026-10-26T12:00:00.000Z");
   state = completeMeal(state, monday, true, "2026-10-26T12:30:00.000Z");
-  state = { ...state, meals: { ...state.meals, [tuesday]: createPlannedMeal(tuesday, recipe) } };
+  const previous = state;
+  const place = { type: "PlaceDinner", meal: createPlannedMeal(tuesday, { ...recipe, id: "test:another-rice" }),
+    today: tuesday, expectedMealId: null, commandId: "place-tuesday", expectedRevision: 1 };
+  // A queued placement from an older client has no shopping date. Keep its original effect.
+  const legacy = { ...place };
+  delete legacy.today;
+  assert.equal(applyKitchenCommand(previous, legacy, { revision: 1 }).shoppingChecked[first.key], true);
+  state = applyKitchenCommand(previous, place, { revision: 1 });
+  assert.equal(previous.shoppingChecked[first.key], true);
   const second = shoppingForWeek(state, week, tuesday)[0];
   assert.equal(second.key, first.key);
   assert.equal(state.pantry[0].measure, "0 g");
   assert.equal(applyBoughtItems(state, week, tuesday, [firstDraft], "replayed-receipt", at), state);
-  state = setShoppingItemBought(state, second.key, false, "ignored");
+  assert.equal(Boolean(state.shoppingChecked[second.key]), false);
+  const tree = elements(renderShopping(shoppingProps(state)));
+  const toBuy = tree.find(node => node.props?.["aria-label"] === "To buy");
+  assert.ok(elements(toBuy).some(node => node.props?.["aria-label"] === "Bought rice 200 g"));
+  const exportControl = tree.find(node => node.type?.name === "ShoppingExport");
+  assert.deepEqual(exportControl.props.items.map(item => [item.name, item.measure]), [["rice", "200 g"]]);
+  assert.deepEqual(state.shoppingPurchases, previous.shoppingPurchases);
+  assert.equal(applyKitchenCommand(state, place, { revision: 2 }), state);
+  // Replacing a dinner that already has this shortage must keep its checkbox and repeat actions.
+  const existing = { ...previous, meals: { ...previous.meals, [tuesday]: createPlannedMeal(tuesday, recipe) } };
+  const replaced = applyKitchenCommand(existing, { ...place, expectedMealId: existing.meals[tuesday].id }, { revision: 1 });
+  assert.equal(replaced.meals[tuesday].id, place.meal.id);
+  assert.equal(replaced.shoppingChecked[first.key], true);
+  // A new pending purchase has no matching receipt for its cycle, even if the same key appeared before.
+  const pending = setShoppingItemBought(setShoppingItemBought(previous, first.key, false, "unchecked"), first.key, true, "pending");
+  assert.equal(applyKitchenCommand(pending, place, { revision: 1 }).shoppingChecked[first.key], true);
   state = setShoppingItemBought(state, second.key, true, "cycle-two");
   assert.equal(setShoppingItemBought(state, second.key, true, "duplicate-event"), state);
   assert.equal(unappliedBoughtItems(state, [second]).length, 1);
@@ -400,15 +423,18 @@ test("unknown purchase notes must match exactly, not just share an unparseable a
   }
 });
 
-test("purchase, cook, undo cook, undo purchase compose without losing entered dates or unrelated stock", () => {
+for (const [purchased, afterCooking, afterUndo] of [
+  ["1 kg", "800 g", "1000 g"],
+  ["1/3 kg", "133.333333 g", "1/3 kg"],
+]) test(`purchase, cook, undo cook, undo purchase preserve ${purchased}, its date and unrelated stock`, () => {
   const { checked, drafts } = preview(kitchen());
-  const added = applyBoughtItems(checked, week, today, [{ ...drafts[0], measure: "1 kg", useBy: "2026-10-30" }], "purchase", at);
+  const added = applyBoughtItems(checked, week, today, [{ ...drafts[0], measure: purchased, useBy: "2026-10-30" }], "purchase", at);
   const cooked = completeMeal(added, today, true, at);
-  assert.equal(cooked.pantry[2].measure, "800 g");
+  assert.equal(cooked.pantry[2].measure, afterCooking);
   assert.equal(cooked.meals[today].completion.deductions[0].useBy, "2026-10-30");
   assert.equal(undoPurchase(cooked, "purchase"), cooked);
   const uncooked = undoMeal(cooked, today);
-  assert.equal(uncooked.pantry[2].measure, "1000 g");
+  assert.equal(uncooked.pantry[2].measure, afterUndo);
   assert.equal(uncooked.pantry[2].useBy, "2026-10-30");
   assert.deepEqual(uncooked.shoppingPurchases, added.shoppingPurchases);
   const restored = parseKitchenBackup(serializeKitchenBackup(uncooked, at)).state;
@@ -419,6 +445,35 @@ test("purchase, cook, undo cook, undo purchase compose without losing entered da
   assert.notEqual(purchaseUndoProblem(undone, added.shoppingPurchases[0]), "");
   assert.equal(undoPurchase(undone, "purchase"), undone);
   validateKitchenState(undone);
+});
+
+for (const [name, amount] of [["rice", "1/3 kg"], ["pasta", "16 1/3 oz"]]) {
+  test(`Undo restores a ${amount} ${name} purchase after two dinners in either order`, () => {
+    const tomorrow = "2026-10-28";
+    const { checked, drafts } = preview({ ...kitchen([{ name, measure: "200 g" }]), pantry: [] });
+    const added = applyBoughtItems(checked, week, today, [{ ...drafts[0], measure: amount }], "purchase", at);
+    const second = createPlannedMeal(tomorrow, { ...recipe, ingredients: [{ name, measure: "100 g" }] });
+    const firstCooked = completeMeal(added, today, true, at);
+    const cooked = completeMeal({ ...firstCooked, meals: { ...firstCooked.meals, [tomorrow]: second } }, tomorrow, true, "2026-10-28T12:00:00.000Z");
+    assert.notEqual(cooked.pantry[0].measure, firstCooked.pantry[0].measure);
+    assert.notEqual(firstCooked.pantry[0].measure, amount);
+    for (const [first, last] of [[today, tomorrow], [tomorrow, today]]) {
+      const partial = undoMeal(cooked, first);
+      assert.equal(undoPurchase(partial, "purchase"), partial);
+      const restored = undoMeal(parseKitchenBackup(serializeKitchenBackup(partial, at)).state, last);
+      assert.deepEqual(undoPurchase(restored, "purchase").pantry, []);
+    }
+  });
+}
+
+test("undo cooking keeps later changes smaller than the displayed precision", () => {
+  const { checked, drafts } = preview({ ...kitchen(), pantry: [] });
+  const added = applyBoughtItems(checked, week, today, [{ ...drafts[0], measure: "1 kg" }], "purchase", at);
+  const cooked = completeMeal(added, today, true, at);
+  const edited = { ...cooked.pantry[0], measure: "800.0000001 g" };
+  const restored = undoMeal({ ...cooked, pantry: [edited] }, today);
+  assert.equal(restored.pantry[0].measure, "1000.0000001 g");
+  assert.equal(undoPurchase(restored, "purchase"), restored);
 });
 
 test("undo cooking does not make later edited or removed purchase batches safe to undo", () => {
@@ -519,6 +574,16 @@ test("need to buy again returns the applied item to shopping and supports the ex
   validateKitchenState(added);
 });
 
+function renderShopping(props) {
+  let tree;
+  function CaptureShopping() {
+    tree = DurableShoppingView(props);
+    return null;
+  }
+  renderToStaticMarkup(createElement(CaptureShopping));
+  return tree;
+}
+
 function shoppingProps(state, command = () => {}) {
   return { items: shoppingForWeek(state, week, today), checked: state.shoppingChecked, cycles: state.shoppingCycles, purchases: state.shoppingPurchases,
     command, hasPlan: true, goPlan() {}, meals: state.meals, review: null, setReview() {}, week,
@@ -563,15 +628,6 @@ test("shopping renders explicit repeat controls only for the selected applied cy
 });
 
 test("repeat buttons remain idempotent across repeated clicks, stale renders and later applied receipts", () => {
-  function renderShopping(props) {
-    let tree;
-    function CaptureShopping() {
-      tree = DurableShoppingView(props);
-      return null;
-    }
-    renderToStaticMarkup(createElement(CaptureShopping));
-    return tree;
-  }
   for (const cycleId of [undefined, "first-cycle"]) {
     for (const action of ["Need to buy again", "Record another purchase"]) {
       const initial = repeatablePurchase(cycleId);
