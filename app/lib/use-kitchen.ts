@@ -654,6 +654,8 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
   }, [refreshRecovery, privateStorage]);
 
   const saveState: KitchenSaveState = savePhase === "saved" && JSON.stringify(state) !== savedSnapshot ? "pending" : savePhase;
-  return { state, update, dispatch, command, ready, status, saveState, recoverable: JSON.stringify(state) === browserSnapshot || JSON.stringify(state) === savedSnapshot, getRevision: () => revision.current, refreshSavedKitchen, previewEmptyDays, applyEmptyDays, backupAvailable, conflict, resolveConflict, combineConflict, combineAvailable: Boolean(combination.state), combineReason: combination.reason ?? "", retrySave: () => setRetry((value) => value + 1),
+  return { state, update, dispatch, command, ready, status, saveState, recoverable: JSON.stringify(state) === browserSnapshot || JSON.stringify(state) === savedSnapshot, getRevision: () => revision.current,
+    // A second review may finish before React renders a newly queued local command.
+    isCurrent: (snapshot: KitchenState) => latest.current === snapshot, refreshSavedKitchen, previewEmptyDays, applyEmptyDays, backupAvailable, conflict, resolveConflict, combineConflict, combineAvailable: Boolean(combination.state), combineReason: combination.reason ?? "", retrySave: () => setRetry((value) => value + 1),
     busy: savePhase === "saving" || Boolean(conflict), recoveryCandidates, recoverDraft, discardDraft, restoreBackup };
 }

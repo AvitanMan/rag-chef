@@ -796,7 +796,7 @@ export default function RagChefApp() {
                 else navigate(destination);
               }} />}
             <div className="plan-week">
-              <DurablePlanView
+              <DurablePlanView kitchen={kitchen}
                 focusDate={focusDate}
                 clearFocusDate={() => setFocusDate(null)}
                 catalogState={catalogState}

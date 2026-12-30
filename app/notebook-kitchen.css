@@ -844,3 +844,26 @@
 .chickpea-batches { display: grid; justify-items: start; gap: var(--space-xs); margin-block-start: var(--space-sm); }
 .citrus-pending-amount { margin: 0; padding-block: var(--space-xs); }
 .citrus-pending-amount + .shopping-detail { margin-inline-start: 0; }
+
+.portion-review {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin-block: var(--space-sm);
+  padding: var(--space-md);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--green);
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+.portion-review h3 { margin: 0 0 var(--space-sm); font: 600 1.125rem/1.4 var(--serif); }
+.portion-review p, .portion-review ul { padding: 0; margin: 4px 0; list-style: none; }
+.portion-breakdown { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: var(--space-md); }
+.portion-breakdown > div { min-width: 0; }
+.portion-actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-md); }
+.portion-actions button { min-height: 44px; white-space: normal; }
+@media (max-width: 600px) {
+  .portion-actions button { flex: 1 1 6rem; }
+}

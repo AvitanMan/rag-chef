@@ -368,6 +368,7 @@ test("Chef portions survive adding through Recipes and explicit copies keep thei
   await expect.poll(async () => (await kitchen()).meals["2026-10-23"]?.servings).toBe(4);
   await navigate(page, "Plan");
   await page.getByLabel("Servings Fri, Oct 23", { exact: true }).fill("6");
+  await page.getByRole("button", { name: "Save portions" }).click();
   await expect.poll(async () => (await kitchen()).meals["2026-10-23"].servings).toBe(6);
   await page.locator("#dinner-2026-10-23 .meal-more > summary").click();
   await page.getByRole("combobox", { name: "Copy Fri, Oct 23 dinner", exact: true }).selectOption(TODAY);
