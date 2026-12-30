@@ -159,6 +159,65 @@ for (const mode of ["local", "household"]) test(`a ${mode} kitchen persists a ci
   assert.deepEqual(undone.document.state.meals[today], chosen);
 });
 
+for (const deductStock of [true, false]) test(`a saved cooking receipt tracks Shopping through purchase and Undo (deduct ${deductStock})`, async () => {
+  const { createPlannedMeal } = await app.sources.import("app/lib/kitchen-state.ts");
+  const { plannedDinnerFingerprint } = await app.sources.import("app/lib/cooking-session.ts");
+  const { cookingReceipt } = await app.sources.import("app/lib/cooking-receipt.ts");
+  const { shoppingForWeek } = await app.sources.import("app/lib/shopping-purchases.ts");
+  const today = "2026-11-23", tomorrow = "2026-11-24", occurredAt = today + "T12:00:00.000Z";
+  const recipe = { id: "rice", title: "Tomato Rice", image: null, category: "Dinner", cuisine: "", tags: [],
+    ingredients: [{ name: "rice", measure: "200 g" }], instructions: ["Cook the rice."],
+    source: { name: "Synthetic", url: "https://example.test/rice" }, sourceUrl: "https://example.test/rice" };
+  const first = createPlannedMeal(today, recipe);
+  const second = createPlannedMeal(tomorrow, { ...recipe, id: "bowl", title: "Rice Bowl" });
+  const initial = await app.service.kitchenService.save(0, { ...baseState(), meals: { [today]: first, [tomorrow]: second },
+    pantry: [{ id: "stock", name: "rice", measure: "300 g" }] });
+  let current = initial;
+  async function send(command) {
+    const response = await post({ ...command, expectedRevision: current.revision });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.equal(response.body.applied, true);
+    current = await saved();
+    assert.deepEqual(current, response.body.document);
+  }
+  const target = { date: today, expectedMealId: first.id };
+  const complete = { ...target, type: "CompleteDinner", commandId: "complete", today, occurredAt, deductStock,
+    expectedFingerprint: plannedDinnerFingerprint(first) };
+  const rejected = await post({ ...complete, expectedRevision: 0 });
+  assert.equal(rejected.status, 409);
+  await send(complete);
+  const cooked = current.state.meals[today];
+  assert.equal(cookingReceipt(rejected.body.current.state, cooked, today), null);
+  assert.equal(cookingReceipt(null, cooked, today), null);
+  const snapshot = structuredClone(current);
+  const receipt = cookingReceipt(current.state, cooked, today);
+  assert.deepEqual(receipt.next.meal, second);
+  assert.deepEqual(receipt.next.recorded, [{ name: "rice", measure: deductStock ? "100 g" : "300 g" }]);
+  assert.deepEqual(receipt.next.dinner.map(row => row.measure), deductStock ? ["100 g"] : []);
+  assert.deepEqual(receipt.next.weekly, shoppingForWeek(current.state, today, today));
+  assert.deepEqual(receipt.next.weekly.map(row => row.measure), deductStock ? ["100 g"] : []);
+  assert.deepEqual(current, snapshot);
+  assert.deepEqual(await saved(), snapshot);
+
+  if (deductStock) {
+    const [{ key }] = receipt.next.weekly;
+    await send({ type: "SetShoppingBought", key, bought: true, commandId: "check" });
+    assert.deepEqual(cookingReceipt(current.state, cooked, today).next.dinner, receipt.next.dinner);
+    await send({ type: "RecordPurchase", week: today, today, occurredAt, commandId: "purchase",
+      drafts: [{ key, cycleId: "check", name: "rice", measure: "100 g", pantryId: "new-stock" }] });
+    const bought = cookingReceipt(current.state, cooked, today);
+    assert.deepEqual(bought.next.recorded, [{ name: "rice", measure: "200 g" }]);
+    assert.deepEqual(bought.next.dinner, []);
+    assert.deepEqual(bought.next.weekly, []);
+  }
+  const purchases = current.state.shoppingPurchases;
+  await send({ ...target, type: "UndoDinner", expectedCompletionId: cooked.completion.id, commandId: "undo" });
+  assert.equal(cookingReceipt(current.state, cooked, today), null);
+  assert.deepEqual(current.state.shoppingPurchases, purchases);
+  assert.deepEqual(current.state.pantry, [...initial.state.pantry, ...(purchases ?? []).map(p => p.items[0].pantry)]);
+  assert.deepEqual(shoppingForWeek(current.state, today, today).map(row => row.measure), deductStock ? [] : ["100 g"]);
+});
+
 for (const mode of ["local", "household"]) test(`a ${mode} kitchen persists a source-line chickpea choice and rejects an old form review`, async () => {
   if (mode === "household") seedHosted();
   const options = mode === "household" ? { user: "member" } : undefined;

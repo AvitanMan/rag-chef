@@ -3,10 +3,9 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { isDinnerFullyCovered } from "../lib/dinner-candidates";
 import type { DinnerAmountsPatch } from "../lib/kitchen-commands";
-import type { CitrusFruit, PlannedMeal } from "../lib/kitchen-types";
+import type { CitrusFruit, KitchenState, PlannedMeal } from "../lib/kitchen-types";
 import { DINNER_AMOUNT_LIMITS, mealScale } from "../lib/kitchen-types";
-import { pantryDeductionAmounts } from "../lib/pantry-browser";
-import { pantryLocationLabel } from "../lib/pantry-location";
+import { DinnerReceipt } from "./DinnerReceipt";
 import { CHICKPEA_CAN_NAME, chickpeaFormMeasure, type ChickpeaReview, type MealReadiness } from "../lib/quantities";
 import type { RecipeEligibility } from "../lib/recipe-constraints";
 import { ValidatedInput } from "./ValidatedInput";
@@ -15,9 +14,10 @@ import { ChickpeaFormReview, ChickpeaPreparationNote, UnidentifiedChickpeas, typ
 import { dateLabel } from "../lib/date-label";
 import { DinnerAmounts } from "./DinnerAmounts";
 
-export function ChosenDinner({ meal, today, readiness, eligibility, patch, saveCitrus, saveChickpea, identifyBatch, cook, change, details, shop, undo, favorite, toggleFavorite, methods, selectMethod, cancelMethod, methodsOpen, heading, focusOnMount }: {
+export function ChosenDinner({ meal, confirmedKitchen, today, readiness, eligibility, patch, saveCitrus, saveChickpea, identifyBatch, cook, change, details, shop, undo, favorite, toggleFavorite, methods, selectMethod, cancelMethod, methodsOpen, heading, focusOnMount }: {
   heading: RefObject<HTMLHeadingElement | null>;
   focusOnMount: boolean;
+  confirmedKitchen: KitchenState | null;
   meal: PlannedMeal; today: string; readiness: MealReadiness | null;
   eligibility?: RecipeEligibility;
   saveCitrus: SaveCitrusChoice;
@@ -50,23 +50,12 @@ export function ChosenDinner({ meal, today, readiness, eligibility, patch, saveC
   </section> : meal.recipe && <button className="primary-button" onClick={cook} disabled={!methods.length}>{cooked ? "Start cooking again" : "Cook dinner"}</button>;
   return <section className="panel chosen-dinner" aria-label="Chosen dinner">
     <h2 ref={heading} tabIndex={-1}>{meal.title}</h2>
-    <p className="dinner-byline"><span>{meal.date === today ? "Tonight’s dinner" : `Dinner for ${dateLabel(meal.date)}`}</span> <span>{meal.servings ? `${meal.servings} servings` : `${mealScale(meal)} recipe batches`}</span>{meal.locked && <span>Locked</span>}{meal.status === "cooked" && <span>Cooked</span>}</p>
+    <p className="dinner-byline"><span>{meal.date === today ? "Tonight’s dinner" : `Dinner for ${dateLabel(meal.date)}`}</span> <span>{meal.servings ? `${meal.servings} servings` : `${mealScale(meal)} recipe batches`}</span>{meal.locked && <span>Locked</span>}{cooked && confirmedKitchen && <span>Cooked</span>}</p>
     {eligibility && !eligibility.eligible && <p className="diet-note" role="alert">This saved recipe conflicts with your current requirements. {eligibility.reasons.join(" ")}</p>}
     {Boolean(eligibility?.dietUnknowns.length) && <p className="diet-note">Diet not verified: {eligibility!.dietUnknowns.map(diet => diet.replaceAll("_", " ")).join(", ")}</p>}
     {cooked ? <>
-      <p role="status">Cooked. Your shopping list is up to date.</p>
-      {meal.completion?.deductions.length ? <details className="pantry-receipt">
-        <summary>Pantry changes <span>{meal.completion.deductions.length} {meal.completion.deductions.length === 1 ? "batch" : "batches"}</span></summary>
-        <ul aria-label="Recorded pantry changes">{meal.completion.deductions.map(item => {
-          const { used, left } = pantryDeductionAmounts(item);
-          return <li key={item.pantryId}>
-            <strong>{item.name || "Pantry batch"}</strong>
-            {item.location && <small>{pantryLocationLabel(item.location)}</small>}
-            {item.useBy && <small>Use by <time dateTime={item.useBy}>{dateLabel(item.useBy, { month: "short", day: "numeric", year: "numeric" })}</time></small>}
-            <p>{used ? `Used ${used}` : `Before cooking: ${item.before}`}. {left} left after cooking.</p>
-          </li>;
-        })}</ul>
-      </details> : <p className="quantity-note">{meal.completion ? "No pantry amounts were deducted." : "Pantry changes weren’t recorded."}</p>}
+      {confirmedKitchen ? <DinnerReceipt meal={meal} />
+        : <p role="status">Waiting for a confirmed save. Check the kitchen save status before shopping.</p>}
       <div className="dinner-actions">
         <button className="secondary-button" onClick={undo}>Undo cooked</button>
         {meal.recipe && <button className="secondary-button" aria-pressed={favorite} onClick={toggleFavorite}>

@@ -11,6 +11,7 @@ import { ValidatedInput } from "./ValidatedInput";
 import { mealScale } from "../lib/kitchen-types";
 import { ingredientMeasureText, mealAmountLabel, resolvedMealIngredients, sourceCookingIngredient } from "../lib/quantities";
 import type { ChefApiResponse } from "../lib/chef-schema";
+import type { EarlierAdvice } from "../lib/cooking-advice";
 import { cookingSourceStep } from "../lib/chef-context";
 import { everydayDirections } from "../lib/everyday-collection";
 import { cookingHasRunningTimer, finishElapsedTimers, MAX_COOKING_TIMERS, namedCookingTimers, parseTimerDuration, remainingTimerMs, stepTimerSeconds, timerAction, timerDisplay, type CookingSession } from "../lib/cooking-session";
@@ -67,6 +68,7 @@ export function CookingWorkspace({ session, visible, resume, discard, onChange, 
   resume: () => void;
   discard: () => void;
   chefBusy?: boolean;
+  earlierAdvice?: EarlierAdvice | null;
   chefUnavailable?: string;
   chefError?: string;
   chefReply?: (Pick<ChefApiResponse, "answer" | "sourceFacts" | "chefChanges" | "citations" | "generation" | "resolvedContext" | "answerStatus" | "answerKind" | "planningFacts" | "cookingTechniques" | "cookingInstruction" | "cookingTip"> & { requestQuery?: string; checkingTip?: boolean }) | null;

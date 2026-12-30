@@ -4,19 +4,23 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { useAppSession } from "./app-session";
 import { buildChefRequest, buildCookingContext, DEFAULT_CHEF_PROMPT, type ChefRequestContext, type ChefResponse, type ChefTurn } from "./chef-request";
 import { CHEF_STREAM_TYPE, readChefStream } from "./chef-reply";
+import { verifiedStepAdvice, type EarlierAdvice } from "./cooking-advice";
 import type { CookingSession } from "./cooking-session";
 import { DEFAULT_COOKING_PROFILE, EMPTY_KITCHEN, type KitchenState } from "./kitchen-types";
 import type { Recipe, RecipeMetadataMap } from "./recipe-types";
 import type { useKitchen } from "./use-kitchen";
 
 interface ChefRequestOptions extends ChefRequestContext {
+  cookingSession?: CookingSession | null;
   state: KitchenState;
   kitchenRef: RefObject<Pick<ReturnType<typeof useKitchen>, "state" | "saveState" | "getRevision" | "refreshSavedKitchen">>;
   onDiscussion: (recipe: Recipe, mealDate: string | null) => void;
   mergeChefMetadata: (updates: RecipeMetadataMap) => void;
 }
 
-type ChefError = { contextKey: string; message: string; prompt: string; localDiscovery: boolean };
+type ChefError = { contextKey: string; message: string; prompt: string; localDiscovery: boolean; cooking?: boolean };
+
+type StepAdvice = { key: string | null; step?: number; current?: EarlierAdvice; earlier?: EarlierAdvice };
 
 function chefContextKey(
   { cookingProfile, pantry, meals, personalRecipeAmounts }: Pick<KitchenState, "cookingProfile" | "pantry" | "meals" | "personalRecipeAmounts">,
@@ -29,7 +33,7 @@ function chefContextKey(
   });
 }
 
-export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetadata, ...context }: ChefRequestOptions) {
+export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetadata, cookingSession: session, ...context }: ChefRequestOptions) {
   const { fetch: kitchenFetch } = useAppSession();
   const { settings, today, pinnedRecipe } = context;
   const { cookingProfile, pantry, meals, personalRecipeAmounts } = state;
@@ -43,11 +47,25 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
   const [chefTurns, setTurns] = useState<ChefTurn[]>([]);
   const lastPrompt = useRef("");
   const activeRequest = useRef<{ controller: AbortController; cooking: boolean } | null>(null);
-  const session = context.cookingSession;
+  const meal = session?.plannedMeal;
+  const saved = meal && meals[meal.date];
+  const key = session && (!meal || (saved?.id === meal.id && saved.status === "planned"))
+    ? JSON.stringify([session.id, session.method, session.recipe.id, meal?.id, meal?.date]) : null;
+  const step = session?.step;
+  const [advice, setAdvice] = useState<StepAdvice>({ key, step });
+  // Promote only on an adjacent forward move. A return visit cannot resurrect
+  // a previous exchange, even when the persisted timer still has the same ID.
+  if (advice.key !== key || advice.step !== step) {
+    const advance = key && advice.key === key && advice.step !== undefined && step === advice.step + 1;
+    setAdvice({ key, step, earlier: advance ? advice.current : undefined });
+    if (storedResult?.resolvedContext?.purpose === "cooking") setResult(null);
+    if (storedError?.cooking) setError(null);
+    if (advice.key !== key && chefTurns.some(turn => turn.cookingScope)) setTurns([]);
+  }
   // Changing steps can also race the initial recipe lookup. Timer ticks leave it alone.
   useEffect(() => () => {
     if (activeRequest.current?.cooking) activeRequest.current.controller.abort();
-  }, [session?.id, session?.method, session?.step]);
+  }, [key, step]);
   const chefResult = storedResult?.contextKey === contextKey ? storedResult : null;
 
   const abortRequest = useCallback(() => {
@@ -76,7 +94,8 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
     const { signal } = controller;
     const query = prompt.trim() || DEFAULT_CHEF_PROMPT;
     const localDiscovery = !pinnedRecipe && !cooking;
-    lastPrompt.current = query;
+    // Only the main Chef composer uses this value to restore a cancelled draft.
+    lastPrompt.current = cooking ? "" : query;
     setBusyContext(contextKey);
     setError(null);
     try {
@@ -90,7 +109,7 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
       const kitchen = kitchenRef.current;
       if (kitchen.saveState !== "saved") throw new Error("Finish saving your kitchen before asking Chef. Resolve any save conflict, then retry.");
       const { body, continuingDiscussion, cookingScope } = await buildChefRequest({
-        ...context, query, pantry, profile: cookingProfile ?? DEFAULT_COOKING_PROFILE,
+        ...context, cookingSession: session, query, pantry, profile: cookingProfile ?? DEFAULT_COOKING_PROFILE,
         kitchenRevision: kitchen.getRevision(), meals: kitchen.state.meals,
         chefResult, chefTurns, refinements, override,
       });
@@ -113,6 +132,11 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
           setTurns(turns => [...(continuingDiscussion ? turns : []), { query, answer: data.answer, cookingScope }].slice(-3));
         }
         if (data.metadataByRecipeId) mergeChefMetadata(data.metadataByRecipeId);
+        if (cooking && override && key && !signal.aborted) {
+          const exchange = verifiedStepAdvice(cooking, query, override, data);
+          if (exchange) setAdvice(previous => previous.key === key && previous.step === cooking.step
+            ? { ...previous, current: exchange } : previous);
+        }
         return result;
       }
       if (cookingScope && response.ok && response.headers.get("content-type") === CHEF_STREAM_TYPE) {
@@ -135,7 +159,7 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
         setResult(null);
         setError({
           contextKey: chefContextKey(current.state ?? EMPTY_KITCHEN, settings, today),
-          prompt: query, localDiscovery,
+          prompt: query, localDiscovery, cooking: Boolean(cooking),
           message: "Your kitchen was refreshed from another tab. Retry Chef to use the latest saved amounts and cooking preferences.",
         });
         return;
@@ -145,7 +169,7 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
     } catch (error) {
       if (signal.aborted) return;
       setResult(null);
-      setError({ contextKey, prompt: query, localDiscovery, message: error instanceof Error ? error.message : "Chef could not load suggestions. Please retry." });
+      setError({ contextKey, prompt: query, localDiscovery, cooking: Boolean(cooking), message: error instanceof Error ? error.message : "Chef could not load suggestions. Please retry." });
     } finally {
       if (activeRequest.current?.controller === controller) {
         activeRequest.current = null;
@@ -155,7 +179,7 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
   }
 
   return {
-    askingChef: busyContext === contextKey, chefResult, chefTurns,
+    askingChef: busyContext === contextKey, chefResult, chefTurns, earlierAdvice: advice.earlier,
     chefError: storedError?.contextKey === contextKey ? storedError : null,
     // Local picks still need the failed search's exclusions after a stock change.
     localDiscoveryError: storedError?.localDiscovery ? storedError : null,
