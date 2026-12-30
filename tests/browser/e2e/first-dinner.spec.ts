@@ -13,7 +13,7 @@ const startingStock = [
   { name: "water", measure: "2000 ml" },
 ];
 
-test("a fresh kitchen shows the same measured shortage for tonight and the week", async ({ page, request }, info) => {
+test("a fresh kitchen shows the same shortage for tonight and the week, records a purchase and opens cooking", async ({ page, request }, info) => {
   const modelURL = process.env.RAG_CHEF_TEST_MODEL_URL;
   if (!modelURL || new URL(modelURL).hostname !== "127.0.0.1") throw new Error("Use pnpm test:first-dinner.");
   const model = `${modelURL}/__test/control`;
@@ -50,8 +50,14 @@ test("a fresh kitchen shows the same measured shortage for tonight and the week"
   expect(stocked.state.pantry).toMatchObject(startingStock);
   await expect(button("Use pasta tonight")).toContainText("200 g");
   await expect(button("Use spinach tonight")).toContainText("40 g");
-  await page.getByRole("region", { name: "Ingredients for tonight" })
-    .evaluate(region => region.scrollIntoView({ block: "center", behavior: "instant" }));
+  async function showStock() {
+    // Let Pantry restore focus to the most recently added row before scrolling up.
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await page.getByRole("region", { name: "Ingredients for tonight" })
+      .evaluate(region => region.scrollIntoView({ block: "center", behavior: "instant" }));
+    await expect(button("Use spinach tonight")).toBeInViewport({ ratio: 1 });
+  }
+  await showStock();
   await capture("03-pantry");
 
   await navigate(page, "Recipes");
@@ -96,5 +102,51 @@ test("a fresh kitchen shows the same measured shortage for tonight and the week"
   await capture("07-week");
   expect(await readAfterSave(page, request)).toEqual(planned);
   expect(writes).toEqual(["AddPantryBatches", "PlaceDinner"]);
+
+  // Checking moves this row out of To buy. Verify the new state after the click.
+  await spinach.click();
+  await expect(button("Undo checking spinach")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "0 items left", exact: true })).toBeVisible();
+  const checked = await readAfterSave(page, request);
+  expect(Object.values(checked.state.shoppingChecked)).toEqual([true]);
+  expect(checked.state.pantry).toEqual(stocked.state.pantry);
+  expect(checked.state.shoppingPurchases ?? []).toEqual([]);
+  await capture("08-checked");
+
+  await button("Add bought items to pantry").click();
+  const purchase = page.getByRole("dialog", { name: "Add bought items to pantry" });
+  await expect(purchase.getByRole("textbox", { name: "Amount bought spinach" })).toHaveValue("60 g");
+  await capture("09-purchase-review");
+  expect(await readAfterSave(page, request)).toEqual(checked);
+  expect(writes).toEqual(["AddPantryBatches", "PlaceDinner", "SetShoppingBought"]);
+  await purchase.getByRole("button", { name: "Confirm pantry additions" }).click();
+  await expect(page.getByText("Added 60 g of spinach to Pantry.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "0 items left", exact: true })).toBeVisible();
+  const purchased = await readAfterSave(page, request);
+  const batch = purchased.state.pantry.at(-1);
+  expect(batch).toMatchObject({ name: "spinach", measure: "60 g" });
+  expect(purchased.state.pantry).toEqual([...stocked.state.pantry, batch]);
+  expect(purchased.state.shoppingPurchases).toMatchObject([{ items: [{ pantry: batch }] }]);
+  expect(purchased.state.meals).toEqual(planned.state.meals);
+  await capture("10-confirmed");
+
+  await navigate(page, "Pantry");
+  await expect(button("Use spinach tonight")).toContainText("100 g");
+  await showStock();
+  await capture("11-stock");
+  await button("Details for spinach").click();
+  const details = page.getByRole("dialog", { name: "Details for spinach" });
+  await expect(details.getByRole("region", { name: "Batch 1: spinach" })).toContainText("40 g");
+  await expect(details.getByRole("region", { name: "Batch 2: spinach" })).toContainText("60 g");
+  await details.getByRole("button", { name: "Close", exact: true }).click();
+  await navigate(page, "Chef");
+  await expect(needs).toContainText("6 covered, 0 partial, 0 missing, 0 need review");
+  await button("Cook dinner").click();
+  const cooking = page.getByRole("dialog", { name: `Cooking ${dinner}` });
+  await expect(cooking.getByText("Step 1", { exact: true })).toBeVisible();
+  await expect(cooking.getByText("Peel and finely chop the garlic. Wash the spinach.", { exact: true })).toBeVisible();
+  await capture("12-cooking");
+  expect(await readAfterSave(page, request)).toEqual(purchased);
+  expect(writes).toEqual(["AddPantryBatches", "PlaceDinner", "SetShoppingBought", "RecordPurchase"]);
   expect((await (await request.get(model)).json()).calls).toEqual([]);
 });
