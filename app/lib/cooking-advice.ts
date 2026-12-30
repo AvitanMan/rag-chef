@@ -33,7 +33,9 @@ export function verifiedStepAdvice(session: CookingSession, question: string, re
   const citation = reply.citations.find(item => item.recipeId === recipe.id && item.sourceUrl === (recipe.sourceUrl || recipe.source.url));
   if (!text || !fact || !citation) return;
 
+  // The cited answer can also depend on another line, such as stock set aside earlier.
+  const sourceFacts = [fact, ...reply.sourceFacts.filter(item => item !== fact && item.recipeId === recipe.id)];
   // Optional tips arrive separately and are not part of the cited instruction.
   return { step, question, reply: { answer, answerStatus, answerKind, cookingInstruction, cookingTechniques, planningFacts,
-    resolvedContext, sourceFacts: [fact], citations: [citation] } };
+    resolvedContext, sourceFacts, citations: [citation] } };
 }

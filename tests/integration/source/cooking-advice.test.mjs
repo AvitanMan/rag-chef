@@ -160,3 +160,36 @@ test("exit, replacement, method changes, completion and non-adjacent navigation 
   assert.equal(show(next).chefResult, null);
   assert.deepEqual(show(next).chefTurns, []);
 });
+
+test("exit clears questions asked after the saved dinner was completed elsewhere", async () => {
+  const { show, ask, state, requests } = setup();
+  state.meals = { ...state.meals, [today]: { ...meal, status: "cooked" } };
+  await ask(session, "How long should it simmer?");
+  await ask(session, "And then?");
+  assert.equal(show(session).chefTurns.length, 2);
+  const exited = show(null);
+  assert.equal(exited.chefResult, null);
+  assert.deepEqual(exited.chefTurns, []);
+  await ask(session, "After resuming");
+  assert.deepEqual(requests.at(-1).history, []);
+});
+
+test("opening and closing cooking without asking leaves the planning discussion alone", async () => {
+  const { show, ask } = setup();
+  await ask(null, "How much rice for dinner?");
+  const planning = show(null);
+  assert.equal(planning.chefTurns.length, 1);
+  show(session);
+  const exited = show(null);
+  assert.deepEqual(exited.chefTurns, planning.chefTurns);
+  assert.equal(exited.chefResult, planning.chefResult);
+});
+
+test("recall leads with the displayed step and preserves its supporting recipe lines", async () => {
+  const { show, ask } = setup();
+  const other = { recipeId: recipe.id, evidenceId: "S2", fact: recipe.instructions[1] };
+  await ask(session, "What did I do before this?", data =>
+    Response.json({ ...data, sourceFacts: [other, ...data.sourceFacts] }));
+  const earlier = show(next).earlierAdvice;
+  assert.deepEqual(earlier.reply.sourceFacts.map(item => item.evidenceId), ["S3", "S2"]);
+});

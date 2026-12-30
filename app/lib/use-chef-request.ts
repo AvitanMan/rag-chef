@@ -60,7 +60,9 @@ export function useChefRequest({ state, kitchenRef, onDiscussion, mergeChefMetad
     setAdvice({ key, step, earlier: advance ? advice.current : undefined });
     if (storedResult?.resolvedContext?.purpose === "cooking") setResult(null);
     if (storedError?.cooking) setError(null);
-    if (advice.key !== key && chefTurns.some(turn => turn.cookingScope)) setTurns([]);
+    // A dinner completed elsewhere can still have a resumable session with
+    // a null advice key. Exit must clear its questions even if the key stays null.
+    if ((!session || advice.key !== key) && chefTurns.some(turn => turn.cookingScope)) setTurns([]);
   }
   // Changing steps can also race the initial recipe lookup. Timer ticks leave it alone.
   useEffect(() => () => {
