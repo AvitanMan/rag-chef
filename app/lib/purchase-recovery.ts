@@ -49,17 +49,32 @@ function recordedCounts(pantry: PantryStock[]) {
   };
 }
 
-/** Only a retry needs a recovery result. Normal saves already have a Shopping confirmation. */
-export function recoveredPurchase(command: PurchaseCommand, result: KitchenCommandResult, retried: boolean): PurchaseReceipt | null {
-  const state = result.document.state;
-  if (!state || !(retried || result.replayed) || !result.applied || result.commandId !== command.commandId) return null;
+function matchingReceipt(command: PurchaseCommand, state: KitchenState) {
   const receipt = state.shoppingPurchases?.find(purchase => purchase.id === command.commandId);
   if (!receipt || receipt.week !== command.week || receipt.at !== command.occurredAt
     || receipt.items.length !== command.drafts.length || receipt.items.some(({ key, cycleId, pantry }, index) => {
       const draft = command.drafts[index];
       return key !== draft.key || cycleId !== draft.cycleId || pantry.id !== draft.pantryId
-        || pantry.name !== draft.name || pantry.measure !== draft.measure.trim();
+        || pantry.name !== draft.name || pantry.measure !== draft.measure.trim()
+        || pantry.location !== draft.location || pantry.useBy !== (draft.useBy || undefined);
     })) return null;
+  return receipt;
+}
+
+/** A reopened tab leaves its old draft in storage for any duplicated tab. Only
+ * hide a single attempted purchase with an exact match in the saved kitchen. */
+export function settledPurchaseDraft(writes: PendingKitchenWrite[] | undefined, saved: KitchenState | null | undefined) {
+  const entry = writes?.[0];
+  return Boolean(saved && writes?.length === 1 && entry?.kind === "command" && entry.attempted
+    && entry.command.type === "RecordPurchase" && matchingReceipt(entry.command, saved));
+}
+
+/** Only a retry needs a recovery result. Normal saves already have a Shopping confirmation. */
+export function recoveredPurchase(command: PurchaseCommand, result: KitchenCommandResult, retried: boolean): PurchaseReceipt | null {
+  const state = result.document.state;
+  if (!state || !(retried || result.replayed) || !result.applied || result.commandId !== command.commandId) return null;
+  const receipt = matchingReceipt(command, state);
+  if (!receipt) return null;
   const recorded = recordedCounts(state.pantry);
   return { type: "receipt", commandId: receipt.id, replayed: result.replayed,
     items: receipt.items.map(({ pantry }) => ({ name: pantry.name, measure: pantry.measure, counts: recorded(pantry).counts })) };

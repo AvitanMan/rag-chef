@@ -38,6 +38,7 @@ import { pantryDateGroups, rankUseSoonDinners, type PantryFilter } from "../lib/
 import { ChosenDinner } from "./ChosenDinner";
 import { DinnerCompletionReview } from "./DinnerCompletionReview";
 import { PurchasePreview } from "./PurchasePreview";
+import { PurchaseStatus } from "./PurchaseStatus";
 import { PurchaseHistory } from "./PurchaseHistory";
 import { useShoppingPurchases } from "../lib/use-shopping-purchases";
 import { chefMealReadiness } from "../lib/chef-context";
@@ -587,6 +588,18 @@ export default function RagChefApp() {
           </div>
         </header>
 
+        {kitchen.purchaseRecovery && <PurchaseStatus
+          key={kitchen.purchaseRecovery.commandId}
+          recovery={kitchen.purchaseRecovery}
+          backupAvailable={kitchen.backupAvailable}
+          retry={kitchen.saveState === "offline" || kitchen.saveState === "error" ? kitchen.retrySave : undefined}
+          dismiss={() => {
+            if (!kitchen.purchaseRecovery) return;
+            kitchen.dismissPurchaseRecovery(kitchen.purchaseRecovery.commandId);
+            viewHeading.current?.focus();
+          }}
+        />}
+
         {latestRemoval && <section ref={recoveryRef} className="removal-recovery" aria-label="Recently removed">
           <div className="removal-message">
             <span role="status">{latestRemoval.label}</span>
@@ -608,7 +621,7 @@ export default function RagChefApp() {
           {undoNotice && <p role="status">{undoNotice}</p>}
         </section>}
 
-        {(kitchen.saveState === "offline" || kitchen.saveState === "error" || !kitchen.backupAvailable) && <div className="inline-confirm" role="alert"><span>{kitchen.status}{!kitchen.backupAvailable && ` Browser backup is unavailable; keep this tab open until saved to ${hosted ? "the shared kitchen" : "this Mac"}.`}</span><button className="secondary-button" onClick={kitchen.retrySave}>Retry save</button></div>}
+        {kitchen.purchaseRecovery?.status !== "pending" && (kitchen.saveState === "offline" || kitchen.saveState === "error" || !kitchen.backupAvailable) && <div className="inline-confirm" role="alert"><span>{kitchen.status}{!kitchen.backupAvailable && ` Browser backup is unavailable; keep this tab open until saved to ${hosted ? "the shared kitchen" : "this Mac"}.`}</span><button className="secondary-button" onClick={kitchen.retrySave}>Retry save</button></div>}
         {kitchen.conflict && <div className="inline-confirm" role="alert">
           <span>
             Your browser draft and the saved kitchen differ.{" "}
@@ -852,10 +865,11 @@ export default function RagChefApp() {
             } : undefined}
             checked={kitchen.state.shoppingChecked}
             cycles={kitchen.state.shoppingCycles} purchases={kitchen.state.shoppingPurchases}
+            pendingPurchases={kitchen.pendingPurchases}
             command={kitchen.command}
             hasPlan={weekMeals.length > 0}
             week={week}
-            confirmedPurchase={hosted && (kitchen.saveState !== "saved" || kitchen.purchaseRecovery) ? undefined : purchases.confirmedPurchase}
+            confirmedPurchase={purchases.confirmedPurchase}
             purchaseAction={reviewCount ? <>
               <button className="primary-button" aria-describedby="purchase-review-count" onClick={purchases.beginPreview}>Add bought items to pantry</button>
               <small id="purchase-review-count">{reviewCount} bought {reviewCount === 1 ? "item" : "items"} to review</small>

@@ -15,7 +15,7 @@ import { KITCHEN_CACHE_KEY, LEGACY_STORAGE_KEY, PREFERENCES_STORAGE_KEY, migrate
 import type { Recipe } from "./recipe-types";
 import { parseCachedKitchen, readRecoveryDrafts, writeCachedKitchen, type CachedKitchen, type DraftReason, type KitchenMergeBase, type RecoveryCandidate, type RecoveryEntry } from "./kitchen-recovery";
 import { parseLegacyCookingProfile, validateKitchenWrite } from "./kitchen-validation";
-import { purchaseInQueue, purchaseRecoveryFor, recoveredPurchase, type PurchaseAttempt } from "./purchase-recovery";
+import { purchaseInQueue, purchaseRecoveryFor, recoveredPurchase, settledPurchaseDraft, type PurchaseAttempt } from "./purchase-recovery";
 
 export type KitchenSaveState = "loading" | "pending" | "saving" | "saved" | "offline" | "error" | "conflict";
 
@@ -28,6 +28,7 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
   const [state, setState] = useState<KitchenState>(EMPTY_KITCHEN);
   const [ready, setReady] = useState(false);
   const [saveStatus, setStatus] = useState("Loading your kitchen…");
+  const [pendingPurchases, setPendingPurchases] = useState<ReadonlySet<string>>(new Set());
   const [purchaseAttempt, setPurchaseAttempt] = useState<PurchaseAttempt | null>(null);
   const dismissPurchaseRecovery = useCallback((commandId: string) => {
     setPurchaseAttempt(current => current?.type === "receipt" && current.commandId === commandId ? null : current);
@@ -66,11 +67,12 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
 
   const refreshRecovery = useCallback(() => {
     try {
-      const entries = readRecoveryDrafts(privateStorage, latest.current, draftKey.current);
+      const entries = readRecoveryDrafts(privateStorage, latest.current, draftKey.current)
+        .filter(({ cached }) => !hosted || cached.rejectedWrite || !settledPurchaseDraft(cached.writeQueue?.writes, serverDocument.current?.state));
       recoveryEntries.current = new Map(entries.map((entry) => [entry.summary.id, entry]));
       setRecoveryCandidates(entries.map((entry) => entry.summary));
     } catch { /* Storage failure is reported by the draft writer. */ }
-  }, [privateStorage]);
+  }, [privateStorage, hosted]);
 
   const cacheRecord = useCallback((value: KitchenState, dirty: boolean): CachedKitchen => ({
     revision: revision.current, state: value, dirty, updatedAt: new Date().toISOString(),
@@ -81,6 +83,8 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
   const cache = useCallback((value: KitchenState, dirty: boolean, origin?: "edit") => {
     if (hosted) {
       const purchase = purchaseInQueue(writes.current);
+      const ids = writes.current.flatMap(entry => entry.kind === "command" && entry.command.type === "RecordPurchase" ? [entry.command.commandId] : []);
+      setPendingPurchases(previous => ids.length === previous.size && ids.every(id => previous.has(id)) ? previous : new Set(ids));
       // A new local edit supersedes a finished notice. Never hide an unresolved purchase behind it.
       setPurchaseAttempt(current => purchase ?? (origin !== "edit" && current?.type === "receipt" ? current : null));
     }
@@ -223,6 +227,36 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const acceptSavedKitchen = useCallback((current: KitchenDocument) => {
+    serverDocument.current = current;
+    const reconnected = !connected.current;
+    connected.current = true;
+    if (current.revision === revision.current) {
+      if (reconnected && !writes.current.length && JSON.stringify(latest.current) === savedJson.current) {
+        setSavePhase("saved");
+        setStatus(`Checked the saved kitchen on reconnect · ${savedAt}`);
+      }
+      return current;
+    }
+    if (writes.current.length || JSON.stringify(latest.current) !== savedJson.current) {
+      cache(latest.current, true);
+      pauseForConflict(current, true);
+      setStatus("Another tab saved changes. Your draft is preserved; choose a version.");
+      return null;
+    }
+    const next = current.state ?? structuredClone(EMPTY_KITCHEN);
+    if (hosted) mergeBase.current = confirmedBase(current);
+    revision.current = current.revision;
+    savedJson.current = JSON.stringify(next);
+    latest.current = next;
+    setSavedSnapshot(savedJson.current);
+    setState(next);
+    cache(next, false);
+    setSavePhase("saved");
+    setStatus(storageAvailable.current ? `Kitchen refreshed from ${savedLocation} · browser backup ready` : `Kitchen refreshed from ${savedLocation} · browser backup unavailable`);
+    return current;
+  }, [cache, hosted, pauseForConflict, savedAt, savedLocation]);
+
   const flush = useCallback(async () => {
     if (saving.current || paused.current || !ready) return;
     if (!writes.current.length && savedJson.current !== JSON.stringify(latest.current)) writes.current = appendKitchenSnapshot([], latest.current);
@@ -234,6 +268,12 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
           if (!response.ok) throw new Error();
           const current = checkedDocument(await response.json());
           if (saving.current || paused.current || revision.current !== startingRevision || hasAttemptedKitchenCommand(writes.current)) return;
+          // A confirmed receipt can be followed by a failed read. On retry a
+          // clean tab has nothing to overwrite and can accept a later count.
+          if (hosted && current.revision > revision.current) {
+            acceptSavedKitchen(current);
+            return;
+          }
           serverDocument.current = current;
           if (current.revision !== revision.current) {
             pauseForConflict(current, true);
@@ -375,7 +415,7 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
       saving.current = false;
       if (success && writes.current.length) setRetry(value => value + 1);
     }
-  }, [cache, ready, kitchenFetch, savedLocation, savedAt, canEditProfile, hosted, pauseForConflict]);
+  }, [acceptSavedKitchen, cache, ready, kitchenFetch, savedLocation, savedAt, canEditProfile, hosted, pauseForConflict]);
 
 
   useEffect(() => {
@@ -436,36 +476,6 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
   const command = useCallback((input: KitchenCommandInput, commandId: string = crypto.randomUUID()): boolean => {
     return dispatch({ ...input, commandId, expectedRevision: revision.current });
   }, [dispatch]);
-
-  const acceptSavedKitchen = useCallback((current: KitchenDocument) => {
-    serverDocument.current = current;
-    const reconnected = !connected.current;
-    connected.current = true;
-    if (current.revision === revision.current) {
-      if (reconnected && !writes.current.length && JSON.stringify(latest.current) === savedJson.current) {
-        setSavePhase("saved");
-        setStatus(`Checked the saved kitchen on reconnect · ${savedAt}`);
-      }
-      return current;
-    }
-    if (writes.current.length || JSON.stringify(latest.current) !== savedJson.current) {
-      cache(latest.current, true);
-      pauseForConflict(current, true);
-      setStatus("Another tab saved changes. Your draft is preserved; choose a version.");
-      return null;
-    }
-    const next = current.state ?? structuredClone(EMPTY_KITCHEN);
-    if (hosted) mergeBase.current = confirmedBase(current);
-    revision.current = current.revision;
-    savedJson.current = JSON.stringify(next);
-    latest.current = next;
-    setSavedSnapshot(savedJson.current);
-    setState(next);
-    cache(next, false);
-    setSavePhase("saved");
-    setStatus(storageAvailable.current ? `Kitchen refreshed from ${savedLocation} · browser backup ready` : `Kitchen refreshed from ${savedLocation} · browser backup unavailable`);
-    return current;
-  }, [cache, hosted, pauseForConflict, savedAt, savedLocation]);
 
   const refreshSavedKitchen = useCallback(async (signal?: AbortSignal): Promise<KitchenDocument | null> => {
     if (!ready || saving.current || paused.current || hasAttemptedKitchenCommand(writes.current)) return null;
@@ -732,7 +742,7 @@ export function useKitchen(fallbackRecipes: Recipe[]) {
   const status = purchaseRecovery?.status === "review" ? "Purchase saved. A newer pantry count needs review."
     : purchaseRecovery?.status === "confirmed" ? "Purchase saved in the shared kitchen." : saveStatus;
   return { state, update, dispatch, command, ready, status, saveState, recoverable: JSON.stringify(state) === browserSnapshot || JSON.stringify(state) === savedSnapshot, getRevision: () => revision.current,
-    purchaseRecovery, dismissPurchaseRecovery,
+    purchaseRecovery, dismissPurchaseRecovery, pendingPurchases,
     // A second review may finish before React renders a newly queued local command.
     isCurrent: (snapshot: KitchenState) => latest.current === snapshot, refreshSavedKitchen, previewEmptyDays, applyEmptyDays, backupAvailable, conflict, resolveConflict, combineConflict, combineAvailable: Boolean(combination.state), combineReason: combination.reason ?? "", retrySave: () => setRetry((value) => value + 1),
     busy: savePhase === "saving" || Boolean(conflict), recoveryCandidates, recoverDraft, discardDraft, restoreBackup: hosted ? restoreSharedBackup : restoreBackup };

@@ -4,7 +4,7 @@ import { createSourceLoader } from "../../tools/testing/load-source.mjs";
 
 const sources = await createSourceLoader({ name: "purchase-recovery" });
 after(sources.dispose);
-const { purchaseInQueue, purchaseRecoveryFor, recoveredPurchase } = await sources.import("app/lib/purchase-recovery.ts");
+const { purchaseInQueue, purchaseRecoveryFor, recoveredPurchase, settledPurchaseDraft } = await sources.import("app/lib/purchase-recovery.ts");
 const { EMPTY_KITCHEN } = await sources.import("app/lib/kitchen-types.ts");
 
 const week = "2026-11-23", at = week + "T12:00:00.000Z";
@@ -48,4 +48,13 @@ test("Undo, corrections to older stock and ambiguous amounts never reuse an old 
     assert.equal(recovered.status, "review");
     assert.equal(recovered.items[0].current, current);
   }
+});
+
+test("only a single attempted purchase matching a saved receipt can be hidden from recovery", () => {
+  const entry = { kind: "command", attempted: true, command };
+  assert.equal(settledPurchaseDraft([entry], state), true);
+  assert.equal(settledPurchaseDraft([entry], EMPTY_KITCHEN), false);
+  assert.equal(settledPurchaseDraft([entry, { kind: "snapshot", state }], state), false);
+  assert.equal(settledPurchaseDraft([{ ...entry, attempted: false }], state), false);
+  assert.equal(settledPurchaseDraft([{ ...entry, command: { ...command, drafts: [{ ...command.drafts[0], measure: "99 g" }] } }], state), false);
 });
