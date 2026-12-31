@@ -346,6 +346,34 @@
 
 .shopping-check-result > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .shopping-check-result button { min-height: 44px; }
+.purchase-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-lg);
+  max-width: 1240px;
+  margin: 0 auto var(--space-lg);
+  padding: var(--space-md);
+  border-inline-start: 3px solid var(--line-dark);
+  background: var(--paper-strong);
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+.purchase-status.is-confirmed { border-color: var(--green); background: var(--green-pale); }
+.purchase-status.is-review { border-color: var(--saffron); background: var(--warning); color: var(--warning-text); }
+.purchase-status-message { flex: 1 1 22rem; min-width: 0; }
+.purchase-status-message h2 { margin: 0; font: 600 1.25rem/1.25 var(--serif); }
+.purchase-status-message p { margin: var(--space-xs) 0 0; }
+.purchase-status-message summary { padding-block: 12px; min-height: 44px; }
+.purchase-status-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-sm); }
+.purchase-status-actions:empty { display: none; }
+.purchase-status-actions button { min-height: 44px; }
+.recorded-amounts { padding: 0; margin-block: var(--space-md); list-style: none; }
+.recorded-amounts li { display: grid; gap: var(--space-xs); border-top: 1px solid var(--line); padding-block: var(--space-sm); }
+.recorded-amounts li:last-child { border-bottom: 1px solid var(--line); }
+.recorded-amounts li > strong { font-size: 1rem; }
+.purchase-count-review { color: var(--ink); overflow-wrap: anywhere; }
+
 .purchase-result { border-block-start: 1px solid var(--line); }
 .purchase-result p { margin-block: var(--space-sm); }
 .purchase-result summary { min-height: 44px; padding-block: 12px; color: var(--green-2); }

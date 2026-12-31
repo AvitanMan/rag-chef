@@ -1,3 +1,4 @@
+import "./household-retry";
 import "./household-restore";
 import "./household-export";
 import { test, expect } from "@playwright/test";

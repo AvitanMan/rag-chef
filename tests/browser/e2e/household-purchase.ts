@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import type { KitchenCommand } from "../../../app/lib/kitchen-commands";
 import type { KitchenCommandResult } from "../../../app/lib/kitchen-command-types";
 import { createPlannedMeal } from "../../../app/lib/kitchen-state";
@@ -8,6 +8,65 @@ import { isKitchenWrite } from "./kitchen-requests";
 import { showPantryBatches } from "./pantry-helpers";
 
 const rice = (page: Page) => page.getByRole("button", { name: "Use rice tonight", exact: true });
+const purchaseStatus = (page: Page) => page.getByRole("region", { name: "Purchase status", exact: true });
+
+async function expectPending(page: Page) {
+  const notice = purchaseStatus(page);
+  await expect(notice.getByRole("heading", { name: "Purchase pending", exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(notice).toContainText(/rice/i);
+  await expect(notice).toContainText("100 g");
+  await expect(page.getByText("Added 100 g of rice to Pantry.", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Added to pantry: rice 100 g", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Purchase confirmed" })).toHaveCount(0);
+  await expect(notice.getByRole("button", { name: /apply|confirm/i })).toHaveCount(0);
+}
+
+async function checkRecoveredStatus(page: Page, stocktake: boolean, info: TestInfo) {
+  const notice = purchaseStatus(page);
+  const heading = stocktake ? "Review pantry count" : "Purchase confirmed";
+  // A locator screenshot would scroll a hidden status into view. Check the
+  // unassisted arrival before interacting with the result or taking pictures.
+  await expect(notice.getByRole("heading", { name: heading, exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(notice).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText(/Unsaved kitchens found/)).toHaveCount(0);
+  await expect(notice).toContainText(/rice/i);
+  await expect(notice).toContainText("100 g");
+  await expect(notice).toContainText(stocktake ? "Now in Pantry 260 g" : "Now in Pantry 300 g");
+  await expect(page.getByRole("button", { name: /^(Retry save|Apply|Confirm pantry additions|Add bought items to pantry)$/i })).toHaveCount(0);
+  await expect(notice.getByRole("button", { name: /apply|confirm/i })).toHaveCount(0);
+  if (stocktake) {
+    const review = notice.getByRole("button", { name: "Review count", exact: true });
+    await expect(review).toBeVisible();
+    await notice.screenshot({ path: info.outputPath("purchase-review.png"), animations: "disabled", scale: "css" });
+    await review.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Review pantry count", exact: true });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText(/rice/i);
+    await expect(dialog).toContainText("Bought 100 g");
+    await expect(dialog).toContainText("Now in Pantry 260 g");
+    await expect(dialog.getByRole("button", { name: /apply|confirm|retry/i })).toHaveCount(0);
+    const close = dialog.getByRole("button", { name: "Close review", exact: true });
+    await expect(close).toBeInViewport({ ratio: 1 });
+    await expect(close).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
+    await page.screenshot({ path: info.outputPath("purchase-dialog.png"), animations: "disabled", scale: "css" });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(review).toBeFocused();
+    await expect(review).toBeInViewport({ ratio: 1 });
+    await review.press("Enter");
+    await close.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(review).toBeFocused();
+  } else {
+    await notice.screenshot({ path: info.outputPath("purchase-confirmed.png"), animations: "disabled", scale: "css" });
+  }
+  await notice.getByRole("button", { name: "Dismiss purchase status", exact: true }).press("Enter");
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(page.getByRole("heading", { level: 1 })).toBeInViewport({ ratio: 1 });
+}
 
 async function countPurchasedBatch(member: Page, id: string) {
   await showPantryBatches(member);
@@ -57,17 +116,30 @@ test.describe("shared purchase recovery", () => {
 
       // Let Kitchen commit first. The shopper never receives this first receipt.
       const attempts: KitchenCommand[] = [], receipts: KitchenCommandResult[] = [];
+      const drop = Promise.withResolvers<void>();
       await page.route("**/api/kitchen**", async route => {
         if (!isKitchenWrite(route.request())) return route.continue();
         attempts.push(route.request().postDataJSON());
         const response = await route.fetch();
         expect(response.status()).toBe(200);
         receipts.push(await response.json());
-        if (attempts.length === 1) return route.abort("failed");
+        if (attempts.length === 1) {
+          await drop.promise;
+          return route.abort("failed");
+        }
         return route.fulfill({ response });
       });
-      await page.getByRole("button", { name: "Confirm pantry additions" }).click();
+      try {
+        await page.getByRole("button", { name: "Confirm pantry additions" }).click();
+        await expect.poll(() => receipts.length).toBe(1);
+        await expectPending(page);
+      } finally { drop.resolve(); }
       await expect(page.locator(".save-indicator")).toHaveText("Offline");
+      await expectPending(page);
+      await expect(purchaseStatus(page).getByRole("button", { name: "Retry save", exact: true })).toBeEnabled();
+      await expect(page.getByRole("button", { name: "Retry save", exact: true })).toHaveCount(1);
+      await expect(purchaseStatus(page)).toBeInViewport({ ratio: 1 });
+      await purchaseStatus(page).screenshot({ path: info.outputPath("purchase-pending.png"), animations: "disabled", scale: "css" });
       expect(attempts).toHaveLength(1);
       expect(attempts[0]).toMatchObject({ type: "RecordPurchase", expectedRevision: checked.revision,
         drafts: [{ name: "rice", measure: "100 g" }] });
@@ -91,8 +163,9 @@ test.describe("shared purchase recovery", () => {
       await page.reload();
       const status = page.locator(".save-indicator");
       await expect(status).toHaveText("Saved");
-      await expect.soft(status).toHaveAttribute("title", stocktake
+      await expect(status).toHaveAttribute("title", stocktake
         ? "Purchase saved. A newer pantry count needs review." : "Purchase saved in the shared kitchen.");
+      await checkRecoveredStatus(page, stocktake, info);
       await member.reload();
       for (const viewer of [page, member]) {
         await navigate(viewer, "Pantry");
@@ -100,6 +173,12 @@ test.describe("shared purchase recovery", () => {
         await expect(viewer.locator(".save-indicator")).toHaveText("Saved");
         expect(await document(viewer.request)).toEqual(latest);
       }
+      await expect(purchaseStatus(member)).toHaveCount(0);
+      // A new page lifetime must not offer the settled purchase as a draft.
+      await page.reload();
+      await expect(status).toHaveText("Saved");
+      await expect(purchaseStatus(page)).toHaveCount(0);
+      await expect(page.getByText(/Unsaved kitchens found/)).toHaveCount(0);
       expect(attempts).toHaveLength(2);
       expect(attempts[1]).toEqual(attempts[0]);
       expect(receipts[1]).toEqual({ ...receipts[0], replayed: true });
@@ -107,6 +186,7 @@ test.describe("shared purchase recovery", () => {
       await pantry(outsider);
       await expect(outsider.getByRole("button", { name: "Use beans tonight" })).toBeVisible();
       await expect(rice(outsider)).toHaveCount(0);
+      await expect(purchaseStatus(outsider)).toHaveCount(0);
       expect(await document(otherContext.request)).toEqual(unrelated);
     } finally {
       await memberContext.close();

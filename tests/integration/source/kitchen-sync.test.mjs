@@ -480,6 +480,48 @@ test("mount effect cleanup and replay preserve the original pending draft and at
   assert.equal(reopened.calls.filter(({ options }) => options.method === "POST").length, 1);
 });
 
+test("after a purchase replay and failed refresh, retry accepts the newer count without offering an overwrite", async () => {
+  const { createPlannedMeal } = await sources.import("app/lib/kitchen-state.ts");
+  const { setShoppingItemBought, shoppingForWeek } = await sources.import("app/lib/shopping-purchases.ts");
+  const week = "2026-11-23";
+  const meal = createPlannedMeal(week, { id: "rice", title: "Rice", image: null, category: "Dinner", cuisine: "", tags: [],
+    ingredients: [{ name: "rice", measure: "300 g" }], instructions: ["Cook."],
+    source: { name: "Synthetic", url: "https://example.test/" }, sourceUrl: "https://example.test/" });
+  const base = { ...state(), meals: { [week]: meal }, pantry: [{ id: "stock", name: "rice", measure: "200 g" }] };
+  const [{ key }] = shoppingForWeek(base, week, week);
+  const before = setShoppingItemBought(base, key, true, "checked");
+  const h = await setup({ hosted: true, fetch: () => Response.json(document(1, before)) });
+  assert.equal(h.result.command({ type: "RecordPurchase", week, today: week, occurredAt: week + "T12:00:00.000Z",
+    drafts: [{ key, cycleId: "checked", name: "rice", measure: "100 g", pantryId: "new-rice" }] }, "buy"), true);
+  await h.pump();
+  assert.equal(h.result.pendingPurchases.has("buy"), true);
+  let receipt;
+  h.respond((_url, options) => {
+    if (options.method === "POST") {
+      const after = applyKitchenCommand(before, JSON.parse(options.body), { revision: 1 });
+      if (receipt) return Response.json(receipt);
+      receipt = { applied: true, replayed: true, commandId: "buy", document: document(2, after) };
+    }
+    throw new TypeError("Network interrupted");
+  });
+  await h.tick();
+  h.result.retrySave(); await h.pump(); await h.tick();
+  assert.equal(h.result.saveState, "offline");
+  assert.equal(h.result.purchaseRecovery.replayed, true);
+  assert.equal(h.result.purchaseRecovery.status, "pending");
+  assert.equal(h.result.pendingPurchases.size, 0);
+  const saved = receipt.document.state;
+  const newer = { ...saved, pantry: [saved.pantry[0], { ...saved.pantry[1], measure: "60 g" }] };
+  h.respond(() => Response.json(document(3, newer)));
+  h.result.retrySave(); await h.pump(); await h.tick();
+  assert.equal(h.result.saveState, "saved");
+  assert.equal(h.result.conflict, null);
+  assert.equal(h.result.purchaseRecovery.status, "review");
+  assert.equal(h.result.purchaseRecovery.items[0].current, "260 g");
+  assert.deepEqual(h.result.state, newer);
+  assert.deepEqual(h.calls.filter(({ options }) => options.method).map(({ options }) => options.method), ["POST", "POST"]);
+});
+
 test("an edit accepted while confirming a replay remains a draft when the refresh discovers another write", async () => {
   const h = await setup(); let receipt, finishRefresh;
   h.respond((_url, options) => {

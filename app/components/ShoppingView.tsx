@@ -47,8 +47,9 @@ export type ShoppingReview = {
   rowIndex: number;
 };
 
-export function DurableShoppingView({ items, today, checked, cycles, purchases, command, hasPlan, goPlan, meals, review, setReview, week, purchaseAction, confirmedPurchase, purchaseHistory, dinnerContext, dinnerHeadingRef, identifyBatch }: {
+export function DurableShoppingView({ items, today, checked, cycles, purchases, pendingPurchases, command, hasPlan, goPlan, meals, review, setReview, week, purchaseAction, confirmedPurchase, purchaseHistory, dinnerContext, dinnerHeadingRef, identifyBatch }: {
   items: ShoppingItem[]; today: string; checked: Record<string, boolean>; cycles?: KitchenState["shoppingCycles"]; purchases?: KitchenState["shoppingPurchases"];
+  pendingPurchases?: ReadonlySet<string>;
   command: KitchenCommandSender; hasPlan: boolean; goPlan: () => void; week: string; purchaseAction?: ReactNode; purchaseHistory?: ReactNode;
   meals: KitchenState["meals"]; review: ShoppingReview | null; setReview: (review: ShoppingReview | null) => void;
   confirmedPurchase?: ShoppingPurchase;
@@ -128,6 +129,7 @@ export function DurableShoppingView({ items, today, checked, cycles, purchases, 
   }
   const renderItem = (item: ShoppingItem) => {
     const purchase = purchases?.find((purchase) => purchase.items.some((entry) => entry.key === item.key && entry.cycleId === cycles?.[item.key]));
+    const pending = purchase && pendingPurchases?.has(purchase.id);
     const batch = purchase?.items.find((entry) => entry.key === item.key && entry.cycleId === cycles?.[item.key]);
     const beginPurchase = (bought: boolean) => {
       if (!purchase || !batch) return;
@@ -172,7 +174,8 @@ export function DurableShoppingView({ items, today, checked, cycles, purchases, 
             <button className="text-button" key={source.date} data-review-meal={source.mealId} aria-label={`Review ${item.name} for ${dateLabel(source.date)}`}
               onClick={() => openReview(item, source)}>Review {dateLabel(source.date)}</button>)}</div></>}
           <details className="calculation-details"><summary>See calculation</summary><small>Plan: {item.requiredMeasure}{item.pantryMeasure ? `. Pantry: ${item.pantryMeasure}` : ""}</small>{item.notes.map((note, index) => <small key={index}>{note}</small>)}<small>For: {item.recipeTitles.join(", ")}</small></details>
-          {isBought(item) && batch && <>
+          {isBought(item) && pending && <small>Purchase pending. Wait for confirmation before buying again.</small>}
+          {isBought(item) && batch && !pending && <>
             <small>Already added to pantry. Another purchase creates a separate batch after review.</small>
             <div className="shopping-repeat-actions">
               <button className="text-button" aria-label={`Need to buy again ${item.name}`} onClick={() => beginPurchase(false)}>Need to buy again</button>

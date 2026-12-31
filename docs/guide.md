@@ -833,6 +833,19 @@ the remaining 150 g. Use **Back to dinner** to return to that meal or **Whole we
 to review purchases across all dinners, uncheck all items, or undo a pantry
 addition from its receipt.
 
+In a shared kitchen, **Purchase pending** means this device is still waiting for
+confirmation. If the connection drops, reconnect and choose **Retry save**.
+This checks the original purchase, so leave the item checked and avoid adding
+it again. If the receipt has arrived but the latest count is unavailable,
+choose **Check again**.
+
+After a retry, **Purchase confirmed** shows the amount bought and the current
+total when units are compatible. **Review pantry count** means the recorded
+stock changed after the purchase. For example, buying 100 g of rice with 200 g
+on hand gives 300 g. If another member corrects the new batch to 60 g,
+**Review count** shows the original 100 g purchase and the current 260 g total.
+Closing the review keeps that total. Use Pantry to inspect individual batches.
+
 If you buy rice, confirm it in Pantry, and cook it all, saving another dinner
 that needs rice puts the new shortage in **To buy**. This also applies when you
 choose **Apply dinners** in Fill empty days or apply a dinner suggestion in Plan

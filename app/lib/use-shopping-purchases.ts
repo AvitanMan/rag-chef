@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
+import type { PurchaseRecovery } from "./purchase-recovery";
 import type { KitchenCommandSender } from "./kitchen-commands";
 import { shoppingMealFor, type ShoppingDinner } from "./kitchen-navigation";
 import type { KitchenState, PlannedMeal } from "./kitchen-types";
@@ -8,7 +9,13 @@ import { checkBeforeBuying } from "./shopping-export";
 import { purchasePreviewProblem, shoppingForWeek, unappliedBoughtItems, type PurchaseDraft } from "./shopping-purchases";
 
 interface ShoppingPurchasesOptions {
-  kitchen: { state: KitchenState; command: KitchenCommandSender; ready: boolean };
+  kitchen: {
+    state: KitchenState;
+    command: KitchenCommandSender;
+    ready: boolean;
+    pendingPurchases: ReadonlySet<string>;
+    purchaseRecovery: PurchaseRecovery | null;
+  };
   week: string;
   today: string;
   active: boolean;
@@ -35,9 +42,18 @@ export function useShoppingPurchases({ kitchen, week, today, active }: ShoppingP
     ? shoppingItems.filter(item => item.mealDates.includes(shoppingMeal.date)) : shoppingItems;
   const boughtForReview = active ? unappliedBoughtItems(kitchen.state, visibleShoppingItems) : [];
   const weekPurchases = (kitchen.state.shoppingPurchases ?? []).filter((purchase) => purchase.week === week);
-  const confirmedPurchase = confirmedPurchaseBatchId
+  const candidate = confirmedPurchaseBatchId
     ? weekPurchases.find(purchase => purchase.items.some(item => item.pantry.id === confirmedPurchaseBatchId))
     : undefined;
+
+  const recovery = kitchen.purchaseRecovery;
+  // A retry has its own outcome. Retire its initial optimistic confirmation
+  // so a later edit cannot put that notice back or steal focus.
+  if (candidate && candidate.id === recovery?.commandId && recovery.status !== "pending") {
+    setConfirmedPurchaseBatchId(null);
+  }
+  const confirmedPurchase = candidate && !kitchen.pendingPurchases.has(candidate.id) && candidate.id !== recovery?.commandId
+    ? candidate : undefined;
 
   const restoreShopping = useCallback((dinner: ShoppingDinner | null) => {
     setPurchaseItems(null);
@@ -76,7 +92,7 @@ export function useShoppingPurchases({ kitchen, week, today, active }: ShoppingP
 
   return {
     shoppingDinner, shoppingMeal, openForMeal, restoreShopping, setScope, shoppingCount, shoppingBadge,
-    visibleShoppingItems, weekPurchases, confirmedPurchase, reviewCount: boughtForReview.length,
+    visibleShoppingItems, weekPurchases: weekPurchases.filter(purchase => !kitchen.pendingPurchases.has(purchase.id)), confirmedPurchase, reviewCount: boughtForReview.length,
     purchaseItems, beginPreview, closePreview: () => setPurchaseItems(null), confirmPurchases,
   };
 }
