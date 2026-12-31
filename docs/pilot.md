@@ -59,3 +59,17 @@ These two independent examples contribute **no household evidence**.
   waiting for one Chef reply. Score 0/1 independent, 1/1 abandoned wait.
   Purchases and completion were never reached. REVISE and retest finding the
   shortage while Chef is unavailable, then follow through serving and saving.
+
+## v0.9.0 small pilot decision
+
+**HOLD.** No voluntary household observations were available for review.
+Coverage is 0 of 3 planned dinners. All three observations are missing.
+There are zero documented eligible starts, including any abandoned attempts.
+The number of actual starts outside the submitted evidence is unknown.
+
+Independent or assisted completion, unexpected purchases, abandoned waits,
+wrong-step instructions and accidental changes are all unobserved. No rates
+can be estimated. No first failed decision or targeted retest can be identified.
+The next step is to observe the first stock and shopping decision with consent
+and follow all three dinners through completion or stopping. Apply the same
+rubric before expanding the release.
