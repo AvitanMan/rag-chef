@@ -868,6 +868,16 @@ dinner can deduct confirmed stock; **Undo cooked** restores that deduction.
 Saved meals retain independent recipe snapshots, so catalog updates do not
 silently rewrite existing dinners or historical quantities.
 
+On an uncooked dinner, choose **Compare with catalog** beside **Recipe details**.
+The comparison shows changes in ingredients, yield, methods and directions,
+with original source credits. Check **Weekly Shopping** for the effect after
+pantry stock and other dinners. A recipe can use more rice without changing
+the shopping list when you already have enough. **Keep saved recipe** returns
+to the dinner without changing the kitchen. Open **Recipe details** to see
+the directions you saved.
+
+[See an example with enough rice in Pantry](images/recipe-comparison.png) · Synthetic dinner
+
 Cooking mode shows the same final amounts and overrides as the dinner details.
 The eight Everyday originals use portion-aware directions, including in saved
 dinners and resumed cooks that contain the previous bundled method. Imported

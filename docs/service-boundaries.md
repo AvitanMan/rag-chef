@@ -97,6 +97,14 @@ For **Fill empty days**, Kitchen recomputes the reviewed selection from the
 current kitchen and approved catalog. Apply checks the catalog revision in the
 same transaction that records the command receipt and saves the dinners.
 
+For **Compare with catalog**, the gateway passes the saved dinner’s date and
+ID, the expected kitchen revision and the browser time zone to Kitchen.
+`POST /api/kitchen/recipe-update/preview` reads the recipe ID from that
+dinner. Catalog checks household scope and current display, indexing and
+cache permissions. Kitchen returns no comparison for unavailable records.
+The preview calculates the weekly change without writing a receipt or
+changing the kitchen.
+
 ## Command API and retries
 
 Send a JSON `KitchenCommand` directly to `POST /api/kitchen/commands`, for example:

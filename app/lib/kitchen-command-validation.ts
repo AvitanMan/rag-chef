@@ -1,5 +1,6 @@
 import type { FillEmptyDaysApplyRequest, FillEmptyDaysPreviewRequest, FillEmptyDaysReview } from "./fill-empty-days-contract";
 import type { KitchenCommand } from "./kitchen-commands";
+import type { RecipeUpdatePreviewRequest } from "./recipe-update-contract";
 import { EMPTY_KITCHEN, isChickpeaForm } from "./kitchen-types";
 import { KitchenValidationError, MAX_KITCHEN_BODY_BYTES, measureInputProblem, pantryLocationInputProblem, validateCitrusChoice, validateCookingProfile, validateKitchenState } from "./kitchen-validation";
 
@@ -159,15 +160,28 @@ export function parseKitchenCommand(value: unknown): KitchenCommand {
 }
 
 const previewFields = ["week", "seed", "preferReviewedMains", "expectedRevision"];
-export function checkPlanningScope(entry: Entry) {
-  date(entry.week);
-  if (new Date(entry.week + "T12:00:00Z").getUTCDay() !== 1 || entry.week > "9999-12-25") invalid("Choose a week starting on Monday.");
+function checkReviewScope(entry: Entry) {
   if (typeof entry.expectedRevision !== "number" || !Number.isSafeInteger(entry.expectedRevision) || entry.expectedRevision < 0 || entry.expectedRevision >= Number.MAX_SAFE_INTEGER) invalid("Invalid kitchen revision.");
   if (Object.hasOwn(entry, "timezone")) {
     text(entry.timezone, 100);
     try { new Intl.DateTimeFormat("en", { timeZone: entry.timezone }); }
     catch { invalid("Invalid planning timezone."); }
   }
+}
+
+export function checkPlanningScope(entry: Entry) {
+  date(entry.week);
+  if (new Date(entry.week + "T12:00:00Z").getUTCDay() !== 1 || entry.week > "9999-12-25") invalid("Choose a week starting on Monday.");
+  checkReviewScope(entry);
+}
+
+export function parseRecipeUpdatePreview(value: unknown): RecipeUpdatePreviewRequest {
+  const entry = object(value);
+  fields(entry, ["date", "expectedMealId", "expectedRevision"], ["timezone"]);
+  date(entry.date);
+  id(entry.expectedMealId);
+  checkReviewScope(entry);
+  return entry as unknown as RecipeUpdatePreviewRequest;
 }
 
 function checkPlanOptions(entry: Entry) {

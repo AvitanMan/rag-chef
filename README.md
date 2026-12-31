@@ -32,6 +32,9 @@ changes only the catalog. Starter setup runs in the background and shows progres
 until the recipes are ready. The larger third-party evaluation corpus is never
 loaded as application data.
 
+[Follow the first-dinner walkthrough](docs/first-dinner.md) to plan Spinach
+Tomato Pasta for two and check the 60 g spinach shortage on both shopping views.
+
 For an existing collection, open **Recipes → Everyday dinners → Add everyday dinners**.
 The new collection covers pasta, chicken, rice, eggs and potatoes, with complete
 preparation steps. These are original recipes awaiting cooking trials; total times

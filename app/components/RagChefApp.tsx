@@ -685,7 +685,7 @@ export default function RagChefApp() {
           {showChosenDinner && chosenDinner ? <div className="dinner-spread">
             {planningNotice && <p role="status">{planningNotice}</p>}
             <ChosenDinner key={chosenDinner.id} meal={chosenDinner} today={today} readiness={chosenReadiness} heading={chosenDinnerHeading}
-              confirmedKitchen={kitchen.saveState === "saved" ? kitchen.state : null}
+              revision={kitchen.getRevision()} confirmedKitchen={kitchen.saveState === "saved" ? kitchen.state : null}
               focusOnMount={!cookingSession || Boolean(selectionDate || chefOrigin)}
               eligibility={chosenDinner.recipe ? eligibilityFor(chosenDinner.recipe) : undefined}
               saveCitrus={(review, count) => kitchen.command({ type: "SetDinnerCitrusChoice", date: chosenDinner.date, expectedMealId: chosenDinner.id, fruit: review.fruit, basis: review.basis, count, today })}
