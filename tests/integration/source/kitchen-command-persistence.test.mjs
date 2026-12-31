@@ -291,6 +291,64 @@ test("semantic no-op retries retain their original document after later stock ch
   assert.deepEqual(await saved(), changed);
 });
 
+for (const edit of ["none", "other ingredient", "rice stocktake"]) test(`hosted purchase replay after reload preserves the current count (${edit})`, async () => {
+  seedHosted();
+  const owner = { user: "owner" }, member = { user: "member" };
+  const context = await app.household.requireHousehold(request(add(), owner));
+  const { createPlannedMeal } = await app.sources.import("app/lib/kitchen-state.ts");
+  const { setShoppingItemBought, shoppingForWeek } = await app.sources.import("app/lib/shopping-purchases.ts");
+  const { parseCachedKitchen } = await app.sources.import("app/lib/kitchen-recovery.ts");
+  const { appendKitchenCommand, prepareKitchenWrite, projectKitchenWrites } = await app.sources.import("app/lib/kitchen-write-queue.ts");
+  const { purchaseInQueue, purchaseRecoveryFor, recoveredPurchase } = await app.sources.import("app/lib/purchase-recovery.ts");
+  const today = "2026-11-23";
+  const rice = createPlannedMeal(today, { id: "rice", title: "Rice Bowl", image: null, category: "Dinner", cuisine: "", tags: [],
+    ingredients: [{ name: "rice", measure: "300 g" }], instructions: ["Cook the rice."],
+    source: { name: "Synthetic", url: "https://example.test/rice" }, sourceUrl: "https://example.test/rice" });
+  const state = { ...baseState(), meals: { [today]: rice }, pantry: [{ id: "initial", name: "rice", measure: "200 g" }] };
+  const [{ key }] = shoppingForWeek(state, today, today);
+  const initial = await app.service.kitchenService.save(0, setShoppingItemBought(state, key, true, "check"), context);
+  const command = { type: "RecordPurchase", commandId: "purchase", expectedRevision: initial.revision,
+    today, week: today, occurredAt: today + "T12:00:00.000Z",
+    drafts: [{ key, cycleId: "check", name: "rice", measure: "100 g", pantryId: "new-rice" }] };
+  const queue = appendKitchenCommand([], command);
+  const draft = JSON.stringify({ dirty: true, revision: initial.revision, state: projectKitchenWrites(initial, queue, true),
+    writeQueue: { version: 1, writes: [prepareKitchenWrite(queue[0], initial.revision)] } });
+  // Commit without passing the response to the client. A member may edit the kitchen before it reconnects.
+  assert.equal((await post(command, owner)).status, 200);
+  const committed = await saved(app, context);
+  assert.equal(committed.revision, initial.revision + 1);
+  assert.deepEqual(committed.state.pantry.map(stock => stock.measure), ["200 g", "100 g"]);
+  if (edit === "rice stocktake") {
+    const snapshot = committed.state.pantry[1];
+    const corrected = await post({ type: "ReplacePantryBatch", expectedRevision: committed.revision, commandId: "stocktake",
+      snapshot, replacement: { ...snapshot, measure: "60 g" } }, member);
+    assert.equal(corrected.body.applied, true);
+  } else if (edit === "other ingredient") {
+    const beans = await post(add("beans", committed.revision, { batches: [{ id: "beans", name: "beans", measure: "1 kg" }] }), member);
+    assert.equal(beans.body.applied, true);
+  }
+
+  const current = await saved(app, context);
+  const writes = parseCachedKitchen(draft).writeQueue.writes;
+  const pending = purchaseInQueue(writes);
+  const expected = { commandId: "purchase", status: "pending", replayed: false, items: [{ name: "rice", measure: "100 g", current: null }] };
+  assert.deepEqual(purchaseRecoveryFor(pending, current.state), expected);
+  const retry = prepareKitchenWrite(writes[0], current.revision).command;
+  assert.deepEqual(retry, command);
+  const { body } = await post(retry, owner);
+  assert.deepEqual(body, { commandId: "purchase", applied: true, replayed: true, document: committed });
+  const receipt = recoveredPurchase(retry, body, true);
+  assert.deepEqual(purchaseRecoveryFor(receipt, null), { ...expected, replayed: true });
+  const corrected = edit === "rice stocktake";
+  assert.deepEqual(purchaseRecoveryFor(receipt, current.state), {
+    commandId: "purchase", replayed: true, status: corrected ? "review" : "confirmed",
+    items: [{ name: "rice", measure: "100 g", current: corrected ? "260 g" : "300 g" }],
+  });
+  assert.equal(current.state.shoppingPurchases.length, 1);
+  assert.equal(database.prepare("SELECT COUNT(*) AS n FROM kitchen_command_receipt WHERE command_id='purchase'").get().n, 1);
+  assert.deepEqual(await saved(app, context), current);
+});
+
 test("hosted receipts are scoped to actor and household and cannot bypass membership revocation", async () => {
   seedHosted();
   const owner = await post(add("same-id"), { user: "owner" }); assert.equal(owner.status, 200);

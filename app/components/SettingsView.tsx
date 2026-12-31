@@ -1,10 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { KitchenBackupPanel, type BackupProps } from "./KitchenBackupPanel";
 import { useAppSession } from "../lib/app-session";
-import { parseKitchenBackup } from "../lib/kitchen-backup";
-import { compareKitchens } from "../lib/kitchen-recovery";
-import type { CookingProfile, KitchenState } from "../lib/kitchen-types";
+import type { CookingProfile } from "../lib/kitchen-types";
 import type { Recipe } from "../lib/recipe-types";
 import type { AISettings } from "../lib/use-chef-connection";
 import { HouseholdSettings } from "./HouseholdSettings";
@@ -20,13 +18,9 @@ export function SettingsView({
   connectionStatus,
   connectionDetails,
   testConnection,
-  exportBackup,
-  backupExportError,
-  restoreBackup,
-  canRestore,
-  currentKitchen,
   sources,
-}: {
+  ...backup
+}: Omit<BackupProps, "profile"> & {
   profile: CookingProfile;
   setProfile: (profile: CookingProfile) => void;
   settings: AISettings;
@@ -34,37 +28,11 @@ export function SettingsView({
   connectionStatus: string;
   connectionDetails: string[];
   testConnection: () => void;
-  exportBackup: () => void;
-  backupExportError: string;
-  restoreBackup: (state: KitchenState) => boolean;
-  canRestore: boolean;
-  currentKitchen: KitchenState;
   sources: Recipe["source"][];
 }) {
   const { session } = useAppSession();
   const hosted = session.mode === "hosted";
   const canEditProfile = !hosted || session.household?.role === "owner";
-  const [restorePreview, setRestorePreview] = useState<ReturnType<typeof parseKitchenBackup> | null>(null);
-  const [restoreError, setRestoreError] = useState("");
-  const [reviewedProfile, setReviewedProfile] = useState("");
-  const backupRead = useRef(0);
-  useEffect(() => () => { ++backupRead.current; }, []);
-  const restoreProfile = canEditProfile ? restorePreview?.state.cookingProfile ?? profile : profile;
-  const restoreProfileKey = JSON.stringify([restorePreview, restoreProfile]);
-  async function readBackup(file: File | undefined) {
-    const readId = ++backupRead.current;
-    setRestorePreview(null);
-    setRestoreError("");
-    setReviewedProfile("");
-    if (!file) return;
-    try {
-      if (file.size > 2_000_000) throw new Error("This backup exceeds the 2 MB kitchen limit.");
-      const preview = parseKitchenBackup(await file.text());
-      if (readId === backupRead.current) setRestorePreview(preview);
-    } catch (error) {
-      if (readId === backupRead.current) setRestoreError(error instanceof Error ? error.message : "This backup could not be read.");
-    }
-  }
   return (
     <div className="settings-grid">
       <section className="panel settings-panel wide-panel" id="kitchen-preferences">
@@ -83,34 +51,7 @@ export function SettingsView({
       </section>
 
       {hosted && <HouseholdSettings />}
-      <section className="panel settings-panel wide-panel">
-        <h2>Kitchen backup</h2><p>Plans, pantry amounts, personal recipe amounts, favorites, and cooking preferences save automatically {hosted ? "in your shared kitchen" : "on this Mac"}.</p>
-        <button className="secondary-button" onClick={exportBackup}>Export backup</button>
-        {backupExportError && <p role="alert">{backupExportError}</p>}
-        <label className="backup-upload">Restore backup<input type="file" accept="application/json,.json" aria-label="Restore backup file" onChange={(event) => { void readBackup(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /></label>
-        <p className="quantity-note">Restore replaces this kitchen. A recovery copy is preserved first. Recipe catalog and AI settings are separate.</p>
-        {restoreError && <p role="alert">{restoreError}</p>}
-        {restorePreview && <section className="restore-preview" role="region" aria-label="Backup preview">
-          <h3>Review this backup</h3><p>Exported {new Date(restorePreview.exportedAt).toLocaleString()}</p>
-          <p>Backup: {restorePreview.state.pantry.length} pantry rows, {Object.keys(restorePreview.state.meals).length} dinners, {restorePreview.state.favoriteRecipeIds?.length ?? 0} favorites, {Object.keys(restorePreview.state.personalRecipeAmounts ?? {}).length} personal amount sets</p>
-          <p>Current kitchen: {currentKitchen.pantry.length} pantry rows, {Object.keys(currentKitchen.meals).length} dinners, {currentKitchen.favoriteRecipeIds?.length ?? 0} favorites, {Object.keys(currentKitchen.personalRecipeAmounts ?? {}).length} personal amount sets</p>
-          <p>{compareKitchens(currentKitchen, restorePreview.state).personalAmountsChanged} personal amount sets changed. Older backups without personal amounts restore an empty set.</p>
-          <p>{compareKitchens(currentKitchen, restorePreview.state).shoppingCyclesChanged} purchase cycles and {compareKitchens(currentKitchen, restorePreview.state).shoppingPurchasesChanged} purchase receipts changed. These records control repeat purchases and purchase undo.</p>
-          <p>Amounts, favorites, cooked records, shopping checks, and purchase history will be replaced with the backup’s values.</p>
-          <h4>Cooking preferences after restore</h4>
-          {!canEditProfile && <p role="status">Your household’s current cooking preferences will be kept. Only the kitchen owner can restore different preferences.</p>}
-          {!restorePreview.state.cookingProfile && <p role="status">This older backup has no cooking preferences. Your current preferences will be kept. Review them before restoring.</p>}
-          <p>Allergies: {restoreProfile.allergies.join(", ") || "None entered"}. Diet: {restoreProfile.diet}. Equipment: {restoreProfile.equipment.join(", ") || "None selected"}.</p>
-          <p>Dislikes: {restoreProfile.dislikes.join(", ") || "None entered"}. Skill: {restoreProfile.skillLevel}. Budget: {restoreProfile.budget}.</p>
-          <label><input type="checkbox" checked={reviewedProfile === restoreProfileKey} onChange={event => setReviewedProfile(event.target.checked ? restoreProfileKey : "")} />I reviewed the cooking preferences, including allergies and equipment.</label>
-          <div className="modal-actions"><button className="secondary-button" onClick={() => { ++backupRead.current; setRestorePreview(null); setReviewedProfile(""); }}>Cancel restore</button>
-            <button className="primary-button" disabled={!canRestore || reviewedProfile !== restoreProfileKey} onClick={() => {
-              if (restoreBackup({ ...restorePreview.state, cookingProfile: restoreProfile })) { setRestorePreview(null); setRestoreError(""); }
-              else setRestoreError("Restore could not start. Finish any save or conflict and check browser storage before retrying.");
-            }}>Replace kitchen with backup</button>
-          </div>
-        </section>}
-      </section>
+      <KitchenBackupPanel {...backup} profile={profile} />
 
       {hosted ? <section className="panel settings-panel"><h2>Chef in your shared kitchen</h2><p>Browse recipes, plan dinners, and manage pantry and shopping together. Chef can use saved recipe and kitchen facts. AI model connections are not enabled for shared kitchens yet.</p></section> : <section className="panel settings-panel">
         <div className="section-heading"><div><h2>AI settings</h2><p>Choose where Chef answers are generated. Recipe search stays local.</p></div></div>

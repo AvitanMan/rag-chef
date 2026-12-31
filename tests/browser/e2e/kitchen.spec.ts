@@ -146,7 +146,7 @@ test("backup restore previews changes and rejects invalid files without changing
   const restored = { ...emptyState(), pantry: [{ id: "restored-rice", name: "rice", measure: "300 g" }] };
   await file.setInputFiles({ name: "kitchen.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ backupVersion: 1, exportedAt: "2026-10-22T09:00:00.000Z", state: restored })) });
   const preview = section.getByRole("region", { name: "Backup preview" });
-  await expect(preview).toContainText("1 pantry rows");
+  await expect(preview).toContainText("Backup: 1 pantry row,");
   await expect(error).toHaveCount(0);
   expect(await readKitchen(request)).toEqual(before);
   await expect(preview).toContainText("This older backup has no cooking preferences");

@@ -128,7 +128,12 @@ pnpm test:e2e --grep 'pantry|stocktake'
 
 The hosted runners create disposable migrated databases and signed test sessions.
 They cover authentication, separate households, membership removal, owner/member
-permissions, invitations, browser account changes, and pantry workflows. Source
+permissions, invitations, browser account changes, backup authorization,
+revision-bound restores and purchase recovery after a dropped response.
+To replay the recovery cases with synthetic stock, run
+`pnpm test:hosted -g 'household export|household restore|shared purchase recovery'`.
+The export tests parse downloads in the test process and delete them.
+The purchase tests let the server commit before interrupting the response. Source
 tests also cover atomic authorization races and preservation of local state.
 These checks do not exercise real Google OAuth or establish production readiness.
 Real OAuth callback/cookie behavior and deployment configuration must be verified

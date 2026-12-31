@@ -19,6 +19,7 @@ export type SessionContext = {
   storageKey: (key: string) => string;
   fetch: typeof kitchenFetch;
   refreshSession: () => Promise<void>;
+  revalidateBackup: () => Promise<boolean>;
   signOut: () => Promise<void>;
 };
 
@@ -29,6 +30,7 @@ const localContext: SessionContext = {
   storageKey: key => key,
   fetch: kitchenFetch,
   refreshSession: async () => {},
+  revalidateBackup: async () => true,
   signOut: async () => {},
 };
 export const AppSessionContext = createContext(localContext);
