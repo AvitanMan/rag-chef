@@ -1,7 +1,7 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { createPlannedMeal } from "../../../app/lib/kitchen-state";
 import type { Recipe } from "../../../app/lib/recipe-types";
-import { saved } from "./pending-kitchen-outbox";
+import { readAfterSave, saved } from "./pending-kitchen-outbox";
 
 function contrast(foreground: string, background: string, opacity = 1) {
   function channels(color: string) {
@@ -355,3 +355,108 @@ for (const theme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("keyboard dinner without a model validates purchases, deducts exact stock and supports Undo", async ({ page, request }, info) => {
+  await page.clock.setFixedTime(new Date("2026-10-22T12:00:00+03:00"));
+  const model = process.env.RAG_CHEF_TEST_MODEL_URL + "/__test/control";
+  expect(new URL(model).hostname).toBe("127.0.0.1");
+  const { revision } = await saved(request);
+  const state = { schemaVersion: 2, migratedLegacy: true, meals: {}, pantry: [], shoppingChecked: {} };
+  expect((await request.put("/api/kitchen", { data: { revision, state } })).ok()).toBeTruthy();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const nav = (name: RegExp) => page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name });
+  async function reach(control: Locator) {
+    await tabTo(control);
+    await expect(control).toBeFocused();
+    await expect.poll(() => control.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return el.matches(":focus-visible") && box.left >= 0 && box.right <= innerWidth
+        && document.documentElement.scrollWidth <= innerWidth
+        && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }), { message: `Visible keyboard focus on ${control}` }).toBe(true);
+  }
+  async function press(control: Locator, key = "Enter") {
+    await reach(control);
+    await page.keyboard.press(key);
+  }
+  expect((await request.post(model, { data: { unavailable: true, resetCalls: true } })).ok()).toBeTruthy();
+  try {
+    await page.goto("/");
+    await expect(page.locator(".save-indicator")).toHaveText("Saved");
+    await press(nav(/^Pantry/));
+    const add = page.locator("details.pantry-add-disclosure");
+    await expect(add).toBeVisible();
+    if (await add.getAttribute("open") === null) await press(add.locator("summary"));
+    await reach(page.getByRole("textbox", { name: "New pantry ingredient" }));
+    await page.keyboard.type("2 tomato");
+    await press(button("Add to pantry"));
+    await press(button("Confirm ingredients"));
+    const stocked = await readAfterSave(page, request);
+    expect(stocked.state.pantry).toMatchObject([{ name: "tomato", measure: "2" }]);
+
+    await press(nav(/^Recipes/));
+    await reach(page.getByRole("searchbox", { name: "Search recipes" }));
+    await page.keyboard.type("Tomato Rice");
+    await press(button("Choose for tonight: Tomato Rice"));
+    const heading = page.getByRole("region", { name: "Chosen dinner" })
+      .getByRole("heading", { name: "Tomato Rice", exact: true });
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport();
+    await press(button("Shop for this dinner"));
+    const shopping = page.getByRole("region", { name: "Dinner shopping context" });
+    await expect(shopping.getByRole("heading", { name: "Tomato Rice", exact: true })).toBeFocused();
+    await press(page.getByRole("checkbox", { name: "Bought rice 200 g" }), "Space");
+    const checked = await readAfterSave(page, request);
+    expect(checked.state.pantry).toEqual(stocked.state.pantry);
+    await press(button("Add bought items to pantry"));
+    const amount = page.getByRole("textbox", { name: "Amount bought rice" });
+    const confirm = button("Confirm pantry additions");
+    await reach(amount);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("0 g");
+    const error = page.locator(".purchase-bought-amount").getByRole("alert");
+    await expect(error).toContainText("Enter a positive purchased amount");
+    await expect(amount).toHaveAccessibleDescription(/Enter a positive purchased amount/);
+    await expect(amount).toHaveCSS("outline-style", "solid");
+    await expect(error).toBeInViewport({ ratio: 1 });
+    await expect(amount).toBeFocused();
+    await expect(confirm).toBeDisabled();
+    expect(await readAfterSave(page, request)).toEqual(checked);
+    await page.screenshot({ path: info.outputPath("invalid-purchase.png"), scale: "css" });
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("300 g");
+    await expect(error).toHaveCount(0);
+    await press(confirm);
+    const bought = await readAfterSave(page, request);
+    expect(bought.state.pantry).toMatchObject([...stocked.state.pantry, { name: "rice", measure: "300 g" }]);
+
+    await press(button("Back to dinner"));
+    await press(button("Cook dinner"));
+    const cooking = page.getByRole("dialog", { name: "Cooking Tomato Rice" });
+    await expect(cooking).toContainText("Rinse the rice.");
+    await press(cooking.getByRole("button", { name: /Next step/ }));
+    await expect(cooking).toContainText("Simmer the rice and tomatoes for 10 minutes.");
+    await press(button("Finish cooking"));
+    const deduct = cooking.getByRole("checkbox", { name: "Deduct pantry amounts" });
+    await expect(deduct).not.toBeChecked();
+    await press(deduct, "Space");
+    await press(button("Mark dinner cooked"));
+    await expect(cooking).toHaveCount(0);
+    await expect(heading).toBeFocused();
+    const cooked = await readAfterSave(page, request);
+    expect(cooked.state.pantry).toEqual([
+      { ...bought.state.pantry[0], measure: "0" },
+      { ...bought.state.pantry[1], measure: "100 g" },
+    ]);
+    await press(button("Undo cooked"));
+    const restored = await readAfterSave(page, request);
+    expect(restored.state.pantry).toEqual(bought.state.pantry);
+    expect(restored.state.meals).toEqual(bought.state.meals);
+    await expect(button("Cook dinner")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("restored-dinner.png"), scale: "css" });
+    expect((await (await request.get(model)).json()).calls).toEqual([]);
+  } finally {
+    await request.post(model, { data: { unavailable: false } });
+  }
+});
