@@ -6,6 +6,7 @@ import { DEFAULT_COOKING_PROFILE, DINNER_AMOUNT_LIMITS, type KitchenState, type 
 import { measureInputProblem, validateKitchenState } from "./kitchen-validation";
 import { planChatActionId } from "./plan-chat-contract";
 import { canonicalIngredient, shoppingListDelta, undoMealProblem } from "./quantities";
+import { recipePlacementProblem } from "./recipe-comparison";
 import { evaluateRecipeConstraints, normalizeConstraints } from "./recipe-constraints";
 import type { Recipe, RecipeMetadataMap } from "./recipe-types";
 import { automaticPurchaseCheckId, mealsForShoppingWeek, placeDinnersInWeek, purchaseDraftProblems, shoppingForWeek } from "./shopping-purchases";
@@ -192,9 +193,11 @@ export function buildPlanChatPreview(input: PlanChatPreviewInput) {
         protect(action.date);
         const recipe = recipes.find(item => item.id === action.recipeId);
         if (!recipe) fail("Choose a recipe from the current catalog.");
+        const prior = next.meals[action.date];
+        const problem = recipePlacementProblem(prior, recipe);
+        if (problem) fail(problem);
         const eligibility = evaluateRecipeConstraints(recipe, metadataByRecipeId[recipe.id], normalizeConstraints(next.cookingProfile ?? DEFAULT_COOKING_PROFILE));
         if (!eligibility.eligible) fail(`${recipe.title} conflicts with your kitchen preferences. ${eligibility.reasons.join(" ")}`);
-        const prior = next.meals[action.date];
         const meal = createPlannedMeal(action.date, recipe, true, { id, amounts: next.personalRecipeAmounts?.[recipe.id], contentHash: contentHashesByRecipeId[recipe.id] });
         if (action.portions !== undefined) {
           if (!meal.baseServings) fail(`${recipe.title} has no source serving count. Choose it by recipe batch instead.`);

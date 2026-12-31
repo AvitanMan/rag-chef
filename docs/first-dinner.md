@@ -9,9 +9,10 @@ Use a [fresh local installation](../README.md#try-it) in a separate checkout
 with an empty kitchen. Keep your own kitchen intact. This example uses an
 original RAG Chef starter and needs no sign-in or AI model.
 
-1. Select **Load starter recipes**. Wait for recipe cards to appear. This
-   adds recipes to the catalog and leaves Pantry and the dinner plan empty.
-2. Open **Pantry → Add ingredients**. Paste these six lines together.
+1. If the starter recipes aren’t loaded yet, select **Load starter recipes**
+   and wait for the recipe cards. Loading them leaves Pantry and the dinner
+   plan empty.
+2. Open **Pantry**. Under **Add ingredients**, paste these six lines together.
 
    ```text
    200 g pasta
@@ -29,7 +30,8 @@ original RAG Chef starter and needs no sign-in or AI model.
    tonight**. This saves the only dinner in the plan and leaves stock
    unchanged. Keep **2 servings**. Under **What’s missing?** look for
    **5 covered, 1 partial** and **spinach: 60 g**.
-5. Open **Recipe details**. Under **Ingredients for your dinner**, check
+5. Scroll down if needed and open **Recipe details**.
+   Under **Ingredients for your dinner**, check
    **200 g** of pasta and **100 g** of spinach. Close the details.
 6. Select **Shop for this dinner**. **For this dinner** shows one
    unchecked item, **spinach 60 g**. Use **Back to dinner** to check the
@@ -37,11 +39,37 @@ original RAG Chef starter and needs no sign-in or AI model.
    calculation**. The plan needs 100 g and Pantry has 40 g. With only
    one dinner planned, both lists agree. Opening these views leaves stock
    unchanged.
+7. Check **spinach**. Shopping saves the checkmark and shows **0 items
+   left**. Pantry still has 40 g.
+8. Select **Add bought items to pantry**. In **Review your purchases**,
+   leave the amount bought at **60 g**. Reviewing the amount leaves
+   stock unchanged. **Confirm pantry additions** records a new batch.
+   Look for **Added 60 g of spinach to Pantry.**
+9. Open **Pantry**. If it returns to the pasta batch, scroll up to
+   **What would you like to use?** Spinach now totals **100 g**.
+   Select **Details** on its row to see the original 40 g and the new
+   60 g, then close the panel.
+10. Open **Chef**. With all six ingredients covered, select **Cook dinner**.
+    Stop at **Step 1**, which asks you to chop the garlic and wash the
+    spinach. The dinner stays planned and all 100 g of spinach remain
+    in Pantry.
 
-| Check | Phone | Desktop |
+## Screenshots
+
+| What to check | Phone | Desktop |
 | --- | --- | --- |
-| Dinner for two | [Dinner](images/first-dinner/mobile/04-dinner.png) | [Dinner](images/first-dinner/desktop/04-dinner.png) |
-| Weekly calculation | [Shopping](images/first-dinner/mobile/07-week.png) | [Shopping](images/first-dinner/desktop/07-week.png) |
+| Empty kitchen and starter option | [Phone](images/first-dinner/mobile/01-empty.png) | [Desktop](images/first-dinner/desktop/01-empty.png) |
+| Pantry entries before confirming | [Phone](images/first-dinner/mobile/02-review.png) | [Desktop](images/first-dinner/desktop/02-review.png) |
+| Six saved amounts | [Phone](images/first-dinner/mobile/03-pantry.png) | [Desktop](images/first-dinner/desktop/03-pantry.png) |
+| Saved dinner for two | [Phone](images/first-dinner/mobile/04-dinner.png) | [Desktop](images/first-dinner/desktop/04-dinner.png) |
+| Recipe amounts for two | [Phone](images/first-dinner/mobile/05-amounts.png) | [Desktop](images/first-dinner/desktop/05-amounts.png) |
+| Dinner shopping list | [Phone](images/first-dinner/mobile/06-shopping.png) | [Desktop](images/first-dinner/desktop/06-shopping.png) |
+| Weekly calculation | [Phone](images/first-dinner/mobile/07-week.png) | [Desktop](images/first-dinner/desktop/07-week.png) |
+| Checked spinach | [Phone](images/first-dinner/mobile/08-checked.png) | [Desktop](images/first-dinner/desktop/08-checked.png) |
+| Purchase review | [Phone](images/first-dinner/mobile/09-purchase-review.png) | [Desktop](images/first-dinner/desktop/09-purchase-review.png) |
+| Confirmed 60 g addition | [Phone](images/first-dinner/mobile/10-confirmed.png) | [Desktop](images/first-dinner/desktop/10-confirmed.png) |
+| 100 g of spinach on hand | [Phone](images/first-dinner/mobile/11-stock.png) | [Desktop](images/first-dinner/desktop/11-stock.png) |
+| First cooking step | [Phone](images/first-dinner/mobile/12-cooking.png) | [Desktop](images/first-dinner/desktop/12-cooking.png) |
 
 ## Replay in disposable kitchens
 

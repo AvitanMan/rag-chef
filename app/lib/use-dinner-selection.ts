@@ -156,7 +156,7 @@ export function useDinnerSelection({
 
   const replacement = pendingChoice && {
     date: pendingChoice.date, expectedId: pendingChoice.expectedId,
-    title: pendingCandidate?.recipe.title ?? pendingChoice.recipe.title,
+    recipe: pendingCandidate?.recipe ?? pendingChoice.recipe,
     candidate: pendingCandidate, previewChanged: pendingPreviewChanged,
     unavailable: Boolean(pendingChoice.preview && !pendingCandidate),
     notice: selectionNotice, close: cancelReplacement,

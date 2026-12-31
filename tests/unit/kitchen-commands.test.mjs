@@ -205,6 +205,24 @@ test("placing dinner requires the reviewed destination and preserves a detached 
   assert.equal(state.meals[today].id, "original-dinner");
 });
 
+test("ordinary placement cannot update the cooking details of a saved recipe", () => {
+  const state = kitchen(), before = structuredClone(state);
+  const place = (next, target = state) => apply(target, {
+    type: "PlaceDinner", expectedMealId: "original-dinner", meal: createPlannedMeal(today, next),
+  });
+  const revised = { ...recipe, ingredients: [{ name: "rice", measure: "250 g" }, recipe.ingredients[1]] };
+  assert.strictEqual(place(revised), state);
+  assert.strictEqual(place({ ...recipe, instructions: ["Oven:", "Bake until tender."] }), state);
+  assert.deepEqual(state, before);
+
+  const photo = { ...recipe, image: "https://example.test/rice.jpg" };
+  assert.deepEqual(place(photo).meals[today].recipe, photo);
+  const other = { ...revised, id: "fixture:pilaf" };
+  assert.deepEqual(place(other).meals[today].recipe, other);
+  const missing = { ...state, meals: { [today]: { ...state.meals[today], recipe: null } } };
+  assert.deepEqual(place(revised, missing).meals[today].recipe, revised);
+});
+
 test("invalid amount payloads cannot partially update a dinner or its stock", () => {
   const state = kitchen(), before = structuredClone(state);
   for (const patch of [{ servings: -1 }, { servings: 4, batches: 0 }, { servings: 4, status: "cooked" }, { ingredientOverrides: { 0: "-2 g" } }]) {

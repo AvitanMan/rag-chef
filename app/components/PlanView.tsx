@@ -146,7 +146,7 @@ export function DurablePlanView({ week, today, kitchen, setWeek, meals, command,
       </section>
       {(!today || weekStart(today) !== week) && <div className="plan-footer"><button className="primary-button" onClick={goShopping}>Review shopping</button></div>}
       {pending && <ReplaceDinnerDialog mode="copy" meals={meals} date={pending.date} expectedId={pending.expectedId}
-        title={pending.recipe.title} close={() => setPending(null)}
+        recipe={pending.recipe} close={() => setPending(null)}
         confirm={() => { if (chooseMeal(pending.date, pending.recipe, pending.template, pending.expectedId)) setPending(null); }} />}
     </>
   );

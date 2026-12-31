@@ -431,22 +431,25 @@ async function recipeUpdateFixture(t, customize = () => {}) {
   const [source] = await catalogReadService.list(1000, { forKitchen: true, recipeId: "fixture-tomato-rice" });
   const meal = createPlannedMeal(date, source.recipe);
   const state = { ...baseState(), meals: { [date]: meal } };
-  customize(meal, state);
+  customize(meal, state, source);
   const initial = await app.service.kitchenService.save(0, state);
-  const route = await app.sources.import("app/api/kitchen/recipe-update/preview/route.ts");
+  const previewRoute = await app.sources.import("app/api/kitchen/recipe-update/preview/route.ts");
+  const applyRoute = await app.sources.import("app/api/kitchen/recipe-update/apply/route.ts");
   const options = { date, expectedMealId: meal.id, expectedRevision: initial.revision, timezone: "UTC" };
-  const preview = async (fields = {}) => {
-    const response = await route.POST(request({ ...options, ...fields }));
+  const send = async (route, payload, actor) => {
+    const response = await route.POST(request(payload, actor));
     assert.equal(response.headers.get("cache-control"), "no-store");
     return { status: response.status, body: await response.json() };
   };
+  const preview = (fields = {}, actor) => send(previewRoute, { ...options, ...fields }, actor);
+  const apply = (review, commandId = "replace-recipe", actor) => send(applyRoute, { commandId, review }, actor);
   const revise = () => database.exec(`
     UPDATE recipe_ingredients SET original_measure='250 g' WHERE recipe_id='fixture-tomato-rice' AND position=0;
     UPDATE recipe_instruction_steps SET text='Bake the rice and tomatoes.' WHERE recipe_id='fixture-tomato-rice' AND position=1;
     UPDATE recipe_instruction_steps SET position=position+10 WHERE recipe_id='fixture-tomato-rice';
     INSERT INTO recipe_instruction_steps(recipe_id,section_id,position,text) VALUES ('fixture-tomato-rice','fixture-tomato-rice-steps',0,'Oven');
     UPDATE recipes SET version=version+1 WHERE id='fixture-tomato-rice';`);
-  return { date, meal, initial, preview, revise };
+  return { date, meal, initial, preview, revise, apply };
 }
 
 test("recipe update preview compares the approved method and amounts without modifying the saved kitchen", async t => {
@@ -532,7 +535,7 @@ test("recipe update preview validates the target and refuses stale or caller-sup
 
 for (const reason of ["locked", "cooked", "profile"]) test(`recipe update preview withholds a review for a ${reason} conflict`, async t => {
   const { DEFAULT_COOKING_PROFILE } = await app.sources.import("app/lib/kitchen-types.ts");
-  const { initial, preview, revise } = await recipeUpdateFixture(t, (meal, state) => {
+  const { initial, preview, revise, apply } = await recipeUpdateFixture(t, (meal, state) => {
     if (reason === "locked") meal.locked = true;
     if (reason === "cooked") {
       meal.status = "cooked";
@@ -545,7 +548,148 @@ for (const reason of ["locked", "cooked", "profile"]) test(`recipe update previe
   assert.equal(body.status, "changed");
   assert.equal(body.review, null);
   assert.match(body.blocked, /unlock|cooked|profile/i);
+  assert.equal((await apply(body.review)).status, 400);
   assert.deepEqual(await saved(), initial);
+});
+
+test("recipe update confirmation saves the reviewed dinner once, adds 50 g to weekly Shopping and replays a lost response", async t => {
+  const { shoppingForWeek } = await app.sources.import("app/lib/shopping-purchases.ts");
+  const { date, initial, preview, revise, apply } = await recipeUpdateFixture(t);
+  revise();
+  const { body: { review, replacement } } = await preview();
+  assert.deepEqual(await saved(), initial);
+  const [first, retry] = await Promise.all([apply(review), apply(review)]);
+  assert.equal(first.status, 200);
+  assert.equal(retry.status, 200);
+  assert.ok(first.body.applied);
+  assert.notEqual(first.body.replayed, retry.body.replayed);
+  assert.deepEqual(first.body.document, retry.body.document);
+  const committed = await saved();
+  assert.equal(committed.revision, initial.revision + 1);
+  assert.deepEqual(committed.state, { ...initial.state, meals: { [date]: replacement } });
+  const rice = state => shoppingForWeek(state, date, review.today).find(row => row.name === "rice").measure;
+  assert.equal(rice(initial.state), "200 g");
+  assert.equal(rice(committed.state), "250 g");
+  assert.equal((await apply(review, "second-update")).body.error.code, "REVISION_CONFLICT");
+  assert.equal((await apply({ ...review, digest: "0".repeat(64) })).body.error.code, "COMMAND_ID_REUSED");
+  const later = await post(add("later-stock", committed.revision));
+  assert.equal(later.status, 200);
+  assert.deepEqual((await apply(review)).body, { ...first.body, replayed: true });
+  assert.deepEqual(await saved(), later.body.document);
+});
+
+test("recipe update keeps servings, recalculates against the new yield and resets only dinner-specific choices", async t => {
+  const { allocateMealStock } = await app.sources.import("app/lib/quantities.ts");
+  const { date, initial, preview, revise, apply } = await recipeUpdateFixture(t, (meal, state, source) => {
+    meal.servings = 3;
+    meal.ingredientOverrides = { 0: "180 g" };
+    meal.personalAmountIndices = [0];
+    meal.planningIngredients[0].measure = "160 g";
+    state.personalRecipeAmounts = { [meal.recipeId]: { contentHash: source.contentHash, referenceServings: 2,
+      amounts: [{ ingredientIndex: 0, originalName: "rice", measure: "160 g" }] } };
+    const sourceName = "150 g of dry or 500 g of cooked chickpeas";
+    const extra = [{ name: sourceName, measure: "" }, { name: "lemon zest", measure: "1 tsp" }];
+    meal.recipe.ingredients.push(...extra);
+    meal.planningIngredients.push(...extra);
+    meal.chickpeaChoices = [{ ingredientIndex: 2, sourceName, form: "cooked" }];
+    state.pantry.push({ id: "stock", name: "rice", measure: "100 g" }, { id: "fruit", name: "lemons", measure: "1" });
+    const [{ basis }] = allocateMealStock(meal, state.pantry, meal.date).citrusReviews;
+    meal.citrusChoices = [{ fruit: "lemon", basis, count: 1 }];
+  });
+  revise();
+  database.exec("UPDATE recipes SET servings=5 WHERE id='fixture-tomato-rice'");
+  const { body: { review, replacement, shoppingDelta } } = await preview();
+  assert.deepEqual(await saved(), initial);
+  assert.equal(replacement.baseServings, 5);
+  assert.equal(replacement.servings, 3);
+  assert.equal(replacement.planningIngredients[0].measure, "250 g");
+  assert.deepEqual(replacement.ingredientOverrides, {});
+  for (const field of ["chickpeaChoices", "citrusChoices", "personalAmountIndices"]) assert.equal(replacement[field], undefined);
+  const rice = shoppingDelta.find(delta => delta.name === "rice");
+  assert.equal(rice.before, "80 g");
+  assert.equal(rice.after, "50 g"); // 250 × 3/5 servings less the same 100 g in stock.
+  assert.equal((await apply(review)).status, 200);
+  assert.deepEqual((await saved()).state, { ...initial.state, meals: { [date]: replacement } });
+});
+
+for (const [oldYield, newYield, servings, batches] of [[null, null, null, 1.5], [null, 2, 2, 1], [2, null, null, 1]]) {
+  test(`recipe update carries compatible batches or uses the reviewed source default (yield ${oldYield} to ${newYield})`, async t => {
+    const { date, preview, revise, apply } = await recipeUpdateFixture(t, meal => {
+      if (oldYield === null) {
+        delete meal.recipe.servings;
+        meal.servings = meal.baseServings = null;
+        meal.batches = 1.5;
+      } else meal.servings = 4;
+    });
+    revise();
+    database.prepare("UPDATE recipes SET servings=? WHERE id='fixture-tomato-rice'").run(newYield);
+    const { body: { review, replacement } } = await preview();
+    assert.equal(replacement.servings, servings);
+    assert.equal(replacement.batches, batches);
+    assert.equal((await apply(review)).status, 200);
+    assert.deepEqual((await saved()).state.meals[date], replacement);
+  });
+}
+
+test("recipe update rejects altered review fields, an expired review and a newly locked meal without claiming a receipt", async t => {
+  const { initial, preview, revise, apply, date } = await recipeUpdateFixture(t);
+  revise();
+  const { body: { review, replacement } } = await preview();
+  for (const delta of [{ replacement }, { locked: false }, { catalogRevision: -1 }, { digest: "invalid" }]) {
+    assert.equal((await apply({ ...review, ...delta })).status, 400);
+  }
+  for (const delta of [{ digest: "0".repeat(64) }, { today: date }, { timezone: "Pacific/Auckland" }]) {
+    assert.equal((await apply({ ...review, ...delta })).body.error.code, "REVIEW_STALE");
+  }
+  t.mock.timers.tick(86_400_000);
+  assert.equal((await apply(review)).body.error.code, "REVIEW_STALE");
+  assert.deepEqual(await saved(), initial);
+  const fresh = (await preview()).body.review;
+  const state = structuredClone(initial.state);
+  state.meals[date].locked = true;
+  const locked = await app.service.kitchenService.save(initial.revision, state);
+  assert.equal((await apply(fresh)).body.error.code, "REVISION_CONFLICT");
+  assert.equal((await apply({ ...fresh, expectedRevision: locked.revision })).body.error.code, "REVIEW_STALE");
+  assert.deepEqual(await saved(), locked);
+  assert.equal(database.prepare("SELECT count(*) AS n FROM kitchen_command_receipt").get().n, 0);
+});
+
+test("recipe update checks catalog freshness again at the atomic write, including a withdrawn source", async t => {
+  const { initial, preview, revise, apply } = await recipeUpdateFixture(t);
+  revise();
+  const { body: { review } } = await preview();
+  database.exec("UPDATE recipe_instruction_steps SET text='Changed again' WHERE recipe_id='fixture-tomato-rice' AND position=11");
+  assert.equal((await apply(review)).body.error.code, "REVIEW_STALE");
+  const fresh = (await preview()).body.review;
+  beforeStatement = sql => {
+    if (sql.startsWith("INSERT INTO kitchen_command_receipt")) database.exec("UPDATE recipe_sources SET allow_cache=0");
+  };
+  const refused = await apply(fresh);
+  beforeStatement = undefined;
+  assert.equal(refused.body.error.code, "REVIEW_STALE");
+  assert.deepEqual((await preview()).body, { status: "unavailable" });
+  assert.deepEqual(await saved(), initial);
+  assert.equal(database.prepare("SELECT count(*) AS n FROM kitchen_command_receipt").get().n, 0);
+});
+
+test("recipe update confirmation belongs to its reviewer and requires continuing household access", async t => {
+  const { meal, preview, revise, apply } = await recipeUpdateFixture(t);
+  revise();
+  seedHosted();
+  app.configure({ ...hostedSettings, HOSTED_RECIPE_SOURCE_IDS: "test-fixtures" });
+  const member = { user: "member" };
+  const placed = await post({ type: "PlaceDinner", meal, expectedMealId: null, commandId: "save-dinner", expectedRevision: 0 }, member);
+  assert.equal(placed.status, 200);
+  const { body: { review } } = await preview({ timezone: "Pacific/Auckland" }, member);
+  assert.equal(review.timezone, "UTC");
+  assert.equal((await apply(review, "other-actor", { user: "owner" })).body.error.code, "REVIEW_STALE");
+  beforeStatement = sql => {
+    if (sql.startsWith("INSERT INTO kitchen_command_receipt")) database.exec("DELETE FROM member WHERE userId='member'");
+  };
+  assert.equal((await apply(review, "member-update", member)).status, 403);
+  beforeStatement = undefined;
+  assert.equal(database.prepare("SELECT count(*) AS n FROM kitchen_command_receipt WHERE command_id <> 'save-dinner'").get().n, 0);
+  assert.equal(database.prepare("SELECT revision FROM kitchen_state WHERE id='home-a'").get().revision, 1);
 });
 
 async function chatFixture(t) {

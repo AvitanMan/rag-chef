@@ -33,7 +33,8 @@ until the recipes are ready. The larger third-party evaluation corpus is never
 loaded as application data.
 
 [Follow the first-dinner walkthrough](docs/first-dinner.md) to plan Spinach
-Tomato Pasta for two and check the 60 g spinach shortage on both shopping views.
+Tomato Pasta for two, record a 60 g spinach purchase and open the first
+cooking step.
 
 For an existing collection, open **Recipes → Everyday dinners → Add everyday dinners**.
 The new collection covers pasta, chicken, rice, eggs and potatoes, with complete

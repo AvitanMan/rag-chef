@@ -65,6 +65,7 @@ import { DurableShoppingView, type ShoppingReview } from "./ShoppingView";
 import { recipePantryDetails as pantryDetails } from "../lib/recipe-browser";
 import { useRecipeCatalog } from "../lib/use-recipe-catalog";
 import { useRecipeBrowser } from "../lib/use-recipe-browser";
+import { RecipeUpdate } from "./RecipeUpdate";
 import { FillEmptyDaysDialog } from "./FillEmptyDaysDialog";
 import { useReviewedDinners } from "../lib/use-reviewed-dinners";
 import { PlanChat } from "./PlanChat";
@@ -401,10 +402,10 @@ export default function RagChefApp() {
     setChefFlow(current => ({ kind: "discovery", date: current.date, origin: current.origin }));
   }
 
-  function showDinner(date = selectionDate ?? today) {
+  function showDinner(date = selectionDate ?? today, origin?: ChefFlow["origin"]) {
     setUseSoonId(null);
     cancelChef(); clearChefResult(); clearChefError(); setQuery(""); cancelMethod();
-    setChefFlow(current => ({ kind: "dinner", date, origin: current.origin })); setView("chef");
+    setChefFlow(current => ({ kind: "dinner", date, origin: origin ?? current.origin })); setView("chef");
   }
 
   function changeDinnerDate(date: string) {
@@ -685,7 +686,9 @@ export default function RagChefApp() {
           {showChosenDinner && chosenDinner ? <div className="dinner-spread">
             {planningNotice && <p role="status">{planningNotice}</p>}
             <ChosenDinner key={chosenDinner.id} meal={chosenDinner} today={today} readiness={chosenReadiness} heading={chosenDinnerHeading}
-              revision={kitchen.getRevision()} confirmedKitchen={kitchen.saveState === "saved" ? kitchen.state : null}
+              compareRecipe={<RecipeUpdate meal={chosenDinner} kitchen={kitchen} session={cookingSession}
+                onSaved={() => { cancelMethod(); clearChefResult(); setPlanningNotice("Updated the saved recipe and weekly shopping list."); }} />}
+              confirmedKitchen={kitchen.saveState === "saved" ? kitchen.state : null}
               focusOnMount={!cookingSession || Boolean(selectionDate || chefOrigin)}
               eligibility={chosenDinner.recipe ? eligibilityFor(chosenDinner.recipe) : undefined}
               saveCitrus={(review, count) => kitchen.command({ type: "SetDinnerCitrusChoice", date: chosenDinner.date, expectedMealId: chosenDinner.id, fruit: review.fruit, basis: review.basis, count, today })}
@@ -938,6 +941,10 @@ export default function RagChefApp() {
           favorite={kitchen.state.favoriteRecipeIds?.includes(selectedRecipe.id)}
           toggleFavorite={() => toggleFavorite(selectedRecipe.id)}
           plannedMeal={drawerMeal}
+          viewDinner={view === "plan" && drawerMeal?.status === "planned" ? () => {
+            setRecipeDrawer(null);
+            showDinner(drawerMeal.date, "plan");
+          } : undefined}
           pantry={eligibleStock}
           metric={metric}
           setMetric={setMetric}

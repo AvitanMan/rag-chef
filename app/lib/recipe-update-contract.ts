@@ -16,6 +16,11 @@ export interface RecipeUpdateReview extends RecipeUpdatePreviewRequest {
   digest: string;
 }
 
+export interface RecipeUpdateApplyRequest {
+  commandId: string;
+  review: RecipeUpdateReview;
+}
+
 export type RecipeUpdatePreviewResponse =
   | { status: "unavailable" }
   | { status: "unchanged" }

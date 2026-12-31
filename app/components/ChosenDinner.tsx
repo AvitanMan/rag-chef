@@ -1,11 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { isDinnerFullyCovered } from "../lib/dinner-candidates";
 import type { DinnerAmountsPatch } from "../lib/kitchen-commands";
 import type { CitrusFruit, KitchenState, PlannedMeal } from "../lib/kitchen-types";
 import { DINNER_AMOUNT_LIMITS, mealScale } from "../lib/kitchen-types";
-import { RecipeUpdate } from "./RecipeUpdate";
 import { DinnerReceipt } from "./DinnerReceipt";
 import { CHICKPEA_CAN_NAME, chickpeaFormMeasure, type ChickpeaReview, type MealReadiness } from "../lib/quantities";
 import type { RecipeEligibility } from "../lib/recipe-constraints";
@@ -15,11 +14,11 @@ import { ChickpeaFormReview, ChickpeaPreparationNote, UnidentifiedChickpeas, typ
 import { dateLabel } from "../lib/date-label";
 import { DinnerAmounts } from "./DinnerAmounts";
 
-export function ChosenDinner({ meal, revision, confirmedKitchen, shopNext, today, readiness, eligibility, patch, saveCitrus, saveChickpea, identifyBatch, cook, change, details, shop, undo, favorite, toggleFavorite, methods, selectMethod, cancelMethod, methodsOpen, heading, focusOnMount }: {
+export function ChosenDinner({ meal, compareRecipe, confirmedKitchen, shopNext, today, readiness, eligibility, patch, saveCitrus, saveChickpea, identifyBatch, cook, change, details, shop, undo, favorite, toggleFavorite, methods, selectMethod, cancelMethod, methodsOpen, heading, focusOnMount }: {
   heading: RefObject<HTMLHeadingElement | null>;
   focusOnMount: boolean;
   confirmedKitchen: KitchenState | null;
-  revision: number;
+  compareRecipe: ReactNode;
   shopNext: (meal: PlannedMeal) => void;
   meal: PlannedMeal; today: string; readiness: MealReadiness | null;
   eligibility?: RecipeEligibility;
@@ -124,7 +123,7 @@ export function ChosenDinner({ meal, revision, confirmedKitchen, shopNext, today
     </>}
     <div className="dinner-secondary-actions">
       {meal.recipe && <button className="text-button" onClick={details}>Recipe details</button>}
-      {meal.recipe && !cooked && <RecipeUpdate meal={meal} revision={confirmedKitchen ? revision : null} />}
+      {meal.recipe && !cooked && compareRecipe}
       {cooked && <button className="text-button" onClick={shop}>Weekly shopping</button>}
     </div>
   </section>;
