@@ -10,10 +10,14 @@ export function AppSessionGate({ hosted, children }: { hosted: boolean; children
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("Our kitchen");
   const [timezone, setTimezone] = useState("");
+  const [locked, setLocked] = useState(false);
+  const [backupNotice, setBackupNotice] = useState("");
   const current = useRef(session);
-  const identity = session?.user?.id && session.household ? `${session.user.id}:${session.household.id}` : session?.mode === "local" ? "local" : "";
+  const identity = locked ? "locked" : session?.mode === "local" ? "local"
+    : session?.user ? JSON.stringify([session.user.id, session.household?.id]) : "anonymous";
   const lifetime = useMemo(() => browserScope(identity), [identity]);
   const sessionRequest = useRef(0);
+  const checkingBackup = useRef(false);
   useEffect(() => {
     if (!hosted) return;
     // Hosted pages require a current session, including before sign-in. Remove
@@ -43,35 +47,61 @@ export function AppSessionGate({ hosted, children }: { hosted: boolean; children
     try { window.history.replaceState(null, "", window.location.pathname); } catch { cleared = false; }
     return cleared;
   }, []);
-  const refreshSession = useCallback(async () => {
-    if (!hosted) return;
+  const checkSession = useCallback(async (expected?: AppSession) => {
+    if (!hosted) return true;
+    if (expected && (!lifetime.isActive() || !expected.user || !expected.household)) return false;
+    // A newer focus check may supersede an action. Require that check to
+    // hide private views on failure too, without ever replaying the action.
+    if (expected) checkingBackup.current = true;
     const requestId = ++sessionRequest.current;
     try {
       const response = await fetch("/api/session", { cache: "no-store", signal: AbortSignal.timeout(8_000) });
       if (!response.ok) throw new Error("Sign-in is temporarily unavailable. Retry to reconnect.");
       const next = await response.json() as AppSession;
-      if (next.mode !== "hosted" || typeof next.authenticated !== "boolean") throw new Error("The server returned an invalid session. Retry to reconnect.");
-      if (requestId !== sessionRequest.current) return;
+      if (next.mode !== "hosted" || typeof next.authenticated !== "boolean" || next.authenticated && !next.user?.id) throw new Error("The server returned an invalid session. Retry to reconnect.");
+      if (requestId !== sessionRequest.current || !lifetime.isActive()) return false;
       const previous = current.current;
       let cleared = true;
       if (previous?.user && (previous.user.id !== next.user?.id || previous.household?.id !== next.household?.id)) {
         lifetime.revoke();
         cleared = clearPrivate(previous.user.id);
       }
+      const matches = !expected || (next.authenticated && next.user?.id === expected.user?.id
+        && next.household?.id === expected.household?.id && next.household?.name === expected.household?.name
+        && next.household?.role === expected.household?.role);
+      if (!matches) setBackupNotice("Your access changed. Check the signed-in account and reopen Settings to try again.");
+      else if (expected) setBackupNotice("");
+      checkingBackup.current = false;
+      setLocked(false);
       current.current = next;
       setSession(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next); setError(cleared ? "" : "Your account changed. Browser storage cleanup was blocked; clear this site’s data on shared computers.");
-    } catch (cause) { if (requestId === sessionRequest.current) setError(cause instanceof Error ? cause.message : "Could not check your session."); }
+      return matches;
+    } catch (cause) {
+      if (requestId === sessionRequest.current && lifetime.isActive()) {
+        if (checkingBackup.current) {
+          // Unmount private views, but retain scoped drafts until we know whose session this is.
+          lifetime.revoke();
+          setLocked(true);
+        }
+        setError(cause instanceof Error ? cause.message : "Could not check your session.");
+      }
+      return false;
+    }
   }, [clearPrivate, hosted, lifetime]);
+  const refreshSession = useCallback(async () => { await checkSession(); }, [checkSession]);
+  const revalidateBackup = useCallback(() => checkSession(session ?? undefined), [checkSession, session]);
   useEffect(() => {
     lifetime.activate();
+    if (locked) return () => lifetime.revoke();
     const timer = window.setTimeout(() => { setTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone); void refreshSession(); }, 0);
     const check = () => { if (document.visibilityState === "visible") void refreshSession(); };
     const interval = hosted ? window.setInterval(check, 30_000) : undefined;
     window.addEventListener("focus", check); window.addEventListener("rag-chef-session-check", check);
     return () => { lifetime.revoke(); clearTimeout(timer); clearInterval(interval); window.removeEventListener("focus", check); window.removeEventListener("rag-chef-session-check", check); };
-  }, [hosted, lifetime, refreshSession]);
+  }, [hosted, lifetime, locked, refreshSession]);
   const signOut = useCallback(async () => {
     sessionRequest.current++;
+    checkingBackup.current = false;
     setBusy(true);
     try {
       const response = await fetch("/api/auth/sign-out", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
@@ -89,7 +119,7 @@ export function AppSessionGate({ hosted, children }: { hosted: boolean; children
     tab: scopedStorage(() => window.sessionStorage, prefix, () => lifetime.isActive()),
     storageKey: (key: string) => prefix + key,
   }), [lifetime, prefix]);
-  const context = useMemo(() => ({ session: session ?? { mode: "hosted" as const, authenticated: false }, ...storage, refreshSession, signOut,
+  const context = useMemo(() => ({ session: session ?? { mode: "hosted" as const, authenticated: false }, ...storage, refreshSession, revalidateBackup, signOut,
     fetch: (input: RequestInfo | URL, init?: RequestInit) => {
       if (!lifetime.isActive()) return Promise.reject(new Error("Your sign-in changed. Refresh the kitchen before continuing."));
       const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
@@ -98,7 +128,7 @@ export function AppSessionGate({ hosted, children }: { hosted: boolean; children
       }
       return kitchenFetch(input, { ...init, headers });
     },
-  }), [session, storage, refreshSession, signOut, lifetime]);
+  }), [session, storage, refreshSession, revalidateBackup, signOut, lifetime]);
 
   async function signIn() {
     setBusy(true); setError("");
@@ -120,10 +150,20 @@ export function AppSessionGate({ hosted, children }: { hosted: boolean; children
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not join this kitchen."); }
     finally { setBusy(false); }
   }
+  if (locked) return <main className="account-gate"><section className="panel account-panel">
+    <h1>Check your household</h1>
+    <p role="alert">We couldn’t verify your access. Reconnect and retry, then open Settings to start the backup action again.</p>
+    <button className="primary-button" disabled={busy} onClick={async () => {
+      setBusy(true);
+      await refreshSession();
+      setBusy(false);
+    }}>{busy ? "Checking…" : "Retry sign-in status"}</button>
+  </section></main>;
+  const notice = backupNotice && <div className="session-notice" role="status">{backupNotice}<button onClick={() => setBackupNotice("")}>Dismiss</button></div>;
   if (session && (session.mode === "local" || session.authenticated && session.household)) {
-    return <AppSessionContext.Provider value={context}><div key={identity}>{error && <div className="session-notice" role="status">{error}<button onClick={() => void refreshSession()}>Retry connection</button></div>}{children}</div></AppSessionContext.Provider>;
+    return <AppSessionContext.Provider value={context}><div key={identity}>{notice}{error && <div className="session-notice" role="status">{error}<button onClick={() => void refreshSession()}>Retry connection</button></div>}{children}</div></AppSessionContext.Provider>;
   }
-  return <main className="account-gate"><section className="panel account-panel"><h1>Your kitchen, together</h1>
+  return <main className="account-gate"><section className="panel account-panel"><h1>Your kitchen, together</h1>{notice}
     {!session ? <p role="status">Checking your sign-in…</p> : !session.authenticated ? <><p>Sign in to your family’s RAG Chef pantry, dinners, and shopping list.</p><button className="primary-button" disabled={busy} onClick={() => void signIn()}>Continue with Google</button></> : <>
       <p>Signed in as {session.user?.email}.</p>
       {typeof window !== "undefined" && new URL(window.location.href).searchParams.has("invitation") ? <><p>Accept this invitation to share the family kitchen.</p><button className="primary-button" disabled={busy} onClick={() => void joinOrCreate()}>Accept kitchen invitation</button></> : session.canCreateHousehold ? <><label>Kitchen name<input value={name} maxLength={80} onChange={event => setName(event.target.value)} /></label><label>Household timezone<input value={timezone} onChange={event => setTimezone(event.target.value)} /></label><button className="primary-button" disabled={busy || !name.trim() || !timezone} onClick={() => void joinOrCreate()}>Create family kitchen</button></> : <p>An invitation is needed. Open the link shared by your kitchen owner, or ask the beta administrator for access.</p>}

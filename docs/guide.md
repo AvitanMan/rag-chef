@@ -1192,7 +1192,21 @@ current kitchen as a recoverable draft, and uses the current revision when savin
 Replacement is blocked if the recovery copy cannot be written. Catalog data and
 model preferences are not restored. **Unsaved kitchens found** lets you review
 closed-tab drafts with dates, counts and differences; recovery copies a draft
-without deleting another tab's work. Offline restores stay pending until saved.
+without deleting another tab's work. In local mode, offline restores stay pending until saved.
+
+In a **shared kitchen**, check the household name in Settings before exporting
+or restoring. Both actions need a fresh access check. If access cannot be verified,
+reconnect, choose **Retry sign-in status** and open Settings again. You must
+start the export or choose the file again. Keep downloaded files private.
+
+A shared restore keeps the current household cooking preferences, even when the
+owner restores the file. Only the owner can edit them in **How you cook**.
+Review the destination and revision. If another member saves first, choose
+the file again and review the changes against the latest kitchen. If the
+connection drops during a restore, check the saved kitchen before retrying.
+To recover the previous version, open **Unsaved kitchens found**, look for
+**Before restore**, and select **Recover this draft**. Check for newer changes
+before choosing **Save this draft**, which replaces the shared version.
 
 Restore previews and recovery summaries also count changed **purchase cycles**
 by shopping key and **purchase receipts** by receipt ID. Each count includes

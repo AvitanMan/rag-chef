@@ -601,14 +601,56 @@ test("hosted caches and recovery discovery ignore standalone and other household
   assert.ok(keys.length > 0);
 });
 
-test("a member restoring a backup retains the household's current requirements", async () => {
+for (const role of ["owner", "member"]) test(`hosted ${role} restore keeps the current requirements and preserves a recovery copy`, async () => {
   const original = { ...state(), cookingProfile: cookingProfile() };
-  const h = await setup({ hosted: true, role: "member", userId: "member", fetch: () => Response.json(document(1, original)) });
-  assert.equal(h.result.restoreBackup({ ...original, cookingProfile: cookingProfile([]) }), true); await h.pump();
+  const h = await setup({ hosted: true, role, userId: role, fetch: () => Response.json(document(1, original)) });
+  h.respond((_url, options) => options.method === "PUT"
+    ? Response.json(document(2, JSON.parse(options.body).state)) : Response.json(document(1, original)));
+  assert.equal(await h.result.restoreBackup({ ...original, pantry: [], cookingProfile: cookingProfile([]) }, 1, new AbortController().signal), true);
+  await h.pump(); await h.tick();
+  assert.equal(h.result.getRevision(), 2);
   assert.deepEqual(h.result.state.cookingProfile.allergies, ["milk"]);
-  h.respond((_url, options) => Response.json(document(2, JSON.parse(options.body).state)));
-  await h.tick();
+  assert.equal(h.result.state.pantry.length, 0);
+  assert.ok(h.result.recoveryCandidates.some(candidate => candidate.reason === "before-restore"));
+  assert.equal(h.calls.filter(({ options }) => options.method === "PUT").length, 1);
   assert.deepEqual(JSON.parse(h.calls.find(({ options }) => options.method === "PUT").options.body).state.cookingProfile.allergies, ["milk"]);
+});
+
+test("a lost hosted restore response refreshes the kitchen without queueing a second write", async () => {
+  const h = await setup({ hosted: true });
+  let saved = document(1);
+  h.respond((_url, options) => {
+    if (options.method !== "PUT") return Response.json(saved);
+    saved = document(2, JSON.parse(options.body).state);
+    throw new Error("lost receipt");
+  });
+  assert.equal(await h.result.restoreBackup({ ...state(), pantry: [] }, 1, new AbortController().signal), false);
+  await h.pump(); await h.tick();
+  assert.equal(h.result.getRevision(), 2);
+  assert.equal(h.result.state.pantry.length, 0);
+  assert.equal(h.calls.filter(({ options }) => options.method === "PUT").length, 1);
+});
+
+test("restoring identical shared data leaves the revision and recovery storage alone", async () => {
+  const h = await setup({ hosted: true });
+  const result = await h.result.restoreBackup({ ...state(), cookingProfile: cookingProfile() }, 1, new AbortController().signal);
+  assert.equal(result, "unchanged");
+  assert.equal(h.calls.filter(({ options }) => options.method === "PUT").length, 0);
+  assert.equal([...h.local.values.keys()].filter(key => key.includes(":draft:")).length, 0);
+});
+
+test("a failed shared restore can be reviewed again after a successful unchanged read", async () => {
+  const h = await setup({ hosted: true });
+  h.respond((_url, options) => {
+    if (options.method === "PUT") throw new Error("not delivered");
+    return Response.json(document(1));
+  });
+  assert.equal(await h.result.restoreBackup({ ...state(), pantry: [] }, 1, new AbortController().signal), false);
+  await h.pump(); await h.tick();
+  assert.equal(h.result.getRevision(), 1);
+  assert.equal(h.result.saveState, "saved");
+  assert.deepEqual(h.result.state, state());
+  assert.equal(h.calls.filter(({ options }) => options.method === "PUT").length, 1);
 });
 
 test("a fresh kitchen becomes ready without any recipe discovery request", async () => {

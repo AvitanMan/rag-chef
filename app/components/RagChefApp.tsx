@@ -15,7 +15,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Recipe } from "../lib/recipe-types";
 import { evaluateRecipeConstraints, normalizeConstraints } from "../lib/recipe-constraints";
 import { availablePantryNames } from "../lib/kitchen-stock";
-import { serializeKitchenBackup } from "../lib/kitchen-backup";
 import { KitchenIcon } from "./KitchenIcon";
 import { KitchenNavigation } from "./KitchenNavigation";
 import { ThemeToggle } from "./ThemeToggle";
@@ -212,7 +211,6 @@ export default function RagChefApp() {
     catalogState, catalogRecipes, metadataByRecipeId, contentHashesByRecipeId, loadPlanningCatalog,
     mergeChefMetadata, metadataForRecipe, contentHashForRecipe,
   } = catalog;
-  const [backupExportError, setBackupExportError] = useState("");
   const chefRequest = useChefRequest({
     state: kitchen.state, kitchenRef, settings, today, catalogRecipes, cookingSession: cooking ? cookingSession : null,
     pinnedRecipe, chefMealDate, selectionDate, chefPortions, mergeChefMetadata,
@@ -479,14 +477,6 @@ export default function RagChefApp() {
     workspace.cookMeal(date, showDinner);
   }
 
-  function exportBackup() {
-    try {
-      const blob = new Blob([serializeKitchenBackup(kitchen.state)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a"); link.href = url; link.download = "rag-chef-kitchen-backup.json"; link.click(); URL.revokeObjectURL(url);
-      setBackupExportError("");
-    } catch (error) { setBackupExportError(error instanceof Error ? error.message : "The backup could not be exported."); }
-  }
 
   function openRecipe(recipe: Recipe) {
     if (!canOpenRecipe(recipe)) return;
@@ -666,7 +656,7 @@ export default function RagChefApp() {
             close={workspace.close}
           />
         )}
-        {kitchen.recoveryCandidates.length > 0 && <details className="panel recovery-panel"><summary>Unsaved kitchens found ({kitchen.recoveryCandidates.length})</summary><p>Review a saved browser draft before replacing the kitchen in this tab. Other tabs keep their work.</p>{kitchen.recoveryCandidates.map((draft) => <article className="recovery-candidate" key={draft.id}><strong>{draft.updatedAt ? new Date(draft.updatedAt).toLocaleString() : "Time unknown"}</strong><p>{draft.pantryCount} pantry rows, {draft.mealCount} dinners</p><p className="quantity-note">Compared with this kitchen: {draft.differences.pantryAdded} pantry rows added, {draft.differences.pantryRemoved} removed, {draft.differences.pantryChanged} changed; {draft.differences.mealsAdded} dinners added, {draft.differences.mealsRemoved} removed, {draft.differences.mealsChanged} changed; {draft.differences.favoritesChanged} favorites changed; {draft.differences.personalAmountsChanged} personal amount sets changed; {draft.differences.shoppingCyclesChanged} purchase cycles changed; {draft.differences.shoppingPurchasesChanged} purchase receipts changed.{draft.differences.cookingProfileChanged && " Cooking preferences differ."}{!draft.differences.cookingProfileChanged ? "" : " Review allergies and equipment after recovery."}</p><div className="modal-actions"><button className="secondary-button" disabled={kitchen.busy} onClick={() => { if (kitchen.recoverDraft(draft.id)) setView("plan"); }}>Recover this draft</button><button className="text-button" disabled={kitchen.busy} onClick={() => kitchen.discardDraft(draft.id)}>Discard this draft</button></div></article>)}</details>}
+        {kitchen.recoveryCandidates.length > 0 && <details className="panel recovery-panel"><summary>Unsaved kitchens found ({kitchen.recoveryCandidates.length})</summary><p>Review a saved browser draft before replacing the kitchen in this tab. Other tabs keep their work.</p>{kitchen.recoveryCandidates.map((draft) => <article className="recovery-candidate" key={draft.id}><strong>{draft.reason === "before-restore" && "Before restore · "}{draft.updatedAt ? new Date(draft.updatedAt).toLocaleString() : "Time unknown"}</strong><p>{draft.pantryCount} pantry rows, {draft.mealCount} dinners</p><p className="quantity-note">Compared with this kitchen: {draft.differences.pantryAdded} pantry rows added, {draft.differences.pantryRemoved} removed, {draft.differences.pantryChanged} changed; {draft.differences.mealsAdded} dinners added, {draft.differences.mealsRemoved} removed, {draft.differences.mealsChanged} changed; {draft.differences.favoritesChanged} favorites changed; {draft.differences.personalAmountsChanged} personal amount sets changed; {draft.differences.shoppingCyclesChanged} purchase cycles changed; {draft.differences.shoppingPurchasesChanged} purchase receipts changed.{draft.differences.cookingProfileChanged && " Cooking preferences differ."}{!draft.differences.cookingProfileChanged ? "" : " Review allergies and equipment after recovery."}</p><div className="modal-actions"><button className="secondary-button" disabled={kitchen.busy} onClick={() => { if (kitchen.recoverDraft(draft.id)) setView("plan"); }}>Recover this draft</button><button className="text-button" disabled={kitchen.busy} onClick={() => kitchen.discardDraft(draft.id)}>Discard this draft</button></div></article>)}</details>}
         <fieldset className="kitchen-workspace" disabled={!kitchen.ready}>
 
         {(view === "recipes" || view === "chef") && <>
@@ -865,7 +855,7 @@ export default function RagChefApp() {
             command={kitchen.command}
             hasPlan={weekMeals.length > 0}
             week={week}
-            confirmedPurchase={purchases.confirmedPurchase}
+            confirmedPurchase={hosted && (kitchen.saveState !== "saved" || kitchen.purchaseRecovery) ? undefined : purchases.confirmedPurchase}
             purchaseAction={reviewCount ? <>
               <button className="primary-button" aria-describedby="purchase-review-count" onClick={purchases.beginPreview}>Add bought items to pantry</button>
               <small id="purchase-review-count">{reviewCount} bought {reviewCount === 1 ? "item" : "items"} to review</small>
@@ -885,10 +875,9 @@ export default function RagChefApp() {
             connectionStatus={connectionStatus}
             connectionDetails={connectionDetails}
             testConnection={() => void testConnection()}
-            exportBackup={exportBackup}
-            backupExportError={backupExportError}
+            revision={kitchen.getRevision()}
             restoreBackup={kitchen.restoreBackup}
-            canRestore={kitchen.ready && !kitchen.busy}
+            canRestore={kitchen.ready && !kitchen.busy && (!hosted || kitchen.saveState === "saved")}
             currentKitchen={kitchen.state}
             sources={[...new Map(catalogRecipes.map((recipe) => [recipe.source.name, recipe.source])).values()]}
           />

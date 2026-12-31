@@ -1,58 +1,14 @@
+import "./household-restore";
+import "./household-export";
+import { test, expect } from "@playwright/test";
+import type { PlannedMeal } from "../../../app/lib/kitchen-types";
+import { baseURL, headers, emptyState, login, document, createKitchen, joinKitchen, save, navigate, pantry } from "./hosted-kitchen";
 import { isKitchenWrite, kitchenWriteRevision } from "./kitchen-requests";
-import { createHmac } from "node:crypto";
-import { test, expect, type BrowserContext, type APIRequestContext, type Page } from "@playwright/test";
-import type { KitchenDocument, KitchenState, PlannedMeal } from "../../../app/lib/kitchen-types";
-import { openPantryManagement, showPantryBatches } from "./pantry-helpers";
+import { showPantryBatches } from "./pantry-helpers";
+import "./household-purchase";
 
 test.skip(process.env.RAG_CHEF_HOSTED_TEST !== "1", "Requires disposable hosted identities and signed sessions.");
-const baseURL = process.env.RAG_CHEF_TEST_BASE_URL!;
-const secret = process.env.RAG_CHEF_TEST_AUTH_SECRET!;
-const headers = { origin: baseURL };
-const emptyState = (): KitchenState => ({ schemaVersion: 2, pantry: [], meals: {}, shoppingChecked: {}, migratedLegacy: true });
 const profile = { version: 1 as const, allergies: ["peanut"], diet: "No restriction", dislikes: [], skillLevel: "Confident beginner", budget: "Medium", equipment: ["Oven", "Stovetop"] };
-
-async function login(context: BrowserContext, user: string) {
-  const token = `token-${user}`, signature = createHmac("sha256", secret).update(token).digest("base64");
-  await context.clearCookies();
-  await context.addCookies([{ name: "better-auth.session_token", value: encodeURIComponent(`${token}.${signature}`), url: baseURL, httpOnly: true, sameSite: "Lax" }]);
-}
-async function document(request: APIRequestContext): Promise<KitchenDocument> {
-  const response = await request.get("/api/kitchen");
-  expect(response.status()).toBe(200);
-  return response.json();
-}
-async function createKitchen(context: BrowserContext, user: string) {
-  await login(context, user);
-  const response = await context.request.post("/api/household", { headers, data: { name: user, timezone: "UTC" } });
-  expect(response.status()).toBe(201);
-  const session = await (await context.request.get("/api/session")).json();
-  return { session, headers: { ...headers, "x-rag-chef-actor": user, "x-rag-chef-household": session.household.id } };
-}
-async function joinKitchen(owner: BrowserContext, member: BrowserContext, user: string) {
-  await login(member, user);
-  const response = await owner.request.post("/api/household/invitations", { headers, data: { email: `${user}@example.test` } });
-  expect(response.status()).toBe(201);
-  const invitation = await response.json();
-  expect((await member.request.post("/api/household/invitations/accept", { headers, data: { invitationId: invitation.invitation.id } })).status()).toBe(200);
-  const session = await (await member.request.get("/api/session")).json();
-  return { ...headers, "x-rag-chef-actor": user, "x-rag-chef-household": session.household.id };
-}
-async function save(request: APIRequestContext, identity: Record<string, string>, state: KitchenState) {
-  const current = await document(request);
-  const response = await request.put("/api/kitchen", { headers: identity, data: { revision: current.revision, state } });
-  expect(response.status(), await response.text()).toBe(200);
-  return response.json() as Promise<KitchenDocument>;
-}
-async function navigate(page: Page, name: string) {
-  await page.locator(".side-nav, .mobile-nav").getByRole("button", { name: new RegExp(name) }).filter({ visible: true }).first().click();
-}
-async function pantry(page: Page) {
-  await page.goto("/");
-  await navigate(page, "Pantry");
-  await expect(page.getByRole("heading", { name: "Your pantry", exact: true })).toBeVisible();
-  await expect(page.locator(".save-indicator")).toHaveText("Saved");
-  await openPantryManagement(page);
-}
 
 test("anonymous pages hide kitchens and protected APIs reject anonymous access", async ({ page, request }) => {
   const response = await page.goto("/");
