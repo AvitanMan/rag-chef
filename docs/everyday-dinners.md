@@ -63,6 +63,8 @@ and includes whipped egg whites. It is not part of this everyday collection.
 
 ## One-week household cooking trial
 
+For the small release pilot, use the [private scorecard](pilot.md) alongside these tables.
+
 Cook these three dinners over one week. Use a private copy and leave this
 template blank. Note the planned portions before cooking and the actual
 yield after serving. For start-to-table time, start the clock at the first prep
